@@ -5,10 +5,10 @@ use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
-use super::input::{build_user_turn, session_title};
+use super::input::{build_user_turn, edit_user_turn, session_title};
 use super::manual_compaction::{CompactionSlot, compact_session};
 use super::mentions;
-use super::run::{RunTrigger, resume_queued, start_run};
+use super::run::{RunInput, RunTrigger, resume_queued, start_run};
 use super::transcript::view_from_session;
 use super::{
     CompactResult, IncomingAttachment, PendingInputView, SendMode, SendResult, SessionOperation,
@@ -206,14 +206,14 @@ pub async fn session_send(
         Err(turn) => turn,
     };
 
-    let view = start_run(
+    let session = start_run(
         &app,
         state.inner(),
         window.label(),
         &session_id,
         trigger,
         config,
-        turn,
+        RunInput::Direct(turn),
         cancel,
         cancel_handle,
     )?;
@@ -224,14 +224,62 @@ pub async fn session_send(
     // A user message ends the wake chain a job notice may have started.
     state.chat.live().wakes.remove(&session_id);
 
-    let session = view
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
     Ok(SendResult {
         session,
         queued: false,
     })
+}
+
+#[tauri::command]
+pub async fn session_edit_message(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, SharedState>,
+    session_id: String,
+    seq: i64,
+    text: String,
+) -> Result<SessionView, String> {
+    let meta = super::worktree::session_in_project(&state, window.label(), &session_id)?;
+    let (cancel_handle, cancel) = CancelHandle::new();
+    let _operation =
+        state
+            .chat
+            .reserve_plan_confirmation(&session_id, window.label(), cancel_handle.clone())?;
+    let store = state.chat.store();
+    let text = text.trim();
+    let turn = edit_user_turn(text, store.editable_message(&session_id, seq)?)?;
+    let checkout = store.worktree(&session_id)?;
+    if checkout.archived || checkout.restoring {
+        return Err("This chat's checkout is unavailable.".into());
+    }
+    if let Some(entry) = checkout.active.last() {
+        crate::worktrees::validate(entry).await?;
+    }
+    let mut config = state
+        .config
+        .lock()
+        .map_err(|_| "Agent state is unavailable.".to_string())?
+        .clone();
+    config.workspace = checkout.directory(&meta.workspace).to_owned();
+    if !Path::new(&config.workspace).is_dir() {
+        return Err(format!("Workspace is unavailable: {}", config.workspace));
+    }
+    let trigger = if mentions::has(text, "arch") {
+        RunTrigger::Arch
+    } else {
+        RunTrigger::User
+    };
+    start_run(
+        &app,
+        state.inner(),
+        window.label(),
+        &session_id,
+        trigger,
+        config,
+        RunInput::Edit { seq, turn },
+        cancel,
+        cancel_handle,
+    )
 }
 
 #[tauri::command]
@@ -314,22 +362,18 @@ pub async fn session_confirm_plan(
         .clone();
     config.workspace = directory;
 
-    let view = start_run(
+    let session = start_run(
         &app,
         state.inner(),
         window.label(),
         &session_id,
         RunTrigger::Plan(version),
         config,
-        turn,
+        RunInput::Direct(turn),
         cancel,
         cancel_handle,
     )?;
     state.chat.live().wakes.remove(&session_id);
-    let session = view
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
     Ok(SendResult {
         session,
         queued: false,

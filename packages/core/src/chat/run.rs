@@ -32,8 +32,9 @@ pub(super) enum RunTrigger {
     Plan(u64),
 }
 
-enum RunInput {
+pub(super) enum RunInput {
     Direct(NewUserTurn),
+    Edit { seq: i64, turn: NewUserTurn },
     Queued,
 }
 
@@ -47,22 +48,27 @@ pub(super) fn start_run(
     session_id: &str,
     trigger: RunTrigger,
     config: crate::AppConfig,
-    turn: NewUserTurn,
+    input: RunInput,
     cancel: crate::tools::Cancel,
     cancel_handle: CancelHandle,
-) -> Result<Arc<Mutex<SessionView>>, String> {
+) -> Result<SessionView, String> {
     let run = prepare_run(
         state,
         window,
         session_id,
         trigger,
         config,
-        RunInput::Direct(turn),
+        input,
         cancel,
         cancel_handle,
     )?
     .expect("A direct run always has an input");
-    let view = run.ctx.view.clone();
+    let view = run
+        .ctx
+        .view
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
     run.spawn(app.clone());
     Ok(view)
 }
@@ -138,8 +144,9 @@ fn prepare_run(
     let auto_resume = matches!(input, RunInput::Queued);
     let (view, start_seq, messages, access, plan_state, plan_turn) = {
         let mut live = state.chat.live();
-        let (turn, trigger) = match input {
-            RunInput::Direct(turn) => (turn, trigger),
+        let (turn, trigger, edit_seq) = match input {
+            RunInput::Direct(turn) => (turn, trigger, None),
+            RunInput::Edit { seq, turn } => (turn, trigger, Some(seq)),
             RunInput::Queued => {
                 let Some(input) = live.pending.get(session_id).and_then(|queue| queue.first())
                 else {
@@ -159,10 +166,11 @@ fn prepare_run(
                 } else {
                     trigger
                 };
-                (turn, trigger)
+                (turn, trigger, None)
             }
         };
-        let reserved = matches!(trigger, RunTrigger::Plan(_) | RunTrigger::Worktree(_));
+        let reserved =
+            edit_seq.is_some() || matches!(trigger, RunTrigger::Plan(_) | RunTrigger::Worktree(_));
         if reserved {
             live.check_plan_confirmation(session_id, window, &cancel)?;
         }
@@ -182,21 +190,23 @@ fn prepare_run(
         }
         // A notice wake must not run while a plan awaits review. The live lock
         // keeps this check and the registration atomic against a finishing run.
-        let plan = store.plan_state(session_id)?;
-        if trigger == RunTrigger::Notice && plan.pending {
+        if trigger == RunTrigger::Notice && store.plan_state(session_id)?.pending {
             return Err("A plan is waiting for review.".into());
         }
-        // A plan is under review, or the user typed `@arch`. Confirming a plan
-        // is an implementation run and also needs the model scope.
-        let plan_turn = plans_turn(trigger, plan.pending);
-        let started = match trigger {
-            RunTrigger::Plan(version) => {
-                store.begin_plan_run(session_id, &run_id, &turn, version, store::now_ms())?
+        let now = store::now_ms();
+        let started = match (trigger, edit_seq) {
+            (_, Some(seq)) => store.begin_edited_run(session_id, &run_id, &turn, seq, now)?,
+            (RunTrigger::Plan(version), None) => {
+                store.begin_plan_run(session_id, &run_id, &turn, version, now)?
             }
-            RunTrigger::User | RunTrigger::Arch | RunTrigger::Worktree(_) | RunTrigger::Notice => {
-                store.begin_run(session_id, &run_id, &turn, store::now_ms())?
-            }
+            (_, None) => store.begin_run(session_id, &run_id, &turn, now)?,
         };
+        if edit_seq.is_some() {
+            live.pending.remove(session_id);
+            live.notices.remove(session_id);
+            live.wakes.remove(session_id);
+        }
+        let plan_turn = plans_turn(trigger, started.plan.pending);
         if auto_resume {
             let queue = live
                 .pending

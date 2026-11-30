@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn editing_an_attachment_only_message_keeps_the_original_model_parts() {
+    let (message, display, _) = build_user_turn(
+        "",
+        &[IncomingAttachment::Image {
+            name: "shot.png".into(),
+            bytes: 10,
+            data_url: "data:image/png;base64,AAA".into(),
+            thumbnail: "data:image/jpeg;base64,BBB".into(),
+        }],
+        Path::new(env!("CARGO_MANIFEST_DIR")),
+        "s1",
+    )
+    .unwrap();
+    let edited = edit_user_turn(
+        "Look closer @queue",
+        EventPayload::Message {
+            message: message.clone(),
+            display: Some(display.clone()),
+        },
+    )
+    .unwrap();
+    assert_eq!(edited.message["content"][0]["text"], "Look closer");
+    assert_eq!(edited.message["content"][1], message["content"][0]);
+    assert_eq!(
+        edited.display.unwrap()["attachments"],
+        display["attachments"]
+    );
+}
+
+#[test]
 fn reads_the_composer_attachment_shape() {
     let image: IncomingAttachment = serde_json::from_value(json!({
         "kind": "image",

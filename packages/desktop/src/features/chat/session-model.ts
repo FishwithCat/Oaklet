@@ -322,6 +322,31 @@ export function applyAcceptedSend(
   };
 }
 
+/** Install the rewound history without losing events emitted before the command returned. */
+export function applyEditedSend(
+  current: SessionView,
+  edited: SessionView,
+  seq: number,
+): SessionView {
+  const authoritative = mergeWindow(current, edited);
+  const starting = current.running &&
+    (current.activeRunId === null || current.activeRunId === edited.activeRunId);
+  const prefix = authoritative.items.filter((item) => item.seq !== undefined && item.seq < seq);
+  const replacement = starting ? edited.items.filter((item) => item.seq === seq) : [];
+  const streamed = current.items.filter((item) =>
+    item.seq === undefined || (!starting && item.seq >= seq),
+  );
+  return withItems({
+    ...current,
+    firstSeq: authoritative.firstSeq,
+    hasMore: authoritative.hasMore,
+    title: edited.title,
+    turns: starting ? edited.turns : current.turns,
+    updatedAt: starting ? edited.updatedAt : current.updatedAt,
+    activeRunId: starting ? edited.activeRunId : current.activeRunId,
+  }, [...prefix, ...replacement, ...streamed]);
+}
+
 export function tabStatus(tab: SessionView): ChatTabInfo["status"] {
   const blocked = tab.items.some(
     (item) => item.kind === "tool" && item.status === "awaiting",

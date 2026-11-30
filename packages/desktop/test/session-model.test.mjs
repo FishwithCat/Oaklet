@@ -8,6 +8,7 @@ import {
   applyApprovalResolved,
   applyContext,
   applyDeltas,
+  applyEditedSend,
   applyPending,
   applySteered,
   applyToolResult,
@@ -43,6 +44,32 @@ const delta = (kind, text, runId = "run-1") => ({
   sessionId: "session-1",
   runId,
   text,
+});
+
+test("an edit installs the saved prefix while preserving an early reply", () => {
+  const message = { kind: "user", seq: 3, text: "edited" };
+  const refreshed = { kind: "assistant", seq: 2, text: "retained" };
+  const old = { kind: "user", seq: 1, text: "old page" };
+  const edited = session({
+    items: [refreshed, message], firstSeq: 2, hasMore: true,
+    activeRunId: "run-1", title: "updated", turns: 2,
+  });
+  const initial = session({
+    items: [old, message], firstSeq: 1, turns: 4,
+  });
+  const streaming = applyDeltas(initial, "run-1", [delta("assistant", "early")]);
+  const running = applyEditedSend(streaming, edited, 3);
+  assert.deepEqual(running.items, [old, refreshed, message, streaming.items.at(-1)]);
+  assert.equal(running.turns, 2);
+  assert.equal(running.title, "updated");
+
+  const reply = { kind: "assistant", seq: 4, text: "finished" };
+  const terminal = session({
+    items: [old, message, reply], firstSeq: 1, running: false, turns: 2,
+  });
+  const finished = applyEditedSend(terminal, edited, 3);
+  assert.deepEqual(finished.items, [old, refreshed, message, reply]);
+  assert.equal(finished.running, false);
 });
 
 test("withItems keeps the blocked flag in sync with awaiting tools", () => {

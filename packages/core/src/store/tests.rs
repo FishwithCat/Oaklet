@@ -108,6 +108,92 @@ fn begin_run_appends_one_event_and_keeps_the_first_title() {
 }
 
 #[test]
+fn editing_replaces_the_tail_atomically_and_recovers_the_prior_context() {
+    let store = store();
+    store.create_session("s1", "/tmp/a", 1).unwrap();
+    let first = store
+        .begin_run("s1", "r1", &turn("first", Some("first")), 2)
+        .unwrap();
+    store
+        .finish_run(&RunEnd {
+            session_id: "s1".into(),
+            run_id: "r1".into(),
+            start_seq: first.start_seq,
+            status: "done",
+            finished_at: 3,
+            appended: vec![EventPayload::Plan {
+                version: 1,
+                status: PlanStatus::Pending,
+                steps: "original plan".into(),
+                details: None,
+                validation: None,
+            }],
+            compaction: None,
+            context: None,
+            usage: Default::default(),
+            error: None,
+        })
+        .unwrap();
+    let original = store
+        .begin_plan_run("s1", "r2", &turn("confirmed", None), 1, 4)
+        .unwrap();
+    let (messages, version) = store.context_snapshot("s1").unwrap();
+    store
+        .apply_surface(
+            "s1",
+            version,
+            &messages[1..],
+            (20, 10),
+            ContextUsage {
+                used: 10,
+                window: 100,
+                segments: Vec::new(),
+            },
+            5,
+        )
+        .unwrap();
+    assert_eq!(store.history_count("s1").unwrap(), 1);
+
+    let replacement = turn("revised", Some("revised"));
+    // A failed insert must roll back the rewind, including its archive.
+    assert!(
+        store
+            .begin_edited_run("s1", "r1", &replacement, original.start_seq, 6)
+            .is_err()
+    );
+    assert_eq!(store.history_count("s1").unwrap(), 1);
+    assert!(!store.plan_state("s1").unwrap().pending);
+    assert!(
+        store
+            .begin_edited_run("s1", "invalid", &replacement, 2, 6)
+            .is_err()
+    );
+
+    let edited = store
+        .begin_edited_run("s1", "r3", &replacement, original.start_seq, 6)
+        .unwrap();
+    assert_eq!(edited.window.id, "s1");
+    assert_eq!(edited.window.title, "first");
+    assert_eq!(edited.window.turns, 2);
+    assert_eq!(edited.window.events.len(), 3);
+    assert_eq!(edited.start_seq, original.start_seq);
+    assert!(edited.plan.pending);
+    assert_eq!(edited.prior_messages.len(), 1);
+    assert_eq!(edited.prior_messages[0]["content"], "first");
+    assert_eq!(store.history_count("s1").unwrap(), 0);
+    let (messages, _) = store.context_snapshot("s1").unwrap();
+    assert_eq!(messages.last().unwrap()["content"], "revised");
+
+    let edited_first = store
+        .begin_edited_run("s1", "r4", &replacement, 1, 7)
+        .unwrap();
+    assert!(edited_first.prior_messages.is_empty());
+    assert_eq!(edited_first.window.title, "revised");
+    assert_eq!(edited_first.window.turns, 1);
+    assert_eq!(edited_first.window.events.len(), 1);
+}
+
+#[test]
 fn finish_run_appends_without_rewriting_prior_events() {
     let store = store();
     store.create_session("s1", "/tmp/a", 1).unwrap();

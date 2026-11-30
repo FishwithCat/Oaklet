@@ -90,6 +90,22 @@ pub(super) fn is_visible_user_event(event: &Event) -> bool {
         && !is_checkpoint(message)
 }
 
+pub(super) fn editable_user_event(
+    conn: &Connection,
+    session_id: &str,
+    seq: i64,
+) -> Result<Event, String> {
+    let event = read_events(
+        conn,
+        "SELECT seq, payload, created_at FROM session_events WHERE session_id = ?1 AND seq = ?2",
+        &[&session_id, &seq],
+    )?;
+    event
+        .into_iter()
+        .find(is_visible_user_event)
+        .ok_or_else(|| "This user message is no longer available to edit.".into())
+}
+
 pub(super) fn read_page(
     conn: &Connection,
     session_id: &str,

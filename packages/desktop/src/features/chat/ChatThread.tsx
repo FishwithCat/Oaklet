@@ -1,7 +1,8 @@
-import { useState } from "react";
-import { CloseRegular, FileRegular } from "@mingcute/react/core-regular";
+import { useRef, useState } from "react";
+import { CloseRegular, FileRegular, PencilRegular } from "@mingcute/react/core-regular";
 import { ImageLightbox } from "../../shared/ImageLightbox";
 import { MarkdownText } from "../../shared/Markdown";
+import { errorText } from "../../shared/error-text";
 import type { SentAttachment } from "./attachments";
 import type { PendingInput } from "./session-model";
 import { ProcessGroup } from "./Process";
@@ -18,6 +19,14 @@ type ImageAttachment = Extract<SentAttachment, { kind: "image" }>;
 
 function isImage(attachment: SentAttachment): attachment is ImageAttachment {
   return attachment.kind === "image";
+}
+
+function focusMessageEditor(textarea: HTMLTextAreaElement | null) {
+  if (!textarea) return;
+  const end = textarea.value.length;
+  textarea.focus();
+  textarea.setSelectionRange(end, end);
+  textarea.scrollTop = textarea.scrollHeight;
 }
 
 function UserMessage({
@@ -91,6 +100,7 @@ export function ChatThread({
   running,
   compacting,
   activeRunId,
+  onEditMessage,
   onApproval,
   onConfirmPlan,
   onRevisePlan,
@@ -103,6 +113,7 @@ export function ChatThread({
   running: boolean;
   compacting: boolean;
   activeRunId: string | null;
+  onEditMessage: (seq: number, text: string) => Promise<void>;
   onApproval: (item: ToolItem, choice: ApprovalChoice) => void;
   onConfirmPlan: (version: number) => Promise<boolean>;
   onRevisePlan: (version: number) => void;
@@ -114,6 +125,32 @@ export function ChatThread({
   onOpenFile: (href: string) => void;
 }) {
   const [preview, setPreview] = useState<ImageAttachment | null>(null);
+  const [edit, setEdit] = useState<{ seq: number; text: string; error: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const threadRef = useRef<HTMLDivElement>(null);
+  const busy = running || compacting;
+
+  function cancelEdit(seq: number) {
+    setEdit(null);
+    requestAnimationFrame(() => {
+      threadRef.current
+        ?.querySelector<HTMLButtonElement>(`[data-seq="${seq}"] .message-edit-button`)
+        ?.focus();
+    });
+  }
+
+  async function submitEdit(seq: number, text: string) {
+    setSaving(true);
+    try {
+      await onEditMessage(seq, text.trim());
+      setEdit(null);
+    } catch (error) {
+      setEdit({ seq, text, error: errorText(error) });
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const blocks = toBlocks(items);
   const latestVersion = latestPlanVersion(items);
   let lastProcessBlock = -1;
@@ -125,7 +162,7 @@ export function ChatThread({
   }
 
   return (
-    <div className="thread" aria-live="polite">
+    <div ref={threadRef} className="thread" aria-live="polite">
       {blocks.map((block, blockIndex) => {
         if (block.kind === "process") {
           return (
@@ -149,6 +186,9 @@ export function ChatThread({
 
         const item = block.item;
         if (item.kind === "user") {
+          const seq = item.seq;
+          const editor = edit?.seq === seq ? edit : null;
+          const attachments = item.attachments ?? [];
           return (
             <div
               className="msg user"
@@ -160,10 +200,62 @@ export function ChatThread({
               data-seq={item.seq}
             >
               <UserMessage
-                text={item.text}
-                attachments={item.attachments ?? []}
+                text={editor ? "" : item.text}
+                attachments={attachments}
                 onPreview={setPreview}
               />
+              {editor ? (
+                <form
+                  className="message-editor"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!saving && !busy && (editor.text.trim() || attachments.length > 0)) {
+                      void submitEdit(editor.seq, editor.text);
+                    }
+                  }}
+                >
+                  <textarea
+                    aria-label="Edit message"
+                    ref={focusMessageEditor}
+                    rows={4}
+                    value={editor.text}
+                    readOnly={saving}
+                    onChange={(event) => setEdit({ ...editor, text: event.target.value, error: "" })}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape" && !event.nativeEvent.isComposing && !saving) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        cancelEdit(editor.seq);
+                      }
+                    }}
+                  />
+                  <p>Resending replaces this message and removes everything that follows it in this chat.</p>
+                  {editor.error && <p className="message-edit-error" role="alert">{editor.error}</p>}
+                  <div className="message-edit-actions">
+                    <button type="button" className="ghost" disabled={saving} onClick={() => cancelEdit(editor.seq)}>
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="primary"
+                      disabled={saving || busy || (!editor.text.trim() && attachments.length === 0)}
+                    >
+                      {saving ? "Sending…" : "Save and resend"}
+                    </button>
+                  </div>
+                </form>
+              ) : seq !== undefined && (
+                <button
+                  type="button"
+                  className="icon-button message-edit-button"
+                  aria-label="Edit message"
+                  title="Edit message"
+                  disabled={busy || edit !== null}
+                  onClick={() => setEdit({ seq, text: item.text, error: "" })}
+                >
+                  <PencilRegular size={15} aria-hidden="true" />
+                </button>
+              )}
             </div>
           );
         }

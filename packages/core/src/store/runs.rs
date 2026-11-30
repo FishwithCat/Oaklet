@@ -1,9 +1,12 @@
 //! Run lifecycle: the user turn that starts a run and the writes that finish it.
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
-use super::events::{append_events, latest_plan, next_seq, plan_state, read_from, read_last_step};
+use super::events::{
+    append_events, editable_user_event, latest_plan, next_seq, plan_state, read_from,
+    read_last_step,
+};
 use super::projection::{save_surface, surface_messages_with};
 use super::{
     ContextUsage, EventPayload, NewUserTurn, PAGE_EVENTS, PlanStatus, RunEnd, RunStart,
@@ -20,7 +23,7 @@ impl Store {
         turn: &NewUserTurn,
         now: i64,
     ) -> Result<RunStart, String> {
-        self.begin_run_inner(session_id, run_id, turn, None, now)
+        self.begin_run_inner(session_id, run_id, turn, None, now, None)
     }
 
     /// Start a run that consumes one pending plan version. The version check,
@@ -33,7 +36,27 @@ impl Store {
         version: u64,
         now: i64,
     ) -> Result<RunStart, String> {
-        self.begin_run_inner(session_id, run_id, turn, Some(version), now)
+        self.begin_run_inner(session_id, run_id, turn, Some(version), now, None)
+    }
+
+    pub(crate) fn editable_message(
+        &self,
+        session_id: &str,
+        seq: i64,
+    ) -> Result<EventPayload, String> {
+        let conn = self.connection()?;
+        Ok(editable_user_event(&conn, session_id, seq)?.payload)
+    }
+
+    pub(crate) fn begin_edited_run(
+        &self,
+        session_id: &str,
+        run_id: &str,
+        turn: &NewUserTurn,
+        seq: i64,
+        now: i64,
+    ) -> Result<RunStart, String> {
+        self.begin_run_inner(session_id, run_id, turn, None, now, Some(seq))
     }
 
     fn begin_run_inner(
@@ -43,11 +66,15 @@ impl Store {
         turn: &NewUserTurn,
         confirm_plan: Option<u64>,
         now: i64,
+        edit_seq: Option<i64>,
     ) -> Result<RunStart, String> {
         let mut conn = self.connection()?;
         let tx = conn
             .transaction()
             .map_err(|error| format!("Could not start the run: {error}"))?;
+        if let Some(seq) = edit_seq {
+            rewind_for_edit(&tx, session_id, seq)?;
+        }
         let current_title: Option<String> = tx
             .query_row(
                 "SELECT title FROM sessions WHERE id = ?1",
@@ -288,4 +315,49 @@ impl Store {
             .map_err(|error| format!("Could not recover old runs: {error}"))?;
         Ok(stale.len())
     }
+}
+
+fn rewind_for_edit(conn: &Connection, id: &str, seq: i64) -> Result<(), String> {
+    let event = editable_user_event(conn, id, seq)?;
+    let error = |error| format!("Could not replace the message: {error}");
+    conn.execute(
+        "DELETE FROM session_events WHERE session_id = ?1 AND seq >= ?2",
+        params![id, seq],
+    )
+    .map_err(error)?;
+    // Cascading deletes cover the cut events. Earlier originals can also have
+    // been archived by a compaction in the discarded tail.
+    conn.execute(
+        "DELETE FROM archived_messages WHERE session_id = ?1
+         AND event_seq > COALESCE((
+             SELECT MAX(json_extract(payload, '$.shadowed_through')) FROM session_events
+             WHERE session_id = ?1 AND json_extract(payload, '$.type') = 'compaction'
+         ), 0)
+         AND event_seq NOT IN (
+             SELECT archived.value FROM session_events, json_each(payload, '$.archived') AS archived
+             WHERE session_id = ?1 AND json_extract(payload, '$.type') = 'context'
+         )",
+        [id],
+    )
+    .map_err(error)?;
+    conn.execute(
+        "DELETE FROM runs WHERE session_id = ?1 AND (finished_at IS NULL OR finished_at >= ?2)",
+        params![id, event.created_at],
+    )
+    .map_err(error)?;
+    conn.execute(
+        "UPDATE sessions SET turns = prefix.turns,
+            title = CASE WHEN prefix.turns = 0 THEN '' ELSE title END,
+            context_used = NULL, context_window = NULL, context_segments = NULL
+         FROM (
+            SELECT COUNT(*) AS turns FROM session_events WHERE session_id = ?1
+              AND json_extract(payload, '$.type') = 'message'
+              AND json_extract(payload, '$.message.role') = 'user'
+              AND COALESCE(json_extract(payload, '$.display.hidden'), 0) = 0
+              AND COALESCE(json_extract(payload, '$.message.oaklet_checkpoint'), 0) = 0
+         ) AS prefix WHERE id = ?1",
+        [id],
+    )
+    .map_err(error)?;
+    Ok(())
 }

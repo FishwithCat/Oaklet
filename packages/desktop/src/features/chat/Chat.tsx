@@ -68,6 +68,7 @@ export function Chat({
   stepUsage,
   model,
   onSend,
+  onEditMessage,
   onStop,
   onCompact,
   onLoadOlder,
@@ -110,6 +111,7 @@ export function Chat({
     mode: SendMode,
     retryWorktree?: boolean,
   ) => Promise<boolean>;
+  onEditMessage: (sessionId: string, seq: number, text: string) => Promise<void>;
   onStop: () => void;
   onCompact: () => void;
   onLoadOlder: () => Promise<boolean>;
@@ -492,11 +494,28 @@ export function Chat({
             <Welcome />
           ) : (
             <ChatThread
+              key={activeTabId}
               sessionId={activeTabId}
               items={items}
               running={running}
               compacting={compacting}
               activeRunId={activeRunId}
+              onEditMessage={async (seq, text) => {
+                if (submittingRef.current.has(activeTabId)) {
+                  throw new Error("Wait for the current message to send.");
+                }
+                submittingRef.current.add(activeTabId);
+                try {
+                  await onEditMessage(activeTabId, seq, text);
+                  if (activeTabIdRef.current === activeTabId) {
+                    stickToBottomRef.current = true;
+                    pinToBottom();
+                    composerRef.current?.focus();
+                  }
+                } finally {
+                  submittingRef.current.delete(activeTabId);
+                }
+              }}
               onApproval={onApproval}
               onConfirmPlan={(version) => onConfirmPlan(activeTabId, version)}
               onRevisePlan={() => composerRef.current?.focus()}

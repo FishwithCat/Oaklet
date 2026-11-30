@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::mentions;
 use crate::spill;
+use crate::store::{EventPayload, NewUserTurn};
 
 const MAX_ATTACHMENTS: usize = 20;
 const MAX_FILE_BYTES: usize = 200_000;
@@ -152,6 +153,57 @@ pub(super) fn build_user_turn(
     }
 
     Ok((message, display, names))
+}
+
+pub(super) fn edit_user_turn(text: &str, original: EventPayload) -> Result<NewUserTurn, String> {
+    let EventPayload::Message { message, display } = original else {
+        return Err("This user message is no longer available to edit.".into());
+    };
+    let original_text = display
+        .as_ref()
+        .and_then(|display| display["text"].as_str());
+    if mentions::has(text, "worktree")
+        && !original_text.is_some_and(|text| mentions::has(text, "worktree"))
+    {
+        return Err(
+            "Editing a message uses the current checkout. Remove @worktree to send.".into(),
+        );
+    }
+
+    let attachments = display
+        .as_ref()
+        .and_then(|display| display["attachments"].as_array());
+    let names: Vec<_> = attachments
+        .into_iter()
+        .flatten()
+        .filter_map(|attachment| attachment["name"].as_str().map(str::to_owned))
+        .collect();
+    let mut edited = json!({ "text": text });
+    let content = mentions::strip_queue(text);
+    let content = content.trim();
+    let message_content = if let Some(attachments) = attachments.filter(|list| !list.is_empty()) {
+        let parts = message["content"]
+            .as_array()
+            .filter(|parts| matches!(parts.len().checked_sub(attachments.len()), Some(0 | 1)))
+            .ok_or("The original attachments could not be recovered.")?;
+        let mut retained = parts[parts.len() - attachments.len()..].to_vec();
+        if !content.is_empty() {
+            retained.insert(0, json!({ "type": "text", "text": content }));
+        }
+        edited["attachments"] = json!(attachments);
+        Value::Array(retained)
+    } else {
+        if content.is_empty() {
+            return Err("A message is required.".into());
+        }
+        Value::String(content.to_owned())
+    };
+    let title = session_title(&mentions::strip(text), &names);
+    Ok(NewUserTurn {
+        message: json!({ "role": "user", "content": message_content }),
+        display: Some(edited),
+        title: (!title.is_empty()).then_some(title),
+    })
 }
 
 /// Inline preview for a spilled attachment: enough to recognize the file,

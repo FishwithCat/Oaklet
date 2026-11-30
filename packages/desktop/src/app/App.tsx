@@ -435,6 +435,7 @@ function App() {
           stepUsage={session.stepUsage}
           model={config.model}
           onSend={send}
+          onEditMessage={session.editMessage}
           onStop={session.stop}
           onCompact={session.compact}
           onLoadOlder={session.loadOlder}

@@ -16,6 +16,7 @@ import {
   applyApprovalResolved,
   applyContext,
   applyDeltas,
+  applyEditedSend,
   applyPending,
   applySteered,
   applyToolResult,
@@ -524,6 +525,34 @@ export function useAgentSession({
     }
   }
 
+  async function editMessage(sessionId: string, seq: number, text: string): Promise<void> {
+    const tab = sessionsRef.current[sessionId];
+    if (!enabled || !tab || tab.running || tab.compacting ||
+        compactingIdsRef.current.has(sessionId) || loadingOlderRef.current) {
+      throw new Error("Wait for this chat to finish before editing a message.");
+    }
+    const message = tab.items.find((item) => item.kind === "user" && item.seq === seq);
+    if (message?.kind !== "user") throw new Error("This user message is no longer available to edit.");
+    const workspaceAtStart = workspaceRef.current;
+    putSession(withItems(
+      { ...tab, running: true, activeRunId: null, pending: [], context: null, lastUsage: null },
+      [...tab.items.filter((item) => item.seq !== undefined && item.seq < seq), { ...message, text }],
+    ));
+    try {
+      const edited = await invoke<SessionView>("session_edit_message", { sessionId, seq, text });
+      const current = sessionsRef.current[sessionId];
+      if (workspaceRef.current === workspaceAtStart && current) {
+        putSession(applyEditedSend(current, edited, seq));
+        refreshHistory();
+      }
+    } catch (error) {
+      if (workspaceRef.current === workspaceAtStart && sessionsRef.current[sessionId]) {
+        putSession(tab);
+      }
+      throw error;
+    }
+  }
+
   function stop() {
     const tab = sessionsRef.current[activeTabIdRef.current];
     if (tab?.running) void invoke("session_stop", { sessionId: tab.id });
@@ -844,6 +873,7 @@ export function useAgentSession({
     closeTab,
     closeTabsToRight,
     send,
+    editMessage,
     removePending,
     confirmPlan,
     checkPlanBaseline,

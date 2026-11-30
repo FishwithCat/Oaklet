@@ -4,7 +4,7 @@ use tauri::{AppHandle, Manager};
 
 use super::{
     ChatState,
-    run::{RunContext, RunTrigger, start_run},
+    run::{RunContext, RunInput, RunTrigger, start_run},
 };
 use crate::SharedState;
 use crate::store::NewUserTurn;
@@ -116,7 +116,7 @@ fn wake_notice(
         session_id,
         RunTrigger::Notice,
         config,
-        turn,
+        RunInput::Direct(turn),
         cancel,
         cancel_handle,
     )?;
