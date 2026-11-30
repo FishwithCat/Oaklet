@@ -313,9 +313,10 @@ pub(crate) async fn create(
     let name = relative_name(branch)?;
     let source = root(directory).await?;
     let common_dir = common(&source).await?;
-    if !common_dir.starts_with(directory) {
+    if !crate::paths::is_inside(&source, &common_dir) {
         return Err(
-            "This checkout's shared Git directory is outside the writable worktree root.".into(),
+            "This checkout's shared Git directory is outside the checkout, so no worktree can be created from it."
+                .into(),
         );
     }
     let revision = request.from.as_deref().unwrap_or("HEAD");
@@ -573,14 +574,12 @@ mod tests {
     use super::*;
     use crate::tools::{CancelHandle, test_support::temp_root};
 
-    #[tokio::test]
-    async fn keeps_the_source_intact_and_restores_the_original_checkout() {
-        let source = temp_root("session-worktree");
-        git(&source, &["init", "-b", "main"]).await.unwrap();
+    async fn init_repository(source: &Path) {
+        git(source, &["init", "-b", "main"]).await.unwrap();
         std::fs::write(source.join("tracked"), "committed").unwrap();
-        git(&source, &["add", "tracked"]).await.unwrap();
+        git(source, &["add", "tracked"]).await.unwrap();
         git(
-            &source,
+            source,
             &[
                 "-c",
                 "user.name=Oaklet",
@@ -593,6 +592,90 @@ mod tests {
         )
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn creates_a_worktree_from_a_directory_below_the_repository_root() {
+        let source = temp_root("session-worktree-nested");
+        init_repository(&source).await;
+        let nested = source.join("packages/app");
+        std::fs::create_dir_all(&nested).unwrap();
+        let (_handle, cancel) = CancelHandle::new();
+        let entry = create(
+            &nested,
+            WorktreeRequest {
+                name: Some("feature/nested".into()),
+                from: None,
+            },
+            "",
+            &cancel,
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            Path::new(&entry.path),
+            source.join(".agents/worktrees/feature/nested")
+        );
+        assert_eq!(entry.source, text(&source).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(Path::new(&entry.path).join("tracked")).unwrap(),
+            "committed"
+        );
+        assert_eq!(
+            enter(&nested, "feature/nested")
+                .await
+                .unwrap()
+                .unwrap()
+                .path,
+            entry.path
+        );
+        std::fs::remove_dir_all(&source).unwrap();
+    }
+
+    #[tokio::test]
+    async fn refuses_a_shared_git_directory_outside_the_checkout() {
+        let source = temp_root("session-worktree-separate");
+        init_repository(&source).await;
+        let metadata_parent = temp_root("session-worktree-metadata");
+        let metadata = metadata_parent.join("git");
+        let detached = temp_root("session-worktree-detached");
+        let (_handle, cancel) = CancelHandle::new();
+        git(
+            &detached,
+            &[
+                "clone",
+                "--separate-git-dir",
+                text(&metadata).unwrap(),
+                text(&source).unwrap(),
+                "clone",
+            ],
+        )
+        .await
+        .unwrap();
+        let clone = detached.join("clone");
+        let error = create(
+            &clone,
+            WorktreeRequest {
+                name: Some("feature/separate".into()),
+                from: None,
+            },
+            "",
+            &cancel,
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("shared Git directory"), "{error}");
+        std::fs::remove_dir_all(&source).unwrap();
+        std::fs::remove_dir_all(&metadata_parent).unwrap();
+        std::fs::remove_dir_all(&detached).unwrap();
+    }
+
+    #[tokio::test]
+    async fn keeps_the_source_intact_and_restores_the_original_checkout() {
+        let source = temp_root("session-worktree");
+        init_repository(&source).await;
         std::fs::write(source.join("tracked"), "dirty").unwrap();
         std::fs::write(source.join("untracked"), "only in the source").unwrap();
         let (_handle, cancel) = CancelHandle::new();
