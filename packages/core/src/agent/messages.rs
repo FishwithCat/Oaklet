@@ -168,7 +168,7 @@ pub(crate) fn system_prompt(
             .map(|scope| format!("root `{}`", scope.model_root))
             .unwrap_or_else(|| "in the workspace".to_string());
         rules.push(format!(
-            "This is an architecture planning turn: the user started it with @arch, or it revises \
+            "This is an architecture planning turn: the user started it with /arch, or it revises \
              a plan already under review. It stays read-only until the user confirms the plan card. \
              Query the LikeC4 model {model} with likec4_mcp before planning, reference real element \
              IDs and source paths, and validate the complete native diff with \
@@ -184,9 +184,9 @@ pub(crate) fn system_prompt(
             "This workspace has LikeC4 architecture sources ({}). This is a normal execution turn: \
              make the requested change, and update the model like any other source file when the \
              change affects it. Architecture review is opt-in: only a message the user starts with \
-             @arch opens read-only planning. Never call present_plan or validate_architecture_diff \
+             /arch opens read-only planning. Never call present_plan or validate_architecture_diff \
              here. If the request is a substantial architecture change, finish the requested work \
-             and tell the user they can send it with @arch to review a validated model diff before \
+             and tell the user they can send it with /arch to review a validated model diff before \
              implementation. Do not create a model when none exists.",
             model_sources.join(", ")
         ));
@@ -458,7 +458,7 @@ mod tests {
         let prompt = prompt_text(&AppConfig::default(), &ToolRegistry::new(), &sources, None);
         assert!(prompt.contains("architecture/model.c4"));
         assert!(prompt.contains("normal execution turn"));
-        assert!(prompt.contains("@arch"));
+        assert!(prompt.contains("/arch"));
         assert!(prompt.contains("Never call present_plan"));
 
         let without_sources = prompt_text(&AppConfig::default(), &ToolRegistry::new(), &[], None);

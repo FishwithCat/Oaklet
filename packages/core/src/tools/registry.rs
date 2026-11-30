@@ -242,7 +242,7 @@ impl ToolRegistry {
         };
         if tool.plan_only() && !self.plan_tools_active() {
             return ToolOutcome::failure(
-                "Architecture planning is not active. Start the message with @arch to plan a change."
+                "Architecture planning is not active. Start the message with /arch to plan a change."
                     .to_string(),
             );
         }

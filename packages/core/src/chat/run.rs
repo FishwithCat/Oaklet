@@ -23,7 +23,7 @@ use crate::{SharedState, context};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RunTrigger {
     User,
-    /// The user typed the `@arch` mention: plan only, never edit.
+    /// The user typed the `/arch` mention: plan only, never edit.
     Arch,
     Worktree(bool),
     Notice,
@@ -755,7 +755,7 @@ struct SteeredEvent {
     pending: Vec<PendingInputView>,
 }
 
-/// A plain user turn executes normally. `@arch` and plan revisions are
+/// A plain user turn executes normally. `/arch` and plan revisions are
 /// planning-only; a reviewed plan starts writable and can return to planning if
 /// the work grows beyond the approved scope.
 fn plans_turn(trigger: RunTrigger, pending_plan: bool) -> bool {

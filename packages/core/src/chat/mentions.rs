@@ -1,7 +1,7 @@
-//! Mention commands typed in the composer.
+//! Slash commands typed in the composer.
 //!
-//! The backend reads `@arch` for read-only architecture planning, `@worktree`
-//! to create the chat's worktree, and `@queue` to wait for the next turn.
+//! The backend reads `/arch` for read-only architecture planning, `/worktree`
+//! to create the chat's worktree, and `/queue` to wait for the next turn.
 //! The desktop test checks that `packages/desktop/src/features/chat/mentions.ts`
 //! and this list use the same command names.
 
@@ -30,7 +30,7 @@ pub const COMMANDS: &[MentionCommand] = &[
     },
 ];
 
-/// Commands mentioned in `text`, in order, without duplicates.
+/// Slash commands in `text`, in order, without duplicates.
 pub fn parse(text: &str) -> Vec<&'static MentionCommand> {
     let mut found: Vec<&'static MentionCommand> = Vec::new();
     for (_, _, command) in tokens(text) {
@@ -45,7 +45,7 @@ pub fn has(text: &str, name: &str) -> bool {
     parse(text).iter().any(|command| command.name == name)
 }
 
-/// Drop known mention tokens so a session title reads as the user's request.
+/// Drop known command tokens so a session title reads as the user's request.
 pub fn strip(text: &str) -> String {
     strip_tokens(text, |_| true)
         .split_whitespace()
@@ -72,7 +72,7 @@ fn strip_tokens(text: &str, remove: impl Fn(&MentionCommand) -> bool) -> String 
 }
 
 fn tokens(text: &str) -> impl Iterator<Item = (usize, usize, &'static MentionCommand)> {
-    text.match_indices('@').filter_map(move |(start, _)| {
+    text.match_indices('/').filter_map(move |(start, _)| {
         if !starts_token(text, start) {
             return None;
         }
@@ -80,6 +80,9 @@ fn tokens(text: &str) -> impl Iterator<Item = (usize, usize, &'static MentionCom
         let end = rest
             .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
             .unwrap_or(rest.len());
+        if rest[end..].starts_with(['.', '/', '\\', '_']) {
+            return None;
+        }
         let command = COMMANDS
             .iter()
             .find(|command| command.name.eq_ignore_ascii_case(&rest[..end]))?;
@@ -87,7 +90,7 @@ fn tokens(text: &str) -> impl Iterator<Item = (usize, usize, &'static MentionCom
     })
 }
 
-/// A mention starts at the beginning of the text or after whitespace. Quoted
+/// A command starts at the beginning of the text or after whitespace. Quoted
 /// lines are context, so an excerpt can't opt the user into a command.
 fn starts_token(text: &str, at: usize) -> bool {
     let before = &text[..at];
@@ -102,48 +105,53 @@ mod tests {
 
     #[test]
     fn recognizes_a_leading_or_inline_command() {
-        assert!(has("@arch add a worker", "arch"));
-        assert!(has("please @arch this change", "arch"));
-        assert!(has("@ARCH add a worker", "arch"));
+        assert!(has("/arch add a worker", "arch"));
+        assert!(has("please /arch this change", "arch"));
+        assert!(has("/ARCH add a worker", "arch"));
         assert_eq!(parse("fix it").len(), 0);
     }
 
     #[test]
-    fn ignores_unknown_commands_and_addresses() {
+    fn ignores_paths_unknown_commands_and_old_syntax() {
         assert!(!has("dev@arch.example", "arch"));
-        assert!(!has("@architecture review", "arch"));
-        assert!(!has("@archived", "arch"));
-        assert!(!has("@", "arch"));
+        assert!(!has("@arch add a worker", "arch"));
+        assert!(!has("/architecture review", "arch"));
+        assert!(!has("/archived", "arch"));
+        assert!(!has("/", "arch"));
+        assert!(!has("read /arch/model.c4", "arch"));
+        assert!(!has("read /arch.c4", "arch"));
+        assert!(!has("read /arch_backup", "arch"));
+        assert!(!has("read https://example.com/arch", "arch"));
     }
 
     #[test]
     fn quoted_excerpts_leave_commands_literal() {
-        let text = "@queue explain this\n\n> ```\n> File src/main.rs:4\n>\n> @worktree @ARCH @queue\n> ```";
+        let text = "/queue explain this\n\n> ```\n> File src/main.rs:4\n>\n> /worktree /ARCH /queue\n> ```";
         let found = parse(text);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name, "queue");
-        assert!(strip(text).contains("> @worktree @ARCH @queue"));
+        assert!(strip(text).contains("> /worktree /ARCH /queue"));
     }
 
     #[test]
     fn reports_each_command_once() {
-        let found = parse("@arch add it, @arch again");
+        let found = parse("/arch add it, /arch again");
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name, "arch");
     }
 
     #[test]
     fn strips_commands_for_the_session_title() {
-        assert_eq!(strip("@arch add a worker"), "add a worker");
-        assert_eq!(strip("@worktree add a worker"), "add a worker");
-        assert_eq!(strip("  @arch   add   a worker "), "add a worker");
+        assert_eq!(strip("/arch add a worker"), "add a worker");
+        assert_eq!(strip("/worktree add a worker"), "add a worker");
+        assert_eq!(strip("  /arch   add   a worker "), "add a worker");
         assert_eq!(strip("mail dev@arch.example"), "mail dev@arch.example");
     }
 
     #[test]
     fn recognizes_the_worktree_command() {
-        assert!(has("@worktree fix login", "worktree"));
-        assert!(has("@WORKTREE fix login", "worktree"));
-        assert!(!has("@worktrees fix login", "worktree"));
+        assert!(has("/worktree fix login", "worktree"));
+        assert!(has("/WORKTREE fix login", "worktree"));
+        assert!(!has("/worktrees fix login", "worktree"));
     }
 }

@@ -1,6 +1,6 @@
 # Oaklet Linux 兼容方案
 
-首版建议支持 **Ubuntu Desktop 24.04 LTS x64（`x86_64-unknown-linux-gnu`）、GNOME Wayland 和 Xorg、本地 ext4 工作区**，通过 GitHub Releases 提供 `.deb`。验收范围包括工作区、多窗口、聊天及历史、文件编辑、Git、`@worktree`、终端和 MCP。Architecture 预览与 `likec4_mcp` 继续要求 Node.js 22.23.3 或更高版本。其他发行版、ARM64、AppImage、RPM、Flatpak、Snap 和网络文件系统留待扩展目标时单独验收。 [Windows 迁移方案](windows-migration-plan.md) · [Tauri Debian 打包](https://v2.tauri.app/distribute/debian/)
+首版建议支持 **Ubuntu Desktop 24.04 LTS x64（`x86_64-unknown-linux-gnu`）、GNOME Wayland 和 Xorg、本地 ext4 工作区**，通过 GitHub Releases 提供 `.deb`。验收范围包括工作区、多窗口、聊天及历史、文件编辑、Git、`/worktree`、终端和 MCP。Architecture 预览与 `likec4_mcp` 继续要求 Node.js 22.23.3 或更高版本。其他发行版、ARM64、AppImage、RPM、Flatpak、Snap 和网络文件系统留待扩展目标时单独验收。 [Windows 迁移方案](windows-migration-plan.md) · [Tauri Debian 打包](https://v2.tauri.app/distribute/debian/)
 
 当前前端和 Architecture helper 已在 Ubuntu CI 运行，Rust 原生检查和发布覆盖 macOS、Windows。Linux 可以复用现有 Unix 命令和进程组、PTY、SQLite 及非 macOS 的 `Ctrl` 快捷键。需要直接修正的是路径处理、第二次启动时相对路径的解析，以及 Linux 代理设置的说明。原生构建、WebKitGTK 桌面交互和安装包需要在目标系统验收。 [测试工作流](../.github/workflows/test.yml) · [进程组实现](../packages/core/src/process_tree.rs) · [终端实现](../packages/core/src/terminal.rs) · [快捷键](../packages/desktop/src/app/shortcuts.ts)
 
@@ -31,7 +31,7 @@ pnpm tauri dev
 ## 2. 修正文件路径和单实例启动
 
 - **文件名与分隔符。** `file-model.ts` 和 `quick-open.ts` 同时按 `/` 和 `\` 拆分路径，Rust 搜索工具也会无条件把 `\` 换成 `/`。Linux 文件名可以包含反斜杠。把这种转换限制在实际接收 Windows 路径的入口，保留 Unix 文件名原值。添加包含 `a\b.txt` 和 `a/b.txt` 的回归夹具，确认文件树标记、快速打开、面包屑、复制路径、搜索结果和 Git diff 能区分并打开正确文件。Unix `OsStr` 到字符串 IPC 的转换也要检查。首版以 UTF-8 工作区和文件名为范围，非 UTF-8 条目应跳过或报错，避免用替代字符回传可操作路径。 [文件模型](../packages/desktop/src/features/files/file-model.ts) · [快速打开](../packages/desktop/src/features/files/quick-open.ts) · [Rust 搜索工具](../packages/core/src/tools/search.rs) · [文件 IPC](../packages/core/src/files.rs)
-- **工作区与 Git。** 复用 Rust 路径规范化和 `.git` 写入保护。在 ext4 验证大小写不同的文件或目录保持独立，同一工作区的符号链接复用窗口，指向工作区外的链接无法通过文件工具写入。验证带中文和空格的路径、Git 重命名、未跟踪文件、历史 diff，以及 `@worktree` 创建、恢复和归档。编辑器和文件工具已有同目录临时文件发布逻辑，重点验收执行位、只读文件、外部编辑冲突、失败后的临时文件清理及 LF/CRLF 保留。 [工作区检查](../packages/core/src/tools/workspace.rs) · [Git 集成](../packages/core/src/git.rs) · [Worktree](../packages/core/src/worktrees.rs) · [编辑器保存](../packages/core/src/files.rs) · [文件工具](../packages/core/src/tools/fs.rs) · [补丁发布](../packages/core/src/tools/patch/commit.rs)
+- **工作区与 Git。** 复用 Rust 路径规范化和 `.git` 写入保护。在 ext4 验证大小写不同的文件或目录保持独立，同一工作区的符号链接复用窗口，指向工作区外的链接无法通过文件工具写入。验证带中文和空格的路径、Git 重命名、未跟踪文件、历史 diff，以及 `/worktree` 创建、恢复和归档。编辑器和文件工具已有同目录临时文件发布逻辑，重点验收执行位、只读文件、外部编辑冲突、失败后的临时文件清理及 LF/CRLF 保留。 [工作区检查](../packages/core/src/tools/workspace.rs) · [Git 集成](../packages/core/src/git.rs) · [Worktree](../packages/core/src/worktrees.rs) · [编辑器保存](../packages/core/src/files.rs) · [文件工具](../packages/core/src/tools/fs.rs) · [补丁发布](../packages/core/src/tools/patch/commit.rs)
 - **命令行与单实例。** Linux 插件通过会话 D-Bus 转发参数和第二次启动的工作目录，Oaklet 目前丢弃该目录。把回调的 `cwd` 传入现有入口，先用它解析 `--workspace`、`-w` 和位置参数中的相对路径，再规范化。测试从不同目录执行 `oaklet --workspace .`、绝对路径和无参数二次启动。Wayland 下同时测试工作区是否打开、已有窗口是否复用，以及桌面会话如何呈现窗口激活请求。 [单实例入口](../packages/core/src/lib.rs) · [参数解析与窗口处理](../packages/core/src/windows.rs) · [Tauri 单实例插件](https://v2.tauri.app/plugin/single-instance/)
 
 ## 3. 验收桌面、命令与可选依赖
@@ -60,7 +60,7 @@ pnpm tauri build --ci --target x86_64-unknown-linux-gnu --bundles deb
 | --- | --- |
 | Linux CI | Rust 测试和 Clippy、前端与 helper 测试和构建、`.deb` 生成及元数据和资源检查。 |
 | 干净 Ubuntu 24.04 GNOME Wayland | 依赖解析、菜单启动、聊天和历史、工作区选择、单实例转发、输入法、剪贴板和退出。完成覆盖升级及卸载重装。 |
-| Ubuntu 24.04 GNOME Xorg 和开发环境 | 复测窗口、输入法、拖放。覆盖 ext4 路径边界、Git 与 `@worktree`、PTY 及进程清理、代理、Architecture 和两种 MCP 传输。 |
+| Ubuntu 24.04 GNOME Xorg 和开发环境 | 复测窗口、输入法、拖放。覆盖 ext4 路径边界、Git 与 `/worktree`、PTY 及进程清理、代理、Architecture 和两种 MCP 传输。 |
 | macOS 与 Windows 回归 | 现有 CI 通过。复测共享路径处理、快捷键和第二次启动的相对工作区，验证现有安装包构建。 |
 
 验收通过后，让独立 Linux 工作流在 `v*` 标签对应的 GitHub Release 创建后追加 `.deb`。同步 README 的安装、快捷键和日志路径，以及 CONTRIBUTING 的 Linux 构建说明。遇到工作区边界错误、进程残留、安装依赖失配或升级丢数据时暂停 Linux 发布。已发布包出现阻断问题时撤下该 Linux 产物并保留用户目录，确认旧版能读取现有数据后再提供回退步骤。 [macOS 发布](../.github/workflows/macos-release.yml) · [Windows 发布](../.github/workflows/windows-release.yml) · [README](../README.md) · [CONTRIBUTING](../CONTRIBUTING.md)

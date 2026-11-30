@@ -15,7 +15,7 @@ fn editing_an_attachment_only_message_keeps_the_original_model_parts() {
     )
     .unwrap();
     let edited = edit_user_turn(
-        "Look closer @queue",
+        "Look closer /queue",
         EventPayload::Message {
             message: message.clone(),
             display: Some(display.clone()),
@@ -63,7 +63,7 @@ fn reads_the_composer_attachment_shape() {
 #[test]
 fn builds_user_content_and_display_items_for_attachments() {
     let (message, display, names) = build_user_turn(
-        "@queue look",
+        "/queue look",
         &[
             IncomingAttachment::Image {
                 name: "shot.png".into(),
@@ -95,7 +95,7 @@ fn builds_user_content_and_display_items_for_attachments() {
         message["content"][2],
         json!({ "type": "text", "text": "Attached file notes.md:\n\nhi" })
     );
-    assert_eq!(display["text"], "@queue look");
+    assert_eq!(display["text"], "/queue look");
     assert_eq!(
         display["attachments"][0]["thumbnail"],
         "data:image/jpeg;base64,BBB"
@@ -117,33 +117,33 @@ fn plain_text_keeps_the_string_content_shape() {
 fn queue_mentions_only_appear_in_the_display_text() {
     let spill_root = Path::new(env!("CARGO_MANIFEST_DIR"));
     for (text, expected) in [
-        ("@queue 有什么亮点?", "有什么亮点?"),
+        ("/queue 有什么亮点?", "有什么亮点?"),
         (
-            "Please @QUEUE review this @arch\n\n> @queue is a command\n\n- Keep this line",
-            "Please review this @arch\n\n> @queue is a command\n\n- Keep this line",
+            "Please /QUEUE review this /arch\n\n> /queue is a command\n\n- Keep this line",
+            "Please review this /arch\n\n> /queue is a command\n\n- Keep this line",
         ),
         (
-            "Email dev@queue.example about @queue-later",
-            "Email dev@queue.example about @queue-later",
+            "Check /queue/jobs.json and /queue-later",
+            "Check /queue/jobs.json and /queue-later",
         ),
     ] {
         let (message, display, _) = build_user_turn(text, &[], spill_root, "run-1").unwrap();
         assert_eq!(message["content"], expected);
         assert_eq!(display["text"], text);
     }
-    assert!(build_user_turn("@queue", &[], spill_root, "run-1").is_err());
+    assert!(build_user_turn("/queue", &[], spill_root, "run-1").is_err());
 
     let file = IncomingAttachment::File {
         name: "notes.md".into(),
         bytes: 6,
-        text: "@queue".into(),
+        text: "/queue".into(),
     };
-    let (message, display, _) = build_user_turn("@queue", &[file], spill_root, "run-1").unwrap();
+    let (message, display, _) = build_user_turn("/queue", &[file], spill_root, "run-1").unwrap();
     assert_eq!(
         message["content"],
-        json!([{ "type": "text", "text": "Attached file notes.md:\n\n@queue" }])
+        json!([{ "type": "text", "text": "Attached file notes.md:\n\n/queue" }])
     );
-    assert_eq!(display["text"], "@queue");
+    assert_eq!(display["text"], "/queue");
 }
 
 #[test]

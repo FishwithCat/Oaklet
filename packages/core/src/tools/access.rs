@@ -67,7 +67,7 @@ impl Assessment {
 /// Per-run capability gate.
 ///
 /// A normal turn executes like the agent always has. A turn started with
-/// `@arch` is planning-only: the model classifies it with `assess_change`, but
+/// `/arch` is planning-only: the model classifies it with `assess_change`, but
 /// execution stays closed until the user confirms the plan card. A run started
 /// by a background notice is locked and can never open execution either.
 pub struct Access {
@@ -116,7 +116,7 @@ impl Access {
         Self::new(ToolAccess::Execute, false, false, false)
     }
 
-    /// An `@arch` turn: read-only until the user confirms the plan card.
+    /// An `/arch` turn: read-only until the user confirms the plan card.
     pub fn planning() -> Arc<Self> {
         Self::new(ToolAccess::ReadOnly, false, true, true)
     }
@@ -166,7 +166,7 @@ impl Access {
         let mut state = self.lock();
         if state.planning_only {
             let mut assessment = assessment;
-            // `@arch` always ends at the review card. Re-label a direct
+            // `/arch` always ends at the review card. Re-label a direct
             // implementation as an assessment so the turn still records a plan.
             if assessment.opens_execution() {
                 assessment.intent = Intent::Evaluate;

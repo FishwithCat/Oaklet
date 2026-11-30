@@ -8,18 +8,25 @@ import {
   mentionOptions,
 } from "../src/features/chat/mentions.ts";
 
-test("opening a mention at the start or after whitespace", () => {
-  assert.deepEqual(activeMention("@", 1), { start: 0, end: 1, query: "" });
-  assert.deepEqual(activeMention("please @ar", 10), {
+test("opening slash commands at the start or after whitespace", () => {
+  assert.deepEqual(activeMention("/", 1), { start: 0, end: 1, query: "" });
+  assert.deepEqual(activeMention("please /ar", 10), {
     start: 7,
     end: 10,
     query: "ar",
   });
-  assert.equal(activeMention("dev@arch.example", 10), null);
   assert.equal(activeMention("plain text", 10), null);
 });
 
-test("completion filters by prefix and matches every command at @", () => {
+test("paths and the old prefix do not open slash commands", () => {
+  assert.equal(activeMention("@", 1), null);
+  assert.equal(activeMention("/arch/model.c4", 5), null);
+  assert.equal(activeMention("/arch.c4", 5), null);
+  assert.equal(activeMention("/arch_backup", 5), null);
+  assert.equal(activeMention("https://example.com/arch", 24), null);
+});
+
+test("completion filters by prefix and matches every command at /", () => {
   assert.deepEqual(
     mentionOptions("").map((command) => command.name),
     MENTION_COMMANDS.map((command) => command.name),
@@ -36,17 +43,17 @@ test("completion filters by prefix and matches every command at @", () => {
 });
 
 test("inserting a command replaces the typed token and leaves a space", () => {
-  const mention = activeMention("plan @ar a worker", 8);
+  const mention = activeMention("plan /ar a worker", 8);
   assert.ok(mention);
-  assert.deepEqual(insertMention("plan @ar a worker", mention, "arch"), {
-    value: "plan @arch a worker",
+  assert.deepEqual(insertMention("plan /ar a worker", mention, "arch"), {
+    value: "plan /arch a worker",
     caret: 11,
   });
   // Text right of the caret belongs to the token and is replaced too.
-  const inside = activeMention("@arch worker", 4);
+  const inside = activeMention("/arch worker", 4);
   assert.ok(inside);
-  assert.deepEqual(insertMention("@arch worker", inside, "arch"), {
-    value: "@arch worker",
+  assert.deepEqual(insertMention("/arch worker", inside, "arch"), {
+    value: "/arch worker",
     caret: 6,
   });
 });

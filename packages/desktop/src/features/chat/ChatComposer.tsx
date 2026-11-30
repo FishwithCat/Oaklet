@@ -305,7 +305,7 @@ export function ChatComposer({
                 onClick={() => acceptMention(option)}
               >
                 <span className="mention-copy">
-                  <span className="mention-name">@{option.name}</span>
+                  <span className="mention-name">/{option.name}</span>
                   <span className="mention-description">{option.description}</span>
                 </span>
                 <kbd aria-hidden="true">↵</kbd>

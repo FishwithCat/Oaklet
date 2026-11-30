@@ -151,7 +151,7 @@ mod tests {
             assess(&access, Intent::Implement, ArchitectureImpact::None),
             ToolAccess::ReadOnly
         );
-        // An @arch turn still ends at the review card.
+        // An /arch turn still ends at the review card.
         assert!(access.assessment().is_some_and(Assessment::needs_plan));
         assert_eq!(
             assess(&access, Intent::Question, ArchitectureImpact::None),

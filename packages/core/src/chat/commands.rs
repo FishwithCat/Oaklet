@@ -129,7 +129,7 @@ pub async fn session_send(
         let text = text.trim();
         let worktree = mentions::has(text, "worktree");
         if worktree && meta.turns != 0 {
-            return Err("@worktree can only be used in a chat's first message.".into());
+            return Err("/worktree can only be used in a chat's first message.".into());
         }
         let (message, display, attachment_names) =
             build_user_turn(text, &attachments, &state.spill_root, &session_id)?;

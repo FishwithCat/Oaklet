@@ -260,7 +260,7 @@ fn a_steer_joins_the_queue_and_is_claimed_once() {
 #[test]
 fn a_queue_mention_waits_for_the_next_turn() {
     let state = busy_state();
-    let text = "@Queue run tests afterward";
+    let text = "/Queue run tests afterward";
     let enqueued = state
         .enqueue_input(
             "s1",

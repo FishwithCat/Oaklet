@@ -5,8 +5,8 @@ import { quoteDiffSelection } from "../src/features/source-control/diff-selectio
 
 test("quotes preserve whitespace and fence-like source text", () => {
   assert.equal(
-    quoteExcerpt("File notes.md:2-4", "  ```\r\n\r\n  @queue  "),
-    "> ````\n> File notes.md:2-4\n> \n>   ```\n> \n>   @queue  \n> ````",
+    quoteExcerpt("File notes.md:2-4", "  ```\r\n\r\n  /queue  "),
+    "> ````\n> File notes.md:2-4\n> \n>   ```\n> \n>   /queue  \n> ````",
   );
 });
 

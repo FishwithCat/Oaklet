@@ -310,7 +310,7 @@ only an apt repository would need a separate GPG signature.
 Before publishing a Linux build, install it on a clean Ubuntu 24.04 virtual
 machine as a standard user and launch it from both GNOME's application menu
 (Wayland and Xorg) and a terminal. Verify the workspace, chat history, file
-editing, Git, `@worktree`, terminal, MCP transports, the proxy modes, and input
+editing, Git, `/worktree`, terminal, MCP transports, the proxy modes, and input
 methods, then upgrade from the previous `.deb` and reinstall over it to confirm
 the user data directory survives. Hold the Linux release when the workspace
 boundary, process cleanup, dependency resolution, or upgrade loses data.

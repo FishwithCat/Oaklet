@@ -1,6 +1,6 @@
 # Oaklet Windows 兼容方案
 
-Oaklet 继续支持 **macOS Apple Silicon 和 Intel**，并新增 **Windows 11 x64、本地 NTFS 工作区和 NSIS 用户级安装包**。三个目标共用同一套 Tauri 2、React、Rust 和 SQLite 代码。两端均支持打开工作区、发送消息、恢复会话、编辑文件、查看 Git 差异、使用 `@worktree` 和终端。LikeC4 预览及 `likec4_mcp` 沿用现有的 Node.js 运行时要求。
+Oaklet 继续支持 **macOS Apple Silicon 和 Intel**，并新增 **Windows 11 x64、本地 NTFS 工作区和 NSIS 用户级安装包**。三个目标共用同一套 Tauri 2、React、Rust 和 SQLite 代码。两端均支持打开工作区、发送消息、恢复会话、编辑文件、查看 Git 差异、使用 `/worktree` 和终端。LikeC4 预览及 `likec4_mcp` 沿用现有的 Node.js 运行时要求。
 
 Windows 首版使用 GitHub Releases 分发。Windows 10、ARM64、网络共享工作区、MSI 和离线安装属于后续支持选项，各自需要独立验收。
 
@@ -43,7 +43,7 @@ pnpm tauri dev
 - Rust 内部使用规范化后的 `PathBuf` 做工作区身份和边界检查。对 UI、IPC 和 Git 分别按现有接口提供路径表示，重点检查 Windows `\\?\` 前缀、盘符、分隔符和常见大小写别名。文件树、快速打开、会话文件链接和 Git diff 使用同一个工作区相对路径约定。Worktree 归属校验通过规范化路径检查。用目录联接、符号链接及文件名别名验证出界和 `.git` 写入保护。 [工作区路径校验](../packages/core/src/tools/workspace.rs) · [窗口与工作区](../packages/core/src/windows.rs) · [文件模型](../packages/desktop/src/features/files/file-model.ts) · [Rust `canonicalize`](https://doc.rust-lang.org/std/fs/fn.canonicalize.html)
 - 使用临时文件发布保存结果，保留编辑器的外部改动检查和工具的排他创建语义。先在 NTFS 验证现有 `std::fs::rename` 的覆盖行为，以及只读、文件被占用、当前用户权限和失败后的临时文件清理。根据测试结果决定需要专门处理的 Windows 分支。 [编辑器保存](../packages/core/src/files.rs) · [文件工具写入](../packages/core/src/tools/fs.rs) · [Rust `rename`](https://doc.rust-lang.org/std/fs/fn.rename.html)
 - 编辑器已有纯 CRLF 文件的换行保留逻辑。`apply_patch` 仍有把 CRLF 文件写成 LF 的测试。补丁匹配可按 LF 处理，发布内容时保留原来纯 CRLF 文件的换行风格，并测试末尾有无换行的情况。用 `core.autocrlf` 开关两种配置比较 Git diff，确认单行修改只显示预期的内容差异。 [文件模型](../packages/desktop/src/features/files/file-model.ts) · [补丁 CRLF 测试](../packages/core/src/tools/patch/tests.rs)
-- 用 Git for Windows 验证文件变更、未跟踪文件、重命名、分支切换和历史 diff。`@worktree` 另外覆盖创建、打开、恢复及归档清理。现有 worktree 命令使用 `core.hooksPath=/dev/null`，用带标记副作用的本地测试 hook 确认 Windows 上也会跳过 hook，再按验证结果决定是否调整。 [Git 集成](../packages/core/src/git.rs) · [Worktree 命令](../packages/core/src/worktrees.rs) · [Git `core.hooksPath`](https://git-scm.com/docs/git-config#Documentation/git-config.txt-corehooksPath)
+- 用 Git for Windows 验证文件变更、未跟踪文件、重命名、分支切换和历史 diff。`/worktree` 另外覆盖创建、打开、恢复及归档清理。现有 worktree 命令使用 `core.hooksPath=/dev/null`，用带标记副作用的本地测试 hook 确认 Windows 上也会跳过 hook，再按验证结果决定是否调整。 [Git 集成](../packages/core/src/git.rs) · [Worktree 命令](../packages/core/src/worktrees.rs) · [Git `core.hooksPath`](https://git-scm.com/docs/git-config#Documentation/git-config.txt-corehooksPath)
 
 阶段完成条件是在含中文、空格和多级子目录的本地仓库里，用户能在文件树、编辑器、聊天和 Git diff 之间定位同一文件。同一目录经不同路径打开时复用同一窗口。工作区边界和 `.git` 写入保护在 Windows 上通过回归测试。
 
@@ -73,5 +73,5 @@ macOS 沿用现有 `v*` 标签发布流程，继续提供 Apple Silicon 和 Inte
 | --- | --- |
 | Windows CI | Rust 测试和 Clippy，前端及 helper 测试和构建，NSIS 产物生成，签名验证。 |
 | Windows 11 干净虚拟机 | 普通用户安装、启动、升级、卸载。检查 WebView2、会话恢复、Windows 快捷键、中文输入法和窗口关闭。 |
-| Windows 11 实际开发环境 | Git for Windows、中文和空格路径、CRLF 补丁、`@worktree`、终端以及前后台进程清理。启用 Node.js 后检查 Architecture 和 MCP。 |
+| Windows 11 实际开发环境 | Git for Windows、中文和空格路径、CRLF 补丁、`/worktree`、终端以及前后台进程清理。启用 Node.js 后检查 Architecture 和 MCP。 |
 | macOS CI 和回归测试 | Apple Silicon 和 Intel 的安装包均能构建并启动。覆盖原有 `⌘` 快捷键、终端与进程清理、LF 和 CRLF 文件编辑、Git 与 worktree，以及从既有版本升级后恢复设置和会话。 |

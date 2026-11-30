@@ -507,8 +507,8 @@ fn queue_message(ctx: &RunContext, text: &str) {
 #[tokio::test]
 async fn a_removed_queue_message_never_starts_a_turn() {
     let (ctx, store, root) = live_run();
-    queue_message(&ctx, "@queue remove me");
-    queue_message(&ctx, "@queue keep me");
+    queue_message(&ctx, "/queue remove me");
+    queue_message(&ctx, "/queue keep me");
     let chat = &ctx.state.chat;
     let pending = chat.pending_views("s");
 
@@ -528,7 +528,7 @@ async fn a_removed_queue_message_never_starts_a_turn() {
 #[tokio::test]
 async fn queued_input_survives_write_failures_until_its_own_turn_commits() {
     let (ctx, store, root) = live_run();
-    let first = "@queue @arch plan the worker change";
+    let first = "/queue /arch plan the worker change";
     queue_message(&ctx, first);
     queue_message(&ctx, "second");
 
@@ -553,7 +553,7 @@ async fn queued_input_survives_write_failures_until_its_own_turn_commits() {
     assert!(next.ctx.access().planning_only());
     assert_eq!(
         next.messages.last().unwrap()["content"],
-        "@arch plan the worker change"
+        "/arch plan the worker change"
     );
     let view = next.ctx.view.lock().unwrap();
     assert_eq!(view.pending.len(), 1);

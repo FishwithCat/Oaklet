@@ -188,7 +188,8 @@ To build Oaklet from source, see [CONTRIBUTING.md](CONTRIBUTING.md).
   terminal tab.
 - Select text in a source-control diff, the file editor, or the terminal and
   click **Quote in Chat** to add it to the current chat draft.
-- While the agent is working, send `@queue` with your message to start a new
+- Type `/` in the chat composer to find `/arch`, `/worktree`, and `/queue`.
+- While the agent is working, send `/queue` with your message to start a new
   turn after the current one finishes. A regular message steers the current turn.
 - **Stop** cancels the model request, a running command, or a pending approval.
 - Closing a window or quitting with **⌘Q** (**Alt+F4** on Windows and Linux)
@@ -232,7 +233,7 @@ for Files, Source Control, Architecture, Skills, and new terminals.
 
 ### Session worktrees
 
-Include `@worktree` in a new chat's first message. Oaklet creates a branch and a
+Include `/worktree` in a new chat's first message. Oaklet creates a branch and a
 checkout in `.agents/worktrees/` from the current commit, then runs the message
 there. The chat shows its checkout path and current branch. Existing terminals
 retain their original directories and processes.

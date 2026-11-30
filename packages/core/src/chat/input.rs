@@ -166,7 +166,7 @@ pub(super) fn edit_user_turn(text: &str, original: EventPayload) -> Result<NewUs
         && !original_text.is_some_and(|text| mentions::has(text, "worktree"))
     {
         return Err(
-            "Editing a message uses the current checkout. Remove @worktree to send.".into(),
+            "Editing a message uses the current checkout. Remove /worktree to send.".into(),
         );
     }
 
