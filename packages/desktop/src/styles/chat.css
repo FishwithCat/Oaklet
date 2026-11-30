@@ -277,20 +277,36 @@
 }
 
 .message-editor {
-  width: min(100%, max(78%, 320px));
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  width: 100%;
+  display: inherit;
+  flex-direction: inherit;
+  align-items: inherit;
+  gap: inherit;
+}
+
+.message-edit-text {
+  min-width: 1ch;
+}
+
+/* Match the read-only bubble's width and let the textarea determine the height. */
+.message-edit-text::after {
+  content: attr(data-value);
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
 }
 
 .message-editor textarea {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 10px 12px;
-  resize: vertical;
-  font-size: 13px;
-  line-height: 1.55;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+  resize: none;
+  white-space: inherit;
+  overflow-wrap: inherit;
 }
 
 .message-editor textarea:focus-visible {
@@ -298,9 +314,11 @@
 }
 
 .message-editor p {
+  max-width: 78%;
   margin: 0;
   color: var(--muted);
   font-size: 12px;
+  text-align: end;
 }
 
 .message-editor .message-edit-error {
@@ -310,7 +328,6 @@
 
 .message-edit-actions {
   display: flex;
-  justify-content: flex-end;
   gap: 6px;
 }
 

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { CloseRegular, FileRegular, PencilRegular } from "@mingcute/react/core-regular";
 import { ImageLightbox } from "../../shared/ImageLightbox";
 import { MarkdownText } from "../../shared/Markdown";
@@ -21,12 +21,9 @@ function isImage(attachment: SentAttachment): attachment is ImageAttachment {
   return attachment.kind === "image";
 }
 
-function focusMessageEditor(textarea: HTMLTextAreaElement | null) {
-  if (!textarea) return;
-  const end = textarea.value.length;
-  textarea.focus();
-  textarea.setSelectionRange(end, end);
-  textarea.scrollTop = textarea.scrollHeight;
+function resizeMessageEditor(textarea: HTMLTextAreaElement) {
+  textarea.style.height = "auto";
+  textarea.style.height = `${textarea.scrollHeight}px`;
 }
 
 function UserMessage({
@@ -34,11 +31,13 @@ function UserMessage({
   attachments,
   onPreview,
   onRemove,
+  editor,
 }: {
   text: string;
   attachments: SentAttachment[];
   onPreview: (attachment: ImageAttachment) => void;
   onRemove?: () => void;
+  editor?: ReactNode;
 }) {
   const images = attachments.filter(isImage);
   const files = attachments.filter((attachment) => attachment.kind === "file");
@@ -61,7 +60,7 @@ function UserMessage({
   return (
     <>
       {!onRemove && imagePreviews}
-      {(text || files.length > 0 || onRemove) && (
+      {(text || files.length > 0 || onRemove || editor) && (
         <div className="bubble">
           {onRemove && (
             <button
@@ -87,7 +86,7 @@ function UserMessage({
               ))}
             </div>
           )}
-          {text && <div className="bubble-text">{text}</div>}
+          {editor ?? (text && <div className="bubble-text">{text}</div>)}
         </div>
       )}
     </>
@@ -128,7 +127,35 @@ export function ChatThread({
   const [edit, setEdit] = useState<{ seq: number; text: string; error: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const threadRef = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+  const editWarningId = useId();
   const busy = running || compacting;
+
+  useLayoutEffect(() => {
+    if (editorRef.current) resizeMessageEditor(editorRef.current);
+  }, [edit?.seq, edit?.text]);
+
+  useLayoutEffect(() => {
+    const textarea = editorRef.current;
+    if (!textarea) return;
+    textarea.focus();
+    const end = textarea.value.length;
+    textarea.setSelectionRange(end, end);
+
+    let frame = 0;
+    let width: number | undefined;
+    const observer = new ResizeObserver(([{ contentRect }]) => {
+      if (width === contentRect.width) return;
+      width = contentRect.width;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => resizeMessageEditor(textarea));
+    });
+    observer.observe(textarea);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [edit?.seq]);
 
   function cancelEdit(seq: number) {
     setEdit(null);
@@ -189,35 +216,19 @@ export function ChatThread({
           const seq = item.seq;
           const editor = edit?.seq === seq ? edit : null;
           const attachments = item.attachments ?? [];
-          return (
-            <div
-              className="msg user"
-              key={
-                item.seq === undefined
-                  ? `user-local-${block.index}`
-                  : `user-${item.seq}`
-              }
-              data-seq={item.seq}
-            >
-              <UserMessage
-                text={editor ? "" : item.text}
-                attachments={attachments}
-                onPreview={setPreview}
-              />
-              {editor ? (
-                <form
-                  className="message-editor"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (!saving && !busy && (editor.text.trim() || attachments.length > 0)) {
-                      void submitEdit(editor.seq, editor.text);
-                    }
-                  }}
-                >
+          const message = (
+            <UserMessage
+              text={item.text}
+              attachments={attachments}
+              onPreview={setPreview}
+              editor={editor && (
+                <div className="bubble-text message-edit-text" data-value={editor.text}>
                   <textarea
                     aria-label="Edit message"
-                    ref={focusMessageEditor}
-                    rows={4}
+                    aria-describedby={editWarningId}
+                    ref={editorRef}
+                    rows={1}
+                    cols={1}
                     value={editor.text}
                     readOnly={saving}
                     onChange={(event) => setEdit({ ...editor, text: event.target.value, error: "" })}
@@ -229,7 +240,32 @@ export function ChatThread({
                       }
                     }}
                   />
-                  <p>Resending replaces this message and removes everything that follows it in this chat.</p>
+                </div>
+              )}
+            />
+          );
+          return (
+            <div
+              className="msg user"
+              key={
+                item.seq === undefined
+                  ? `user-local-${block.index}`
+                  : `user-${item.seq}`
+              }
+              data-seq={item.seq}
+            >
+              {editor ? (
+                <form
+                  className="message-editor"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!saving && !busy && (editor.text.trim() || attachments.length > 0)) {
+                      void submitEdit(editor.seq, editor.text);
+                    }
+                  }}
+                >
+                  {message}
+                  <p id={editWarningId}>Resending replaces this message and removes everything that follows it in this chat.</p>
                   {editor.error && <p className="message-edit-error" role="alert">{editor.error}</p>}
                   <div className="message-edit-actions">
                     <button type="button" className="ghost" disabled={saving} onClick={() => cancelEdit(editor.seq)}>
@@ -244,17 +280,22 @@ export function ChatThread({
                     </button>
                   </div>
                 </form>
-              ) : seq !== undefined && (
-                <button
-                  type="button"
-                  className="icon-button message-edit-button"
-                  aria-label="Edit message"
-                  title="Edit message"
-                  disabled={busy || edit !== null}
-                  onClick={() => setEdit({ seq, text: item.text, error: "" })}
-                >
-                  <PencilRegular size={15} aria-hidden="true" />
-                </button>
+              ) : (
+                <>
+                  {message}
+                  {seq !== undefined && (
+                    <button
+                      type="button"
+                      className="icon-button message-edit-button"
+                      aria-label="Edit message"
+                      title="Edit message"
+                      disabled={busy || edit !== null}
+                      onClick={() => setEdit({ seq, text: item.text, error: "" })}
+                    >
+                      <PencilRegular size={15} aria-hidden="true" />
+                    </button>
+                  )}
+                </>
               )}
             </div>
           );
