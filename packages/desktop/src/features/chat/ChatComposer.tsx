@@ -2,6 +2,7 @@ import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ClipboardEvent,
@@ -12,6 +13,7 @@ import {
   FileRegular,
 } from "@mingcute/react/core-regular";
 import { PauseFilled } from "@mingcute/react/core-filled";
+import { invoke } from "@tauri-apps/api/core";
 import {
   createCompositionGuard,
   isImeEvent,
@@ -19,6 +21,8 @@ import {
 } from "../../app/shortcuts";
 import { errorText } from "../../shared/error-text";
 import { ImageLightbox } from "../../shared/ImageLightbox";
+import { fileParts } from "../files/quick-open";
+import type { ChangeInfo } from "../source-control/git-model";
 import {
   formatBytes,
   readAttachment,
@@ -26,10 +30,10 @@ import {
 } from "./attachments";
 import {
   activeMention,
+  fileMentionOptions,
   insertMention,
   mentionOptions,
   type ActiveMention,
-  type MentionCommand,
 } from "./mentions";
 import { formatModelId } from "./chat-model";
 import { ComposerContext } from "./ComposerContext";
@@ -41,6 +45,12 @@ export type ChatComposerHandle = {
 };
 
 type ImageAttachment = Extract<Attachment, { kind: "image" }>;
+type FileLookup = {
+  workspace: string;
+  files: string[];
+  changes: ChangeInfo[];
+  error?: string;
+};
 
 function resizeComposer(element: HTMLTextAreaElement) {
   const scrollTop = element.scrollTop;
@@ -52,6 +62,7 @@ function resizeComposer(element: HTMLTextAreaElement) {
 export function ChatComposer({
   ref,
   activeTabId,
+  workspace,
   value,
   running,
   compacting,
@@ -72,6 +83,7 @@ export function ChatComposer({
 }: {
   ref?: Ref<ChatComposerHandle>;
   activeTabId: string;
+  workspace: string;
   value: string;
   running: boolean;
   compacting: boolean;
@@ -95,21 +107,64 @@ export function ChatComposer({
   const [reading, setReading] = useState(false);
   const [mention, setMention] = useState<ActiveMention | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
+  const [fileLookup, setFileLookup] = useState<FileLookup | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const mentionSelectionRef = useRef<{ text: string; caret: number | null } | null>(null);
   const activeTabIdRef = useRef(activeTabId);
   const compositionRef = useRef(createCompositionGuard());
   const submittingRef = useRef(new Set<string>());
   const modelLabel = formatModelId(model);
-  const options = mention ? mentionOptions(mention.query) : [];
-  const mentionOpen = options.length > 0;
-  const activeIndex =
-    options.length === 0 ? 0 : Math.min(mentionIndex, options.length - 1);
+  const fileMention = mention?.trigger === "@";
+  const lookup = fileLookup?.workspace === workspace ? fileLookup : null;
+  const query = mention?.query ?? "";
+  const options = useMemo(() => {
+    if (!fileMention) return mentionOptions(query);
+    if (!lookup) return [];
+    return fileMentionOptions(lookup.files, lookup.changes, query).map((path) => ({
+      name: path,
+      description: fileParts(path).dir,
+    }));
+  }, [fileMention, lookup, query]);
+  const fileLoading = fileMention && !!workspace && !lookup;
+  let fileStatus = "";
+  if (fileMention && options.length === 0) {
+    if (!workspace) fileStatus = "Workspace files are unavailable.";
+    else if (fileLoading) fileStatus = "Loading files…";
+    else fileStatus = lookup?.error || "No files match.";
+  }
+  const mentionOpen = !!mention && (options.length > 0 || !!fileStatus);
+  const activeIndex = Math.min(mentionIndex, options.length - 1);
+  const activeOption = options[activeIndex];
   activeTabIdRef.current = activeTabId;
 
   useLayoutEffect(() => {
     setAttachmentError("");
     setPreview(null);
+    setMention(null);
+    mentionSelectionRef.current = null;
   }, [activeTabId]);
+
+  useEffect(() => {
+    setFileLookup(null);
+    if (!fileMention || !workspace) return;
+    let cancelled = false;
+    Promise.all([
+      invoke<string[]>("files_find", { workspace }),
+      invoke<ChangeInfo[]>("git_changes", { workspace }).catch(() => []),
+    ])
+      .then(([files, changes]) => {
+        if (!cancelled) setFileLookup({ workspace, files, changes });
+      })
+      .catch((error) => {
+        if (!cancelled) setFileLookup({ workspace, files: [], changes: [], error: errorText(error) });
+      });
+    return () => { cancelled = true; };
+  }, [activeTabId, fileMention, workspace]);
+
+  useLayoutEffect(() => {
+    menuRef.current?.children[activeIndex]?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex, options, mentionOpen]);
 
   // The welcome tab has nothing else to interact with, so typing can start
   // immediately instead of requiring a click into the composer.
@@ -179,12 +234,12 @@ export function ChatComposer({
   }
 
   function syncMention(text: string, caret: number | null) {
-    if (compositionRef.current.active() || caret === null) {
-      setMention(null);
-      return;
-    }
-    const next = activeMention(text, caret);
-    if (!next || mentionOptions(next.query).length === 0) {
+    // React can report the same selection again when a menu key is pressed.
+    const selection = mentionSelectionRef.current;
+    if (selection?.text === text && selection.caret === caret) return;
+    mentionSelectionRef.current = { text, caret };
+    const next = caret === null ? null : activeMention(text, caret);
+    if (!next || (next.trigger === "/" && mentionOptions(next.query).length === 0)) {
       setMention(null);
       return;
     }
@@ -192,9 +247,9 @@ export function ChatComposer({
     setMentionIndex(0);
   }
 
-  function acceptMention(command: MentionCommand) {
+  function acceptMention(name: string) {
     if (!mention) return;
-    const inserted = insertMention(value, mention, command.name);
+    const inserted = insertMention(value, mention, name);
     onChange(inserted.value);
     setMention(null);
     requestAnimationFrame(() => {
@@ -207,6 +262,7 @@ export function ChatComposer({
 
   async function submit() {
     if (reading || submittingRef.current.has(activeTabId)) return;
+    setMention(null);
     submittingRef.current.add(activeTabId);
     try {
       if (!await onSubmit(attachments)) return;
@@ -285,28 +341,33 @@ export function ChatComposer({
         )}
         {mentionOpen && (
           <div
+            ref={menuRef}
             className="mention-menu"
-            id="composer-mentions"
-            role="listbox"
-            aria-label="Commands"
+            id={activeOption ? "composer-mentions" : undefined}
+            role={activeOption ? "listbox" : undefined}
+            aria-label={activeOption ? (fileMention ? "Workspace files" : "Commands") : undefined}
           >
+            {fileStatus && <div className="mention-status" role="status">{fileStatus}</div>}
             {options.map((option, index) => (
               <button
                 key={option.name}
                 type="button"
                 role="option"
-                id={`composer-mention-${option.name}`}
+                id={`composer-mention-${index}`}
                 aria-selected={index === activeIndex}
                 className={`mention-option${
                   index === activeIndex ? " active" : ""
                 }`}
                 // Keep the textarea focused so selecting does not blur first.
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={() => acceptMention(option)}
+                title={fileMention ? option.name : undefined}
+                onClick={() => acceptMention(option.name)}
               >
                 <span className="mention-copy">
-                  <span className="mention-name">/{option.name}</span>
-                  <span className="mention-description">{option.description}</span>
+                  <span className="mention-name">
+                    {fileMention ? fileParts(option.name).name : `/${option.name}`}
+                  </span>
+                  {option.description && <span className="mention-description">{option.description}</span>}
                 </span>
                 <kbd aria-hidden="true">↵</kbd>
               </button>
@@ -331,11 +392,11 @@ export function ChatComposer({
             }
             aria-label="Message"
             aria-autocomplete="list"
-            aria-controls={mentionOpen ? "composer-mentions" : undefined}
+            aria-controls={mentionOpen && activeOption ? "composer-mentions" : undefined}
             aria-expanded={mentionOpen}
             aria-activedescendant={
-              mentionOpen
-                ? `composer-mention-${options[activeIndex]?.name}`
+              mentionOpen && activeOption
+                ? `composer-mention-${activeIndex}`
                 : undefined
             }
             onChange={(event) => {
@@ -352,13 +413,15 @@ export function ChatComposer({
             onCompositionStart={() => {
               compositionRef.current.start();
             }}
-            onCompositionEnd={() => {
+            onCompositionEnd={(event) => {
               // Safari fires compositionend before the Enter keydown that
               // confirms the candidate, so keep the flag through that keydown.
               compositionRef.current.end();
+              syncMention(event.currentTarget.value, event.currentTarget.selectionStart);
             }}
             onBlur={() => {
               compositionRef.current.reset();
+              mentionSelectionRef.current = null;
               setMention(null);
             }}
             onKeyDown={(event) => {
@@ -369,6 +432,7 @@ export function ChatComposer({
                 !composing
               ) {
                 if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                  if (!activeOption) return;
                   event.preventDefault();
                   const step = event.key === "ArrowDown" ? 1 : -1;
                   setMentionIndex(
@@ -382,13 +446,16 @@ export function ChatComposer({
                   setMention(null);
                   return;
                 }
-                if (
+                if (activeOption && (
                   event.key === "Enter" ||
                   (event.key === "Tab" && !event.shiftKey)
-                ) {
+                )) {
                   event.preventDefault();
-                  const option = options[activeIndex] ?? options[0];
-                  if (option) acceptMention(option);
+                  acceptMention(activeOption.name);
+                  return;
+                }
+                if (fileLoading && isSendEnter(event.nativeEvent, composing)) {
+                  event.preventDefault();
                   return;
                 }
               }

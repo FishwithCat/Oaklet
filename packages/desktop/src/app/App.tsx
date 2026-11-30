@@ -415,6 +415,7 @@ function App() {
           overlayOpen={settingsOpen || historyOpen || skillsOpen}
           tabs={session.tabs}
           activeTabId={session.activeTabId}
+          workspace={worktreeInfo?.missing ? "" : viewWorkspace}
           onSelectTab={session.selectTab}
           onNewTab={session.newTab}
           onMoveTab={session.moveTab}

@@ -48,6 +48,7 @@ export function Chat({
   overlayOpen,
   tabs,
   activeTabId,
+  workspace,
   onSelectTab,
   onNewTab,
   onMoveTab,
@@ -86,6 +87,7 @@ export function Chat({
   overlayOpen: boolean;
   tabs: ChatTabInfo[];
   activeTabId: string;
+  workspace: string;
   onSelectTab: (id: string) => void;
   onNewTab: () => void;
   onMoveTab: (from: number, to: number) => void;
@@ -433,6 +435,7 @@ export function Chat({
     <ChatComposer
       ref={composerRef}
       activeTabId={activeTabId}
+      workspace={workspace}
       value={input}
       running={running}
       compacting={compacting}

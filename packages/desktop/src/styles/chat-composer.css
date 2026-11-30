@@ -46,9 +46,9 @@
   z-index: 20;
   bottom: calc(100% + 6px);
   left: 0;
-  width: max-content;
-  min-width: min(220px, 100%);
-  max-width: min(380px, 100%);
+  width: min(360px, 100%);
+  max-height: min(280px, 35vh);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   padding: 4px;
@@ -59,6 +59,7 @@
 }
 
 .mention-option {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -81,6 +82,14 @@
 .mention-copy {
   display: grid;
   gap: 3px;
+  min-width: 0;
+}
+
+.mention-option[title] .mention-copy > span {
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mention-name {
@@ -92,6 +101,12 @@
 .mention-description {
   color: var(--muted);
   font-size: 12px;
+}
+
+.mention-status {
+  padding: 6px 8px;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .mention-option kbd {
