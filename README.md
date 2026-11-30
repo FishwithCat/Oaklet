@@ -12,6 +12,15 @@ runtime. Inspired by the host-side loop, scoped tools, and explicit approvals in
   <img src="docs/screenshot.png" width="900" alt="Oaklet chat window: a question about where sessions are stored, a Read files step, a reply with the SQLite schema, and the composer">
 </p>
 
+## What's new in 0.4.0
+
+- Oaklet now runs on Windows 11 x64 and Ubuntu 24.04 LTS x64 alongside macOS.
+- **Settings → Updates** checks for releases and installs signed updates. The
+  Architecture view and its tools now ship with their own Node.js runtime.
+- The chat composer supports `@` workspace file mentions and `/` commands.
+  You can queue and withdraw follow-ups, quote text from workspace views, and
+  edit and resend earlier messages.
+
 ## Install
 
 Oaklet supports macOS (Apple Silicon and Intel), Windows 11 x64, and Ubuntu
@@ -19,11 +28,9 @@ Oaklet supports macOS (Apple Silicon and Intel), Windows 11 x64, and Ubuntu
 Linux are not supported yet. Keyboard shortcuts use **⌘** on macOS and **Ctrl**
 on Windows and Linux.
 
-> **Current build status (v0.3.0):** released installers are not code-signed yet.
-> macOS asks for **Open Anyway** (or one `xattr` command), and Windows
-> SmartScreen asks for **More info → Run anyway**. Update packages are signed
-> and verified independently of the operating system whenever an update is
-> offered.
+> Builds published without platform signing credentials may require **Open
+> Anyway** on macOS or **More info → Run anyway** on Windows. Oaklet verifies
+> update signatures independently of operating system checks.
 
 ### macOS
 
@@ -58,8 +65,8 @@ installs for the current user and needs no administrator rights. Oaklet keeps
 its settings, logs, sessions, and attachments under your user profile, and adds
 a Start menu entry.
 
-The installer is not code-signed yet, so on first run Microsoft Defender
-SmartScreen holds it with **"Windows protected your PC"**
+If the installer was published without an Authenticode certificate, Microsoft
+Defender SmartScreen may show **"Windows protected your PC"** on first run
 (**Windows 已保护你的电脑**). That message means Windows has not seen this file
 often enough to vouch for it; it is not a virus report.
 
@@ -189,8 +196,14 @@ To build Oaklet from source, see [CONTRIBUTING.md](CONTRIBUTING.md).
 - Select text in a source-control diff, the file editor, or the terminal and
   click **Quote in Chat** to add it to the current chat draft.
 - Type `/` in the chat composer to find `/arch`, `/worktree`, and `/queue`.
+- Type `@` and select a workspace file to insert its path into your message.
 - While the agent is working, send `/queue` with your message to start a new
   turn after the current one finishes. A regular message steers the current turn.
+  Use **Remove queued message** to withdraw a follow-up before it starts.
+- Use **Jump to the previous user message** to move back through your messages.
+  While the chat is idle, use **Edit message** and **Save and resend** to replace
+  a message and start a new reply from that point. This removes everything that
+  followed the original message in the chat.
 - **Stop** cancels the model request, a running command, or a pending approval.
 - Closing a window or quitting with **⌘Q** (**Alt+F4** on Windows and Linux)
   asks before discarding unsaved file edits or stopping a running chat. Oaklet
