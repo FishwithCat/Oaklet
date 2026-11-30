@@ -735,8 +735,8 @@ export function useAgentSession({
     }
   }
 
-  /** Pull one older transcript page and prepend it to the open tab. */
-  async function loadOlder(): Promise<boolean> {
+  /** Prepend one older page, or enough pages to reach a user message. */
+  async function loadOlder(untilUser: boolean): Promise<boolean> {
     const id = activeTabIdRef.current;
     const tab = sessionsRef.current[id];
     if (
@@ -754,20 +754,26 @@ export function useAgentSession({
     loadingOlderRef.current = true;
     setLoadingOlder(true);
     try {
-      const older = await invoke<SessionView>("session_get", {
-        id,
-        beforeSeq: tab.firstSeq,
-      });
-      if (workspaceRef.current !== workspaceAtStart) return false;
-      const current = sessionsRef.current[id];
-      if (
-        !current ||
-        older.firstSeq === null ||
-        (current.firstSeq !== null && older.firstSeq >= current.firstSeq)
-      ) {
-        return false;
+      const pages: SessionView[] = [];
+      let beforeSeq = tab.firstSeq;
+      while (true) {
+        const older = await invoke<SessionView>("session_get", { id, beforeSeq });
+        if (
+          workspaceRef.current !== workspaceAtStart ||
+          !sessionsRef.current[id] ||
+          older.firstSeq === null ||
+          older.firstSeq >= beforeSeq
+        ) {
+          return false;
+        }
+        pages.push(older);
+        if (!untilUser || !older.hasMore || older.items.some((item) => item.kind === "user")) {
+          break;
+        }
+        beforeSeq = older.firstSeq;
       }
-      const next = prependWindow(current, older);
+      const current = sessionsRef.current[id];
+      const next = pages.reduce(prependWindow, current);
       if (next === current) return false;
       putSession(next);
       setLoadOlderError(null);

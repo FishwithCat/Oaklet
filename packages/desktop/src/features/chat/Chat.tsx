@@ -114,7 +114,7 @@ export function Chat({
   onEditMessage: (sessionId: string, seq: number, text: string) => Promise<void>;
   onStop: () => void;
   onCompact: () => void;
-  onLoadOlder: () => Promise<boolean>;
+  onLoadOlder: (untilUser: boolean) => Promise<boolean>;
   onApproval: (item: ToolItem, choice: ApprovalChoice) => void;
   onConfirmPlan: (sessionId: string, version: number) => Promise<boolean>;
   onCheckPlanBaseline: (sessionId: string, version: number) => Promise<PlanBaseline>;
@@ -143,6 +143,7 @@ export function Chat({
     tabId: string;
     anchorSeq: number | null;
     anchorTop: number | null;
+    jumpToPrevious: boolean;
   } | null>(null);
   const draftsRef = useRef(new Map<string, string>());
   const attachmentsRef = useRef(new Map<string, Attachment[]>());
@@ -216,6 +217,7 @@ export function Chat({
     lastScrollTopRef.current = element.scrollTop;
     stickToBottomRef.current = false;
     setHistoryAnchor(null);
+    if (historyAnchor.jumpToPrevious) jumpToPreviousUserMessage(element);
   }, [activeTabId, firstSeq, historyAnchor, items]);
 
   useImperativeHandle(
@@ -255,21 +257,22 @@ export function Chat({
     }
   }
 
-  function jumpToLastUserMessage() {
-    const element = chatRef.current;
-    if (!element) return;
-    const anchors = element.querySelectorAll<HTMLElement>(".msg.user");
-    const target = anchors[anchors.length - 1];
-    if (!target) return;
-    stickToBottomRef.current = false;
-    const top =
-      target.getBoundingClientRect().top -
-      element.getBoundingClientRect().top +
-      element.scrollTop;
-    // Keep the message in the thread's top padding instead of flush with the
-    // pane edge, and clamp at the start for the first message.
+  function jumpToPreviousUserMessage(element: HTMLDivElement): boolean {
     const inset = Number.parseFloat(getComputedStyle(element).paddingTop) || 0;
-    element.scrollTo({ top: Math.max(0, top - inset), behavior: "smooth" });
+    const viewportTop = element.getBoundingClientRect().top + inset;
+    const anchors = element.querySelectorAll<HTMLElement>(".msg.user");
+    for (let index = anchors.length - 1; index >= 0; index--) {
+      const offset = anchors[index].getBoundingClientRect().top - viewportTop;
+      // Skip the prompt already aligned at the top, allowing for rounding.
+      if (offset >= -1) continue;
+      stickToBottomRef.current = false;
+      element.scrollTo({
+        top: Math.max(0, element.scrollTop + offset),
+        behavior: "smooth",
+      });
+      return true;
+    }
+    return false;
   }
 
   function updateDraft(value: string) {
@@ -394,7 +397,7 @@ export function Chat({
     }
   }
 
-  async function loadEarlier() {
+  async function loadEarlier(jumpToPrevious = false) {
     const element = chatRef.current;
     if (
       !element ||
@@ -410,15 +413,19 @@ export function Chat({
     const first = element.querySelector<HTMLElement>("[data-seq]");
     const anchorSeq =
       first?.dataset.seq === undefined ? null : Number(first.dataset.seq);
-    setHistoryAnchor({
+    const anchor = {
       height: element.scrollHeight,
       top: element.scrollTop,
       firstSeq,
       tabId: activeTabId,
       anchorSeq,
       anchorTop: first?.getBoundingClientRect().top ?? null,
-    });
-    if (!(await onLoadOlder())) setHistoryAnchor(null);
+      jumpToPrevious,
+    };
+    setHistoryAnchor(anchor);
+    if (!(await onLoadOlder(jumpToPrevious))) {
+      setHistoryAnchor((current) => current === anchor ? null : current);
+    }
   }
 
   const showTabs = items.length > 0 || tabs.length > 1;
@@ -479,7 +486,7 @@ export function Chat({
               <button
                 type="button"
                 disabled={loadingOlder || compacting}
-                onClick={loadEarlier}
+                onClick={() => void loadEarlier()}
               >
                 {loadingOlder ? "Loading earlier…" : "Load earlier"}
               </button>
@@ -529,9 +536,15 @@ export function Chat({
           <button
             type="button"
             className="icon-button chat-jump"
-            aria-label="Back to your last message"
-            title="Back to your last message"
-            onClick={jumpToLastUserMessage}
+            aria-label="Jump to the previous user message"
+            title="Jump to the previous user message"
+            disabled={loadingOlder}
+            onClick={() => {
+              const element = chatRef.current;
+              if (element && !jumpToPreviousUserMessage(element)) {
+                void loadEarlier(true);
+              }
+            }}
           >
             <ArrowBigUpDashFilled size={16} aria-hidden="true" />
           </button>
