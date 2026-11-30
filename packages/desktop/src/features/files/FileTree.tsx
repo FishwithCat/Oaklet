@@ -9,6 +9,7 @@ import {
 } from "@mingcute/react/core-regular";
 import { errorText } from "../../shared/error-text";
 import { displayPath } from "../../shared/display-path";
+import { ContextMenu } from "../../shared/ContextMenu";
 import { statusInfo } from "../source-control/git-model";
 import { changeMarkers, fileTreeRows, pathWithin, treeKey, workspaceName, type FileChange, type FileEntry } from "./file-model";
 
@@ -43,7 +44,6 @@ export function FileTree({ workspace, active, refreshToken, changes, selected, b
   const [menu, setMenu] = useState<{ entry: FileEntry; x: number; y: number }>();
   const [renameEntry, setRenameEntry] = useState<FileEntry>();
   const [renameError, setRenameError] = useState("");
-  const menuRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const renameTitle = useId();
   const expandedRef = useRef(expanded);
@@ -90,30 +90,6 @@ export function FileTree({ workspace, active, refreshToken, changes, selected, b
     return () => { generation.current++; };
   }, [workspace, active, refreshToken]);
 
-  useLayoutEffect(() => {
-    const element = menuRef.current;
-    if (!menu || !element) return;
-    element.style.left = `${Math.max(4, Math.min(menu.x, window.innerWidth - element.offsetWidth - 4))}px`;
-    element.style.top = `${Math.max(4, Math.min(menu.y, window.innerHeight - element.offsetHeight - 4))}px`;
-    element.querySelector("button")?.focus({ preventScroll: true });
-  }, [menu]);
-
-  useEffect(() => {
-    if (!menu) return;
-    function dismissOutside(event: PointerEvent) {
-      if (!menuRef.current?.contains(event.target as Node)) setMenu(undefined);
-    }
-    function dismiss() { setMenu(undefined); }
-    document.addEventListener("pointerdown", dismissOutside);
-    window.addEventListener("blur", dismiss);
-    window.addEventListener("resize", dismiss);
-    return () => {
-      document.removeEventListener("pointerdown", dismissOutside);
-      window.removeEventListener("blur", dismiss);
-      window.removeEventListener("resize", dismiss);
-    };
-  }, [menu]);
-
   useEffect(() => {
     if (active) return;
     setMenu(undefined);
@@ -154,31 +130,6 @@ export function FileTree({ workspace, active, refreshToken, changes, selected, b
   function closeMenu(restoreFocus = false) {
     if (restoreFocus && menu) focus(menu.entry.path);
     setMenu(undefined);
-  }
-
-  function navigateMenu(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      closeMenu(true);
-      return;
-    }
-    if (event.key === "Tab") {
-      closeMenu(true);
-      return;
-    }
-    const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
-    const index = items.indexOf(event.target as HTMLButtonElement);
-    const last = items.length - 1;
-    let next: number;
-    switch (event.key) {
-      case "ArrowDown": next = index === last ? 0 : index + 1; break;
-      case "ArrowUp": next = index <= 0 ? last : index - 1; break;
-      case "Home": next = 0; break;
-      case "End": next = last; break;
-      default: return;
-    }
-    event.preventDefault();
-    items[next]?.focus();
   }
 
   function applyMutation(entry: FileEntry, path: string | null) {
@@ -321,22 +272,38 @@ export function FileTree({ workspace, active, refreshToken, changes, selected, b
         })}
       </div>
       {active && menu && (
-        <div ref={menuRef} className="files-context-menu" role="menu" aria-label={`Actions for ${menu.entry.name}`}
-          onKeyDown={navigateMenu} onContextMenu={(event) => event.preventDefault()}>
-          <button type="button" role="menuitem" className="ghost" tabIndex={-1} onClick={() => {
-            closeMenu(true);
-            onCopyPath(menu.entry.path);
-          }}>Copy Path</button>
-          {menu.entry.path !== "." && <>
-            <button type="button" role="menuitem" className="ghost" tabIndex={-1} disabled={busy} onClick={() => {
-              closeMenu(true);
-              setRenameError("");
-              setRenameEntry(menu.entry);
-            }}>Rename</button>
-            <button type="button" role="menuitem" className="ghost files-context-delete" tabIndex={-1} disabled={busy}
-              onClick={() => void deleteEntry(menu.entry)}>Delete</button>
-          </>}
-        </div>
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          label={`Actions for ${menu.entry.name}`}
+          items={[
+            {
+              label: "Copy Path",
+              onSelect: () => {
+                closeMenu(true);
+                onCopyPath(menu.entry.path);
+              },
+            },
+            ...(menu.entry.path === "." ? [] : [
+              {
+                label: "Rename",
+                disabled: busy,
+                onSelect: () => {
+                  closeMenu(true);
+                  setRenameError("");
+                  setRenameEntry(menu.entry);
+                },
+              },
+              {
+                label: "Delete",
+                disabled: busy,
+                danger: true,
+                onSelect: () => void deleteEntry(menu.entry),
+              },
+            ]),
+          ]}
+          onClose={closeMenu}
+        />
       )}
       {active && renameEntry && (
         <dialog ref={dialogRef} className="modal files-rename" aria-labelledby={renameTitle}
