@@ -57,7 +57,7 @@ export function Terminal({
   function addTab() {
     count.current += 1;
     const tab = { id: newSessionId(), title: `Terminal ${count.current}` };
-    setTabs((current) => [...current, tab]);
+    setTabs((current) => [tab, ...current]);
     setSelected(tab.id);
   }
 

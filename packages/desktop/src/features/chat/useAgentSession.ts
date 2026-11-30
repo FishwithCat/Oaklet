@@ -142,7 +142,10 @@ export function useAgentSession({
 
   function addTab(view: SessionView) {
     tabCountRef.current += 1;
-    commitTabs([...openTabsRef.current, { id: view.id, number: tabCountRef.current }]);
+    commitTabs([
+      { id: view.id, number: tabCountRef.current },
+      ...openTabsRef.current,
+    ]);
     putSession(view);
     activate(view.id);
   }
