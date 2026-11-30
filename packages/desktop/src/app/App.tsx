@@ -419,6 +419,7 @@ function App() {
           onNewTab={session.newTab}
           onMoveTab={session.moveTab}
           onCloseTab={session.closeTab}
+          onCloseTabsToRight={session.closeTabsToRight}
           items={session.items}
           pending={session.pending}
           onRemovePending={session.removePending}

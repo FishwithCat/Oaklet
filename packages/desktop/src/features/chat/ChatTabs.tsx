@@ -1,9 +1,16 @@
 import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
+import {
   AddRegular,
   CloseRegular,
   Message4Regular,
 } from "@mingcute/react/core-regular";
 import { FolderGit2Filled } from "@mingcute/react/core-filled";
+import { ContextMenu } from "../../shared/ContextMenu";
 import { useTabDrag } from "../../shared/useTabDrag";
 import type { WorktreeInfo } from "./WorktreeControl";
 import type { ChatTabInfo } from "./session-model";
@@ -23,6 +30,7 @@ export function ChatTabs({
   onNewTab,
   onMoveTab,
   onCloseTab,
+  onCloseTabsToRight,
   worktrees,
 }: {
   hidden: boolean;
@@ -32,9 +40,31 @@ export function ChatTabs({
   onNewTab: () => void;
   onMoveTab: (from: number, to: number) => void;
   onCloseTab: (id: string) => void;
+  onCloseTabsToRight: (id: string) => void;
   worktrees?: Record<string, WorktreeInfo>;
 }) {
   const { draggingId, dragProps } = useTabDrag(onMoveTab);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const labels = useRef(new Map<string, HTMLButtonElement>());
+
+  const menuIndex = menu ? tabs.findIndex((tab) => tab.id === menu.id) : -1;
+  const rightTabs = menuIndex < 0 ? [] : tabs.slice(menuIndex + 1);
+  const menuBlocked = rightTabs.some((tab) => tab.running);
+
+  useEffect(() => {
+    if (hidden) setMenu(null);
+  }, [hidden]);
+
+  function openMenu(id: string, x: number, y: number) {
+    setMenu({ id, x, y });
+  }
+
+  function openMenuFromKeyboard(event: KeyboardEvent<HTMLButtonElement>, id: string) {
+    if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    openMenu(id, rect.left + 16, rect.bottom);
+  }
 
   return (
     <header className="view-bar tab-bar" hidden={hidden}>
@@ -55,6 +85,10 @@ export function ChatTabs({
                 tab.id === activeTabId ? " active" : ""
               }${tab.id === draggingId ? " dragging" : ""}`}
               {...dragProps(tab.id)}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                openMenu(tab.id, event.clientX, event.clientY);
+              }}
             >
               {!info?.checkout && (
                 <span
@@ -65,13 +99,19 @@ export function ChatTabs({
                 />
               )}
               <button
+                ref={(button) => {
+                  if (button) labels.current.set(tab.id, button);
+                  else labels.current.delete(tab.id);
+                }}
                 type="button"
                 role="tab"
                 aria-selected={tab.id === activeTabId}
+                aria-haspopup="menu"
                 className="view-tab-label"
                 title={marker ? `${tab.title}\n${marker}` : tab.title}
                 aria-label={marker ? `${tab.title}, worktree, ${STATUS_LABEL[tab.status]}` : undefined}
                 onClick={() => onSelectTab(tab.id)}
+                onKeyDown={(event) => openMenuFromKeyboard(event, tab.id)}
               >
                 {info?.checkout && (
                   <FolderGit2Filled
@@ -100,6 +140,28 @@ export function ChatTabs({
           );
         })}
       </div>
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          label="Tab actions"
+          items={[
+            {
+              label: "Close tabs to the right",
+              disabled: rightTabs.length === 0 || menuBlocked,
+              title: menuBlocked ? "Stop the run before closing" : undefined,
+              onSelect: () => {
+                onCloseTabsToRight(menu.id);
+                setMenu(null);
+              },
+            },
+          ]}
+          onClose={(restoreFocus) => {
+            if (restoreFocus) labels.current.get(menu.id)?.focus();
+            setMenu(null);
+          }}
+        />
+      )}
       <button
         type="button"
         className="ghost icon-button view-add"

@@ -52,6 +52,7 @@ export function Chat({
   onNewTab,
   onMoveTab,
   onCloseTab,
+  onCloseTabsToRight,
   items,
   pending,
   onRemovePending,
@@ -88,6 +89,7 @@ export function Chat({
   onNewTab: () => void;
   onMoveTab: (from: number, to: number) => void;
   onCloseTab: (id: string) => void;
+  onCloseTabsToRight: (id: string) => void;
   items: Item[];
   pending: PendingInput[];
   onRemovePending: (sessionId: string, pendingId: string) => void;
@@ -464,6 +466,7 @@ export function Chat({
         onNewTab={onNewTab}
         onMoveTab={onMoveTab}
         onCloseTab={onCloseTab}
+        onCloseTabsToRight={onCloseTabsToRight}
         worktrees={worktrees}
       />
 

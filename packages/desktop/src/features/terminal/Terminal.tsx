@@ -1,7 +1,8 @@
-import { useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { AddRegular, CloseRegular, TerminalBoxRegular } from "@mingcute/react/core-regular";
 import { createCompositionGuard, isImeEvent } from "../../app/shortcuts";
 import { quoteExcerpt } from "../../shared/chat-quote";
+import { ContextMenu } from "../../shared/ContextMenu";
 import { moveItem, useTabDrag } from "../../shared/useTabDrag";
 import {
   newSessionId,
@@ -34,14 +35,22 @@ export function Terminal({
   ]);
   const [selected, setSelected] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string; width: number } | null>(null);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [composition] = useState(createCompositionGuard);
   const handles = useRef(new Map<string, TerminalPaneHandle>());
+  const labels = useRef(new Map<string, HTMLButtonElement>());
   const count = useRef(1);
   const { draggingId, dragProps } = useTabDrag((from, to) =>
     setTabs((current) => moveItem(current, from, to)),
   );
 
   const activeId = selected ?? tabs[0]?.id ?? null;
+  const menuIndex = menu ? tabs.findIndex((tab) => tab.id === menu.id) : -1;
+  const closeRightTabs = menuIndex < 0 ? 0 : tabs.length - menuIndex - 1;
+
+  useEffect(() => {
+    if (!active) setMenu(null);
+  }, [active]);
 
   useImperativeHandle(
     ref,
@@ -84,6 +93,15 @@ export function Terminal({
     }
   }
 
+  function closeTabsToRight(id: string) {
+    const index = tabs.findIndex((tab) => tab.id === id);
+    if (index < 0) return;
+    const remaining = tabs.slice(0, index + 1);
+    if (remaining.length === tabs.length) return;
+    setTabs(remaining);
+    if (!remaining.some((tab) => tab.id === activeId)) setSelected(id);
+  }
+
   return (
     <section className="terminal" hidden={!active} aria-label="Terminal">
       <header className="view-bar tab-bar">
@@ -98,6 +116,10 @@ export function Terminal({
                 tab.id === draggingId ? " dragging" : ""
               }`}
               {...(tab.id !== editing?.id ? dragProps(tab.id) : {})}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                setMenu({ id: tab.id, x: event.clientX, y: event.clientY });
+              }}
             >
               {tab.id === editing?.id ? (
                 <input
@@ -133,10 +155,15 @@ export function Terminal({
                 />
               ) : (
                 <button
+                  ref={(button) => {
+                    if (button) labels.current.set(tab.id, button);
+                    else labels.current.delete(tab.id);
+                  }}
                   type="button"
                   role="tab"
                   aria-selected={tab.id === activeId}
                   aria-keyshortcuts="F2"
+                  aria-haspopup="menu"
                   className="view-tab-label"
                   title={`${tab.title} · Double-click to rename`}
                   onClick={() => {
@@ -145,9 +172,15 @@ export function Terminal({
                   }}
                   onDoubleClick={(event) => beginRename(tab.id, event.currentTarget)}
                   onKeyDown={(event) => {
-                    if (event.key !== "F2") return;
+                    if (event.key === "F2") {
+                      event.preventDefault();
+                      beginRename(tab.id, event.currentTarget);
+                      return;
+                    }
+                    if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
                     event.preventDefault();
-                    beginRename(tab.id, event.currentTarget);
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    setMenu({ id: tab.id, x: rect.left + 16, y: rect.bottom });
                   }}
                 >
                   {tab.title}
@@ -165,6 +198,27 @@ export function Terminal({
             </div>
           ))}
         </div>
+        {menu && (
+          <ContextMenu
+            x={menu.x}
+            y={menu.y}
+            label="Tab actions"
+            items={[
+              {
+                label: "Close tabs to the right",
+                disabled: closeRightTabs === 0,
+                onSelect: () => {
+                  closeTabsToRight(menu.id);
+                  setMenu(null);
+                },
+              },
+            ]}
+            onClose={(restoreFocus) => {
+              if (restoreFocus) labels.current.get(menu.id)?.focus();
+              setMenu(null);
+            }}
+          />
+        )}
         <button
           type="button"
           className="ghost icon-button view-add"

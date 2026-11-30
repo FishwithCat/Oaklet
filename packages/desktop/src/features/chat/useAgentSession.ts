@@ -425,6 +425,26 @@ export function useAgentSession({
     }
   }
 
+  function closeTabsToRight(id: string) {
+    const index = openTabsRef.current.findIndex((tab) => tab.id === id);
+    if (index < 0) return;
+    const targets = openTabsRef.current.slice(index + 1);
+    if (targets.length === 0) return;
+    if (targets.some((tab) => sessionsRef.current[tab.id]?.running)) return;
+
+    const remaining = openTabsRef.current.slice(0, index + 1);
+    const next = { ...sessionsRef.current };
+    for (const tab of targets) {
+      delete next[tab.id];
+      pendingRemovalsRef.current.delete(tab.id);
+    }
+    commitSessions(next);
+    commitTabs(remaining);
+    if (!remaining.some((tab) => tab.id === activeTabIdRef.current)) {
+      activate(id);
+    }
+  }
+
   async function send(
     text: string,
     attachments: Attachment[] = [],
@@ -822,6 +842,7 @@ export function useAgentSession({
     selectTab,
     moveTab,
     closeTab,
+    closeTabsToRight,
     send,
     removePending,
     confirmPlan,
