@@ -131,6 +131,8 @@ def run_scenario(scenario: dict, config: dict, out: Path, args) -> dict:
     env = os.environ.copy()
     env["OAKLET_BENCH"] = str(spec_path)
     env["OAKLET_BENCH_API_KEY"] = config["api_key"]
+    if args.lsp:
+        env["OAKLET_BENCH_LSP"] = "1"
     command = [
         "test",
         "--lib",
@@ -303,6 +305,11 @@ def main() -> int:
     parser.add_argument("--timeout", type=int, default=900, help="seconds per agent run")
     parser.add_argument("--no-offline", action="store_true", help="allow cargo network access")
     parser.add_argument("--keep", action="store_true", help="keep each scenario workspace")
+    parser.add_argument(
+        "--lsp",
+        action="store_true",
+        help="also expose the language-server code tools (requires rust-analyzer)",
+    )
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--self-check", action="store_true", help="verify fixture and checks only")
     args = parser.parse_args()

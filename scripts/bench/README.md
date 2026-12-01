@@ -57,6 +57,9 @@ not expected every time:
 # validate the fixture and that every check rejects the unedited baseline
 python3 scripts/bench/run.py --self-check
 
+# expose code_rename / code_action to the agent (rust-analyzer must be on PATH)
+python3 scripts/bench/run.py --scenario hard-rename-node --lsp
+
 # one scenario, then every scenario
 python3 scripts/bench/run.py --scenario rename-field
 python3 scripts/bench/run.py --all

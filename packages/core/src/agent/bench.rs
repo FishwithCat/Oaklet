@@ -60,7 +60,11 @@ async fn run(spec: &Value) -> Result<Value, String> {
         ..defaults
     };
 
-    let registry = ToolRegistry::new();
+    let mut registry = ToolRegistry::new();
+    if std::env::var_os("OAKLET_BENCH_LSP").is_some() {
+        let lsp = std::sync::Arc::new(crate::lsp::Lsp::new());
+        crate::tools::code::register(&mut registry, lsp);
+    }
     let (mut ctx, root, _owner) = crate::tools::test_support::context("refactor-bench");
     ctx.workspace = Workspace::new(workspace).map_err(|error| error.to_string())?;
     ctx.spill_root = root.join("spill");

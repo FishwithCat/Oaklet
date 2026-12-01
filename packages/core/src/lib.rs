@@ -12,6 +12,7 @@ mod http;
 mod instructions;
 mod launcher;
 mod log;
+mod lsp;
 mod paths;
 mod process_tree;
 mod repeat;

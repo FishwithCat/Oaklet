@@ -1,0 +1,418 @@
+//! Process-wide registry of language-server sessions, keyed by project.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use tokio::sync::Mutex as AsyncMutex;
+
+use super::{
+    Language, LspError, Result, client::Session, edits::Applied, server, server::ServerCommand,
+};
+use crate::tools::{Cancel, Workspace};
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Key {
+    workspace: PathBuf,
+    root: PathBuf,
+    language: Language,
+}
+
+pub(crate) struct Lsp {
+    sessions: AsyncMutex<HashMap<Key, std::sync::Arc<AsyncMutex<Session>>>>,
+    overrides: HashMap<Language, ServerCommand>,
+    disabled: bool,
+}
+
+impl Default for Lsp {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Lsp {
+    pub(crate) fn new() -> Self {
+        let disabled = std::env::var("OAKLET_LSP").is_ok_and(|value| {
+            matches!(value.to_ascii_lowercase().as_str(), "0" | "off" | "false")
+        });
+        Self {
+            sessions: AsyncMutex::new(HashMap::new()),
+            overrides: HashMap::new(),
+            disabled,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_commands(overrides: HashMap<Language, ServerCommand>) -> Self {
+        Self {
+            sessions: AsyncMutex::new(HashMap::new()),
+            overrides,
+            disabled: false,
+        }
+    }
+
+    pub(crate) fn available(&self) -> bool {
+        !self.disabled && (!self.overrides.is_empty() || server::available())
+    }
+
+    /// Every session for one workspace project.
+    async fn session(
+        &self,
+        workspace: &Workspace,
+        path: &Path,
+        cancel: &Cancel,
+    ) -> Result<std::sync::Arc<AsyncMutex<Session>>> {
+        if self.disabled {
+            return Err(LspError::Unavailable(
+                "The semantic code tools are disabled by OAKLET_LSP.".into(),
+            ));
+        }
+        let language = Language::for_path(path).ok_or_else(|| {
+            LspError::Unsupported(format!(
+                "No language server is configured for {}.",
+                path.extension()
+                    .and_then(|extension| extension.to_str())
+                    .unwrap_or("this file type")
+            ))
+        })?;
+        let root = project_root(workspace.root(), path, language)?;
+        let key = Key {
+            workspace: workspace.root().to_path_buf(),
+            root: root.clone(),
+            language,
+        };
+        let mut sessions = self.sessions.lock().await;
+        if let Some(session) = sessions.get(&key) {
+            if session.lock().await.alive() {
+                return Ok(session.clone());
+            }
+            sessions.remove(&key);
+        }
+        let command = self
+            .overrides
+            .get(&language)
+            .cloned()
+            .or_else(|| server::command(language))
+            .ok_or_else(|| {
+                let (program, _) = language.default_command();
+                LspError::Unavailable(format!(
+                    "{} is not installed, so {} semantic tools are unavailable. Install `{program}` or set OAKLET_LSP_{}.",
+                    program,
+                    language.name(),
+                    language.env_suffix()
+                ))
+            })?;
+        let session = Session::start(workspace.root(), &root, language, &command, cancel).await?;
+        let session = std::sync::Arc::new(AsyncMutex::new(session));
+        sessions.insert(key, session.clone());
+        Ok(session)
+    }
+
+    pub(crate) async fn query(
+        &self,
+        workspace: &Workspace,
+        path: &Path,
+        query: super::client::Query,
+        limit: usize,
+        cancel: &Cancel,
+    ) -> Result<super::client::QueryResult> {
+        let session = self.session(workspace, path, cancel).await?;
+        let mut session = session.lock().await;
+        session.query(path, &query, limit, cancel).await
+    }
+
+    pub(crate) async fn rename(
+        &self,
+        workspace: &Workspace,
+        path: &Path,
+        line: u32,
+        column: u32,
+        new_name: &str,
+        cancel: &Cancel,
+    ) -> Result<Applied> {
+        let session = self.session(workspace, path, cancel).await?;
+        let (edit, encoding) = {
+            let mut session = session.lock().await;
+            let edit = session.rename(path, line, column, new_name, cancel).await?;
+            (edit, session.encoding().to_owned())
+        };
+        let applied = super::edits::apply(workspace, edit, &encoding)?;
+        let mut session = session.lock().await;
+        session.sync_paths(&applied.paths).await;
+        Ok(applied)
+    }
+
+    pub(crate) async fn actions(
+        &self,
+        workspace: &Workspace,
+        path: &Path,
+        range: (u32, u32, u32, u32),
+        only: Option<String>,
+        cancel: &Cancel,
+    ) -> Result<Vec<super::client::Action>> {
+        let session = self.session(workspace, path, cancel).await?;
+        let mut session = session.lock().await;
+        session.actions(path, range, only, cancel).await
+    }
+
+    pub(crate) async fn apply_action(
+        &self,
+        workspace: &Workspace,
+        path: &Path,
+        range: (u32, u32, u32, u32),
+        title: &str,
+        cancel: &Cancel,
+    ) -> Result<Applied> {
+        let session = self.session(workspace, path, cancel).await?;
+        let (edits, encoding) = {
+            let mut session = session.lock().await;
+            let edits = session.apply_action(path, range, title, cancel).await?;
+            (edits, session.encoding().to_owned())
+        };
+        let mut applied = Applied::default();
+        for edit in edits {
+            let next = super::edits::apply(workspace, edit, &encoding)?;
+            applied.edits += next.edits;
+            applied.paths.extend(next.paths);
+            applied.diffs.extend(next.diffs);
+        }
+        let mut session = session.lock().await;
+        session.sync_paths(&applied.paths).await;
+        Ok(applied)
+    }
+
+    /// Stop every server belonging to a workspace whose last window closed.
+    pub(crate) async fn close_workspace(&self, workspace: &Path) {
+        let closed: Vec<_> = {
+            let mut sessions = self.sessions.lock().await;
+            let keys: Vec<_> = sessions
+                .keys()
+                .filter(|key| key.workspace == workspace)
+                .cloned()
+                .collect();
+            keys.into_iter()
+                .filter_map(|key| sessions.remove(&key))
+                .collect()
+        };
+        for session in closed {
+            session.lock().await.finish().await;
+        }
+    }
+}
+
+/// Nearest ancestor with this language's project manifest, stopping at the
+/// workspace boundary.
+fn project_root(workspace: &Path, path: &Path, language: Language) -> Result<PathBuf> {
+    let mut directory = path
+        .parent()
+        .ok_or_else(|| LspError::Invalid("The file has no parent directory.".into()))?;
+    loop {
+        if language
+            .manifests()
+            .iter()
+            .any(|manifest| directory.join(manifest).is_file())
+        {
+            return Ok(directory.to_path_buf());
+        }
+        if directory == workspace {
+            break;
+        }
+        match directory.parent() {
+            Some(parent) if parent.starts_with(workspace) => directory = parent,
+            _ => break,
+        }
+    }
+    Err(LspError::Unavailable(format!(
+        "No {} project was found above {}. Expected one of: {}.",
+        language.name(),
+        path.display(),
+        language.manifests().join(", ")
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::lsp::client::{Data, Query};
+    use crate::tools::test_support::temp_root;
+    use crate::tools::{CancelHandle, Workspace};
+
+    fn fake() -> (Lsp, Cancel, CancelHandle) {
+        let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/lsp/fake_server.py");
+        let command = ServerCommand {
+            program: server::find_program("python3").expect("python3"),
+            args: vec![script.to_string_lossy().into_owned()],
+        };
+        let lsp = Lsp {
+            sessions: AsyncMutex::new(HashMap::new()),
+            overrides: HashMap::from([(Language::Rust, command)]),
+            disabled: false,
+        };
+        let (owner, cancel) = CancelHandle::new();
+        (lsp, cancel, owner)
+    }
+
+    fn project(tag: &str) -> (Workspace, PathBuf) {
+        let root = temp_root(tag);
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("lib.rs"),
+            "fn old_name() {}\nfn caller() { old_name(); }\n",
+        )
+        .unwrap();
+        (Workspace::new(root.to_str().unwrap()).unwrap(), root)
+    }
+
+    #[tokio::test]
+    async fn lists_symbols_and_references() {
+        let (lsp, cancel, _owner) = fake();
+        let (workspace, root) = project("lsp-query");
+        let file = root.join("lib.rs");
+        let symbols = tokio::time::timeout(
+            Duration::from_secs(10),
+            lsp.query(&workspace, &file, Query::Symbols, 50, &cancel),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let Data::Symbols(symbols) = symbols.data else {
+            panic!("expected symbols");
+        };
+        assert!(symbols.iter().any(|symbol| symbol.name == "old_name"));
+
+        let references = lsp
+            .query(
+                &workspace,
+                &file,
+                Query::References { line: 1, column: 4 },
+                50,
+                &cancel,
+            )
+            .await
+            .unwrap();
+        let Data::Locations(locations) = references.data else {
+            panic!("expected locations");
+        };
+        assert_eq!(locations.len(), 1);
+        assert_eq!((locations[0].line, locations[0].column), (2, 15));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn rename_uses_the_server_edit_and_updates_the_overlay() {
+        let (lsp, cancel, _owner) = fake();
+        let (workspace, root) = project("lsp-rename");
+        let file = root.join("lib.rs");
+        let applied = tokio::time::timeout(
+            Duration::from_secs(10),
+            lsp.rename(&workspace, &file, 1, 4, "new_name", &cancel),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(applied.edits, 2);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "fn new_name() {}\nfn caller() { new_name(); }\n"
+        );
+        // The overlay was refreshed, so a follow-up query sees the new name.
+        let symbols = lsp
+            .query(&workspace, &file, Query::Symbols, 50, &cancel)
+            .await
+            .unwrap();
+        let Data::Symbols(symbols) = symbols.data else {
+            panic!("expected symbols");
+        };
+        assert!(symbols.iter().any(|symbol| symbol.name == "new_name"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn applies_an_edit_action_and_a_server_command_action() {
+        let (lsp, cancel, _owner) = fake();
+        let (workspace, root) = project("lsp-actions");
+        let file = root.join("lib.rs");
+        let actions = lsp
+            .actions(&workspace, &file, (1, 1, 1, 3), None, &cancel)
+            .await
+            .unwrap();
+        assert!(actions.iter().any(|action| action.title == "Insert marker"));
+        assert!(
+            actions
+                .iter()
+                .any(|action| action.title == "Run fake command")
+        );
+
+        let applied = lsp
+            .apply_action(&workspace, &file, (1, 1, 1, 3), "Insert marker", &cancel)
+            .await
+            .unwrap();
+        assert_eq!(applied.edits, 1);
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .starts_with("// marker\n")
+        );
+
+        let applied = lsp
+            .apply_action(&workspace, &file, (1, 1, 1, 3), "Run fake command", &cancel)
+            .await
+            .unwrap();
+        assert_eq!(applied.edits, 1);
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .starts_with("// from command\n")
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires rust-analyzer on PATH; run manually"]
+    async fn rust_analyzer_renames_a_real_crate() {
+        let root = temp_root("lsp-real-rename");
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("src/lib.rs"),
+            "pub fn old_name() {}\npub fn caller() { old_name(); }\n",
+        )
+        .unwrap();
+        let workspace = Workspace::new(root.to_str().unwrap()).unwrap();
+        let lsp = Lsp::new();
+        let (owner, cancel) = CancelHandle::new();
+        let _owner = owner;
+        let applied = tokio::time::timeout(
+            Duration::from_secs(120),
+            lsp.rename(
+                &workspace,
+                &root.join("src/lib.rs"),
+                1,
+                8,
+                "new_name",
+                &cancel,
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(applied.edits, 2);
+        assert!(
+            std::fs::read_to_string(root.join("src/lib.rs"))
+                .unwrap()
+                .contains("new_name")
+        );
+        crate::lsp::shutdown_servers();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

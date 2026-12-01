@@ -6,6 +6,7 @@
 //! matches on a tool name.
 
 mod access;
+pub(crate) mod code;
 mod comments;
 mod context;
 mod diagnostics;
@@ -40,6 +41,8 @@ pub(crate) use access::PLAN_BASELINE_CHANGED;
 pub use access::{Access, ArchitectureImpact, Assessment, Intent, ToolAccess};
 pub use context::{Cancel, CancelHandle, ToolContext};
 pub use diff::FileDiff;
+pub(crate) use diff::compute_diffs;
+pub(crate) use fs::write_atomic;
 use output::TOOL_OUTPUT_THRESHOLD_CHARS;
 pub use output::{ProcessOutcome, ToolImage, ToolOutcome, ToolOutput};
 pub(crate) use output::{cap, spill_pointer};
@@ -51,6 +54,7 @@ pub use workspace::Workspace;
 
 /// Release process-wide tool resources during app shutdown.
 pub(crate) fn shutdown() {
+    crate::lsp::shutdown_servers();
     mcp::shutdown();
 }
 

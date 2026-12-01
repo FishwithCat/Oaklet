@@ -820,6 +820,7 @@ mod tests {
             terminal: std::sync::Mutex::new(std::collections::HashMap::new()),
             jobs: std::sync::Arc::new(crate::tools::jobs::JobRegistry::new()),
             architecture: std::sync::Mutex::new(ArchitectureCache::default()),
+            lsp: std::sync::Arc::new(crate::lsp::Lsp::new()),
             ids: std::sync::atomic::AtomicU64::new(0),
         })
     }

@@ -7,7 +7,7 @@ use tauri::Manager;
 use super::output::bound_output;
 use super::{
     Access, ApprovalDecision, Approver, Cancel, FileDiff, ProcessOutcome, Tool, ToolContext,
-    ToolError, ToolOutcome, fs, image, jobs, likec4, mcp, outline, patch, plan, plan_diff,
+    ToolError, ToolOutcome, code, fs, image, jobs, likec4, mcp, outline, patch, plan, plan_diff,
     plan_present, search, shell, skill, structure, web, web_fetch,
 };
 
@@ -29,6 +29,7 @@ impl ToolRegistry {
         cancel: &Cancel,
     ) -> Self {
         let mut registry = Self::new();
+        code::register(&mut registry, app.state::<crate::SharedState>().lsp.clone());
         let workspace = PathBuf::from(&config.workspace);
         let home = app.path().home_dir().ok();
         let catalog = tauri::async_runtime::spawn_blocking(move || {

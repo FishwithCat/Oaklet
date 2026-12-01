@@ -21,6 +21,7 @@ pub(crate) fn state(
         terminal: Mutex::new(Default::default()),
         jobs: Arc::new(crate::tools::jobs::JobRegistry::new()),
         architecture: Mutex::new(Default::default()),
+        lsp: Arc::new(crate::lsp::Lsp::new()),
         ids: std::sync::atomic::AtomicU64::new(0),
     });
     (state, store, root)

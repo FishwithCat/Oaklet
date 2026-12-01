@@ -22,7 +22,7 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// synced, then published with one rename (replace) or hard link (create), so
 /// a failed write cannot truncate the previous contents. POSIX rename supplies
 /// the replacement; Windows support would need `ReplaceFileW`.
-pub(super) fn write_atomic(path: &Path, content: &str, create: bool) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &Path, content: &str, create: bool) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("cannot create parent directory: {error}"))?;

@@ -228,6 +228,15 @@ The agent has `read_file`, `file_outline`, `read_image`, `write_file`, `edit_fil
 it also has `skill`, MCP server tools, `web_search`, and, after compaction,
 `history_read`.
 
+When a language server is on `PATH` (`rust-analyzer`,
+`typescript-language-server`, `pyright-langserver` or `gopls`), the agent also
+gets `code_symbols`, `code_definition`, `code_references`, `code_rename` and
+`code_action`. The read tools resolve names the compiler binds, not text
+matches; `code_rename` and `code_action` apply the server's workspace edit
+through the same atomic writer and diff cards as `edit_file`. They do not
+replace the compiler loop: run `cargo check` or the project's tests after a
+semantic edit. Set `OAKLET_LSP=0` to hide the tools.
+
 `file_outline` lists declarations and line ranges from saved Rust, JavaScript
 (including JSX), TypeScript (including TSX), Python, and Java files, so the
 agent can read the relevant implementation by line range.

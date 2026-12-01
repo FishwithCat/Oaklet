@@ -42,6 +42,9 @@ tree-sitter-rust = "0.24"
 tree-sitter-typescript = "0.23"
 base64 = "0.21"
 rusqlite = { version = "0.42", features = ["bundled"] }
+async-lsp = { version = "=0.2.4", default-features = false, features = ["tokio"] }
+lsp-types = "0.95"
+tokio-util = { version = "0.7", features = ["compat"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
