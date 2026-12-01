@@ -1,0 +1,4 @@
+[package]
+name = "wide-legacy"
+version = "0.0.0"
+edition = "2021"

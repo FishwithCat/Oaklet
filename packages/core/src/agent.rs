@@ -2,6 +2,8 @@
 //! asking for them, then hand the transcript back through `ctx`.
 
 pub(crate) mod approval;
+#[cfg(test)]
+mod bench;
 mod messages;
 mod model;
 mod step;

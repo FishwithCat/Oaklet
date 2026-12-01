@@ -1,0 +1,7 @@
+[package]
+name = "wide-api"
+version = "0.0.0"
+edition = "2021"
+
+[dependencies]
+wide-core = { path = "../core" }
