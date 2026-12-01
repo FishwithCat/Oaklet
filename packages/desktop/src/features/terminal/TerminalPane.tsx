@@ -10,11 +10,13 @@ import {
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import { QuoteToChatButton } from "../../shared/SelectionActionButton";
 import { useSelectionAction } from "../../shared/useSelectionAction";
 import { commandForTerminal } from "./terminal-command";
 import { scrollbarGeometry } from "./terminal-scrollbar";
+import { selectionRect } from "./terminal-selection";
 import { terminalTheme } from "./terminal-theme";
 import { useResolvedTheme } from "../settings/theme";
 
@@ -68,22 +70,20 @@ export function TerminalPane({
   const pendingRef = useRef<string[]>([]);
   const theme = useResolvedTheme();
   const readSelection = useCallback((host: HTMLElement) => {
-    const text = termRef.current?.getSelection();
-    const highlight = host.querySelector(".xterm-selection");
-    if (!text || !highlight) return;
-    // xterm's DOM renderer paints the visible cells for wrapped and column selections.
-    const rows = Array.from(highlight.children, (row) => row.getBoundingClientRect())
-      .filter(({ width, height }) => width > 0 && height > 0);
-    if (!rows.length) return;
-    return {
-      text,
-      rect: {
-        left: Math.min(...rows.map(({ left }) => left)),
-        right: Math.max(...rows.map(({ right }) => right)),
-        top: rows[0].top,
-        bottom: rows[rows.length - 1].bottom,
-      },
-    };
+    const term = termRef.current;
+    const range = term?.getSelectionPosition();
+    const screen = host.querySelector(".xterm-screen");
+    if (!term || !range || !screen) return;
+    const text = term.getSelection();
+    if (!text) return;
+    const rect = selectionRect(
+      range,
+      term.buffer.active.viewportY,
+      term.cols,
+      term.rows,
+      screen.getBoundingClientRect(),
+    );
+    if (rect) return { text, rect };
   }, []);
   const selection = useSelectionAction({
     active: active && !!onQuote,
@@ -210,6 +210,30 @@ export function TerminalPane({
     fitRef.current = fit;
     const sync = () => syncScrollbar(term);
 
+    const fitToHost = () => {
+      if (
+        host.clientWidth > 0 &&
+        host.clientHeight > 0 &&
+        termRef.current === term
+      ) {
+        fit.fit();
+        sync();
+      }
+    };
+
+    let webgl: WebglAddon | undefined;
+    try {
+      const addon = new WebglAddon();
+      webgl = addon;
+      addon.onContextLoss(() => {
+        addon.dispose();
+        fitToHost();
+      });
+      term.loadAddon(addon);
+    } catch {
+      webgl?.dispose();
+    }
+
     let disposed = false;
     const sessionId = newSessionId();
     sessionIdRef.current = sessionId;
@@ -289,17 +313,6 @@ export function TerminalPane({
           endSession();
           term.write(`\r\n\x1b[31m${String(error)}\x1b[0m\r\n`);
         }
-      }
-    };
-
-    const fitToHost = () => {
-      if (
-        host.clientWidth > 0 &&
-        host.clientHeight > 0 &&
-        termRef.current === term
-      ) {
-        fit.fit();
-        sync();
       }
     };
 
