@@ -1,0 +1,12 @@
+**
+!packages/core/Cargo.toml
+!packages/core/Cargo.lock
+!packages/core/build.rs
+!packages/core/tauri.conf.json
+!packages/core/capabilities
+!packages/core/icons
+!packages/core/migrations
+!packages/core/src
+!scripts/bench/fixtures/hard-lab
+**/target
+**/.DS_Store

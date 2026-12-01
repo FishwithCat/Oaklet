@@ -53,11 +53,16 @@ not expected every time:
 
 ## Running
 
+Run from a checkout with Cargo and a local Docker daemon running Linux containers.
+The runner builds the benchmark image using the checked-out Oaklet code. The image
+build downloads the toolchain and Cargo dependencies. Use `--image TAG` to reuse a
+trusted local image built from the same checkout with `scripts/bench/Dockerfile`.
+
 ```sh
 # validate the fixture and that every check rejects the unedited baseline
 python3 scripts/bench/run.py --self-check
 
-# expose code_rename / code_action to the agent (rust-analyzer must be on PATH)
+# expose code_rename / code_action with the image's rust-analyzer
 python3 scripts/bench/run.py --scenario hard-rename-node --lsp
 
 # one scenario, then every scenario
@@ -66,34 +71,49 @@ python3 scripts/bench/run.py --all
 
 # another model or endpoint
 OAKLET_BENCH_MODEL=deepseek-reasoner python3 scripts/bench/run.py --all
+
+# run the Docker integration test with a scripted model and no real API key
+OAKLET_BENCH_TEST_DOCKER=1 python3 scripts/bench/test_isolation.py
 ```
 
 The default config is Oaklet's desktop config (`com.oaklet.desktop/config.json`).
 `--config` points elsewhere; `OAKLET_BENCH_API_KEY`, `OAKLET_BENCH_BASE_URL`,
-and `OAKLET_BENCH_MODEL` override it. The key is passed to the probe through the
-environment, never written to the spec.
+and `OAKLET_BENCH_MODEL` override it. The host probe owns the API key, model
+connection and transcript. `--no-offline` only applies to `--self-check`.
 
 Each scenario runs `agent::bench::refactor_baseline` (an `#[ignore]` test) from
-`packages/core`. The probe reuses the production registry, schemas, guidance,
-and system prompt, then the runner applies the scenario check and a test run in
-the edited copy. Small scenarios use `cargo test`; wide scenarios use
-`cargo test --workspace`.
+`packages/core`. Its Docker worker reuses the production registry, schemas,
+guidance and system prompt. The worker runs offline with only that scenario's
+copy of the project mounted. The host checkout, scoring files, and model
+configuration are outside the worker. After the worker is removed, the runner
+copies the candidate's Rust edits into a clean fixture, adds any hidden tests,
+and runs Cargo in a separate offline container. This container uses its own build
+output. A container lifecycle failure is reported as an infrastructure error.
+
+The bundled cases are public regression fixtures. For a blind comparison, use
+`--suite /path/to/private-suite` with unpublished tasks and tests. The directory
+must provide a trusted `scenarios.py` with the same `FIXTURES`, `SCENARIOS`,
+`fixture_of` and `by_id` interface as the bundled suite. Hidden test paths are
+relative to that directory. Keep the suite and fixtures outside the Docker image.
+The standard image provides the dependencies locked by `hard-lab`; private cases
+with additional dependencies need a benchmark image with those dependencies cached.
 
 ## Output
 
 `.data/bench/<timestamp>/` contains:
 
-- `summary.md` / `summary.json` — per-scenario result, check failures, tokens,
-  tool calls, changed files, and the final reply;
+- `summary.md` / `summary.json` — suite, image, LSP mode, per-scenario result,
+  check failures, tokens, tool calls, changed files, and the final reply;
 - `results/<id>.json` — the raw agent trace;
-- `specs/<id>.json` — the prompt and model settings (no key);
-- `work/<id>/` — only with `--keep`.
+- `specs/<id>.json` — the prompt, model settings, and worker container ID;
+- `work/<id>/` — the validated candidate edits when using `--keep`.
 
-A scenario passes when the agent ran, `cargo test` passes, the behavior test
-file is unchanged, and the scenario check finds the expected semantic result.
+A scenario passes when the agent ran, Cargo tests pass, and the scenario check
+finds the expected semantic result. Candidate changes are limited to Rust source
+in the fixture's crates, with Cargo manifests and build configuration fixed.
 The behavior tests use only stable wrappers and constructors, so the agent can
-change internals without touching the frozen contract. Appending a test is
-allowed; changing or removing the original assertions fails the scenario.
+change internals without touching the frozen contract. The agent can append to a
+behavior test for local verification. Grading runs the original behavior tests.
 
 ## Adding a scenario
 

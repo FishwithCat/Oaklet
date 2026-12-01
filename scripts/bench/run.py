@@ -1,32 +1,44 @@
 #!/usr/bin/env python3
-"""Run the refactor baseline against one Oaklet build.
-
-Each scenario copies the hermetic fixture, runs one real agent turn through
-`agent::bench::refactor_baseline`, then checks the edited workspace. This is a
-pass/fail regression suite, not an A/B experiment: run it on each version and
-compare the reports yourself.
-"""
+"""Run one Oaklet build against the refactor fixtures in offline containers."""
 
 from __future__ import annotations
 
 import argparse
 import datetime
 import hashlib
+import importlib.util
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
-from scenarios import FIXTURES, SCENARIOS, by_id, fixture_of
+import scenarios as public_suite
 
 BENCH = Path(__file__).resolve().parent
 ROOT = BENCH.parents[1]
 CORE = ROOT / "packages" / "core"
+WORKER = ["oaklet-bench-worker", "agent::bench::refactor_worker", "--exact", "--ignored", "--nocapture"]
+PROXY_ENV = ("http_proxy", "https_proxy", "ftp_proxy", "all_proxy", "no_proxy")
+
+
+class InfrastructureError(RuntimeError):
+    pass
+
+
+def load_suite(path):
+    if path is None:
+        return public_suite
+    spec = importlib.util.spec_from_file_location("oaklet_bench_suite", path / "scenarios.py")
+    suite = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(suite)
+    return suite
 
 
 def platform_config() -> Path:
@@ -52,7 +64,6 @@ def load_config(path: Path) -> dict:
         "base_url": base_url.rstrip("/"),
         "api_key": api_key,
         "model": model,
-        "context_window": config.get("contextWindow", 262144),
     }
 
 
@@ -71,13 +82,26 @@ def sha(path: Path) -> str:
 
 def snapshot(root: Path) -> dict[str, str]:
     files: dict[str, str] = {}
-    for path in root.rglob("*"):
-        if not path.is_file():
-            continue
-        relative = path.relative_to(root)
-        if relative.parts[0] == "target" or relative.name == "Cargo.lock":
-            continue
-        files[str(relative)] = sha(path)
+    total_bytes = 0
+    pending = [root]
+    entries = 0
+    while pending:
+        for path in pending.pop().iterdir():
+            entries += 1
+            info = path.lstat()
+            relative = path.relative_to(root).as_posix()
+            if stat.S_ISDIR(info.st_mode):
+                if relative != "target":
+                    pending.append(path)
+            elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                total_bytes += info.st_size
+                if total_bytes > 16 * 1024 * 1024:
+                    raise ValueError("workspace files exceeded 16 MiB")
+                files[relative] = sha(path)
+            else:
+                raise ValueError(f"unsupported workspace entry: {relative}")
+            if entries > 4096:
+                raise ValueError("workspace exceeded 4096 entries")
     return files
 
 
@@ -107,87 +131,193 @@ def run_cargo(arguments: list[str], cwd: Path, env: dict, timeout: int) -> subpr
     )
 
 
-def run_scenario(scenario: dict, config: dict, out: Path, args) -> dict:
+def docker(*args, timeout=60) -> str:
+    try:
+        result = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise InfrastructureError(f"docker {args[0]}: {error}") from error
+    if result.returncode != 0:
+        raise InfrastructureError(f"docker {args[0]}: {(result.stderr or result.stdout).strip()}")
+    return result.stdout.strip()
+
+
+def build_image(image: str | None) -> str:
+    docker("info", "--format", "{{.ServerVersion}}")
+    if image:
+        return docker("image", "inspect", "--format", "{{.Id}}", image)
+    with tempfile.TemporaryDirectory(prefix="oaklet-bench-build-") as directory:
+        image_id = Path(directory) / "image-id"
+        try:
+            subprocess.run(
+                ["docker", "build", "--iidfile", str(image_id), "-f", str(BENCH / "Dockerfile"), str(ROOT)],
+                check=True,
+            )
+            return image_id.read_text().strip()
+        except (OSError, subprocess.CalledProcessError) as error:
+            raise InfrastructureError(f"could not build the benchmark image: {error}") from error
+
+
+def build_probe() -> str:
+    command = ["test", "--locked", "--offline", "--lib", "--no-run", "--message-format=json"]
+    result = run_cargo(command, CORE, os.environ, 1200)
+    if result.returncode != 0:
+        raise InfrastructureError(f"could not build the host probe: {result.stderr[-2000:]}")
+    for line in result.stdout.splitlines():
+        artifact = json.loads(line)
+        if artifact.get("executable") and artifact.get("profile", {}).get("test"):
+            return artifact["executable"]
+    raise InfrastructureError("Cargo did not produce the host probe")
+
+
+@contextmanager
+def container(image: str, work: Path, command: list[str], *, writable=False, lsp=False):
+    host_uid = getattr(os, "getuid", lambda: 1000)()
+    uid = host_uid or 65534
+    gid = getattr(os, "getgid", lambda: 1000)() or 65534
+    if writable and host_uid == 0:
+        for path in [work, *work.rglob("*")]:
+            os.chown(path, uid, gid)
+    mount = f"type=bind,source={work.resolve()},target=/workspace"
+    if not writable:
+        mount += ",readonly"
+    proxy_args = [f"--env={name}=" for var in PROXY_ENV for name in (var, var.upper())]
+    container_id = docker(
+        "create", "--network=none", "--read-only", "--cap-drop=ALL",
+        "--security-opt=no-new-privileges", "--init", "--log-driver=none",
+        "--pids-limit=256", "--memory=3g", "--memory-swap=3g", "--cpus=2",
+        "--tmpfs", "/tmp:rw,exec,nosuid,nodev,mode=1777,size=1g",
+        "--user", f"{uid}:{gid}", "--workdir", "/workspace",
+        "--mount", mount, *proxy_args,
+        *(["--interactive"] if writable else []),
+        *(["--env", "OAKLET_BENCH_LSP=1"] if lsp else []),
+        image, *command,
+    )
+    try:
+        yield container_id
+    finally:
+        docker("rm", "--force", container_id)
+
+
+def candidate_changes(before: dict, after: dict, work: Path, fixture: dict) -> list[str]:
+    crate_roots = {Path(name).parent for name in before if Path(name).name == "Cargo.toml"}
+    paths = []
+    for name in changed(before, after):
+        path = Path(name)
+        if name == "Cargo.lock" and name not in before:
+            continue
+        if name in fixture["behaviors"]:
+            original = (fixture["path"] / name).read_bytes()
+            if name not in after or not (work / name).read_bytes().startswith(original):
+                raise ValueError(f"{name} was modified or removed")
+        elif path.suffix != ".rs" or not any((crate / "src") in path.parents for crate in crate_roots):
+            raise ValueError(f"change outside fixture Rust source: {name}")
+        paths.append(name)
+    return paths
+
+
+def apply_changes(work: Path, destination: Path, changes: list[str]) -> None:
+    for name in changes:
+        target = destination / name
+        if target.is_file() and not (work / name).is_file():
+            target.unlink()
+    for name in changes:
+        target = destination / name
+        if (work / name).is_file():
+            if target.is_dir():
+                shutil.rmtree(target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(work / name, target)
+
+
+def prepare_grading(scenario, suite, fixture, work, grading, changes):
+    copy_fixture(fixture["path"], grading)
+    apply_changes(work, grading, [name for name in changes if name not in fixture["behaviors"]])
+    for relative, source in scenario.get("hiddenTests", {}).items():
+        target = grading / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(Path(suite.__file__).parent / source, target)
+
+
+def grade(fixture, grading, image, timeout):
+    # Some fixtures generate Cargo.lock on first use; keep that write inside the container.
+    command = ["sh", "-c", 'cp -R /workspace /tmp/grade && cd /tmp/grade && exec cargo "$@"',
+               "oaklet-bench-grade", *fixture["cargo"], "--offline", "--quiet"]
+    with container(image, grading, command) as grader:
+        try:
+            cargo = subprocess.run(["docker", "start", "--attach", grader], capture_output=True, text=True,
+                                   timeout=min(timeout, 240))
+        except subprocess.TimeoutExpired:
+            return False, "cargo test timed out"
+        except OSError as error:
+            raise InfrastructureError(f"could not attach to grading container: {error}") from error
+        state = json.loads(docker("inspect", "--format", "{{json .State}}", grader))
+        if state["Status"] != "exited" or state["Error"] or state["OOMKilled"]:
+            raise InfrastructureError(f"grading container failed: {state['Error'] or state['Status']}")
+    return cargo.returncode == 0 and state["ExitCode"] == 0, (cargo.stdout + cargo.stderr)[-1500:]
+
+
+def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: str, probe: str, stage: Path) -> dict:
     scenario_id = scenario["id"]
-    fixture = fixture_of(scenario)
-    work = out / "work" / scenario_id
+    fixture = suite.fixture_of(scenario)
+    work = stage / "answer"
     copy_fixture(fixture["path"], work)
     before = snapshot(work)
 
     spec = {
-        "workspace": str(work.resolve()),
         "prompt": scenario["prompt"],
         "out": str((out / "results" / f"{scenario_id}.json").resolve()),
         "baseUrl": config["base_url"],
         "model": config["model"],
-        "contextWindow": config["context_window"],
         "maxSteps": scenario.get("maxSteps", args.max_steps),
     }
     (out / "results").mkdir(parents=True, exist_ok=True)
     (out / "specs").mkdir(parents=True, exist_ok=True)
     spec_path = out / "specs" / f"{scenario_id}.json"
-    spec_path.write_text(json.dumps(spec, indent=2))
-
     env = os.environ.copy()
     env["OAKLET_BENCH"] = str(spec_path)
     env["OAKLET_BENCH_API_KEY"] = config["api_key"]
-    if args.lsp:
-        env["OAKLET_BENCH_LSP"] = "1"
-    command = [
-        "test",
-        "--lib",
-        *([] if args.no_offline else ["--offline"]),
-        "agent::bench::refactor_baseline",
-        "--",
-        "--ignored",
-        "--nocapture",
-    ]
+    command = [probe, "agent::bench::refactor_baseline", "--exact", "--ignored", "--nocapture"]
 
     result_path = out / "results" / f"{scenario_id}.json"
     result_path.unlink(missing_ok=True)
     started = time.monotonic()
-    agent_error = None
+    infrastructure_error = None
+    result = {}
     try:
-        agent_run = run_cargo(command, CORE, env, args.timeout)
-        if agent_run.returncode != 0:
-            agent_error = (agent_run.stderr or agent_run.stdout)[-2000:]
+        with container(image, work, WORKER, writable=True, lsp=args.lsp) as worker:
+            spec_path.write_text(json.dumps({**spec, "container": worker}, indent=2))
+            agent_run = subprocess.run(command, cwd=CORE, env=env, capture_output=True, text=True, timeout=args.timeout)
+            if agent_run.returncode != 0 or not result_path.is_file():
+                raise InfrastructureError((agent_run.stderr or agent_run.stdout)[-2000:])
+            result = json.loads(result_path.read_text())
+            if "final" not in result:
+                message = result.get("error") or "agent trace is incomplete"
+                raise InfrastructureError(f"{message}\n{agent_run.stderr[-1200:]}".strip())
     except subprocess.TimeoutExpired:
-        agent_error = f"agent run exceeded {args.timeout}s"
+        infrastructure_error = f"agent run exceeded {args.timeout}s"
+    except (InfrastructureError, OSError, ValueError) as error:
+        infrastructure_error = str(error)
     seconds = round(time.monotonic() - started, 1)
-    result = json.loads(result_path.read_text()) if result_path.is_file() else {}
-    if result.get("error"):
-        agent_error = result["error"]
-
-    for relative, source in scenario.get("hiddenTests", {}).items():
-        target = work / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(BENCH / source, target)
-
-    check_env = os.environ.copy()
-    check_env["CARGO_TARGET_DIR"] = str(work / "target")
-    try:
-        cargo = run_cargo(
-            [*fixture["cargo"], *([] if args.no_offline else ["--offline"]), "--quiet"],
-            work,
-            check_env,
-            min(args.timeout, 240),
-        )
-        cargo_ok = cargo.returncode == 0
-        cargo_tail = (cargo.stdout + cargo.stderr)[-1500:]
-    except subprocess.TimeoutExpired:
-        cargo_ok = False
-        cargo_tail = "cargo test timed out"
-
+    agent_error = result.get("error")
+    cargo_ok = False
+    cargo_tail = ""
     failures: list[str] = []
-    for relative in fixture["behaviors"]:
-        behavior = work / relative
-        original = (fixture["path"] / relative).read_text()
-        if not behavior.is_file() or original not in behavior.read_text():
-            failures.append(f"{relative} was modified or removed")
-    try:
-        failures.extend(scenario["check"](work, result.get("final", "")))
-    except (OSError, ValueError, KeyError) as error:
-        failures.append(f"check could not read the result: {error}")
+    changes = []
+    if infrastructure_error is None and not agent_error:
+        try:
+            changes = candidate_changes(before, snapshot(work), work, fixture)
+            grading = stage / "grade"
+            prepare_grading(scenario, suite, fixture, work, grading, changes)
+            cargo_ok, cargo_tail = grade(fixture, grading, image, args.timeout)
+            failures.extend(scenario["check"](grading, result["final"]))
+            if args.keep:
+                kept = out / "work" / scenario_id
+                copy_fixture(fixture["path"], kept)
+                apply_changes(work, kept, changes)
+        except InfrastructureError as error:
+            infrastructure_error = str(error)
+        except (OSError, ValueError, KeyError) as error:
+            failures.append(f"could not grade candidate: {error}")
 
     steps = result.get("steps", [])
     report = {
@@ -198,6 +328,7 @@ def run_scenario(scenario: dict, config: dict, out: Path, args) -> dict:
             cargo_ok
             and not failures
             and not agent_error
+            and infrastructure_error is None
             and steps
             and not result.get("stepLimitReached")
         ),
@@ -206,23 +337,22 @@ def run_scenario(scenario: dict, config: dict, out: Path, args) -> dict:
         "cargoOk": cargo_ok,
         "cargoTail": cargo_tail if not cargo_ok else "",
         "agentError": agent_error,
+        "infrastructureError": infrastructure_error,
         "stepLimitReached": result.get("stepLimitReached", False),
         "seconds": seconds,
         "durationMs": result.get("durationMs", 0),
         "tokens": result.get("usage", {}).get("total", 0),
         "toolCalls": len(steps),
         "failedToolCalls": sum(1 for step in steps if not step.get("ok", True)),
-        "changed": changed(before, snapshot(work)),
+        "changed": changes,
         "final": result.get("final", "")[-1200:],
     }
-    if not args.keep:
-        shutil.rmtree(work, ignore_errors=True)
     return report
 
 
-def self_check(offline: bool) -> int:
-    print(f"fixtures: {', '.join(FIXTURES)}")
-    for name, fixture in FIXTURES.items():
+def self_check(suite, offline: bool) -> int:
+    print(f"fixtures: {', '.join(suite.FIXTURES)}")
+    for name, fixture in suite.FIXTURES.items():
         with tempfile.TemporaryDirectory(prefix=f"oaklet-bench-{name}-") as temp:
             work = Path(temp) / "baseline"
             copy_fixture(fixture["path"], work)
@@ -240,8 +370,8 @@ def self_check(offline: bool) -> int:
                 return 1
         print(f"fixture {name}: baseline ok")
     vacuous = []
-    for scenario in SCENARIOS:
-        fixture = fixture_of(scenario)
+    for scenario in suite.SCENARIOS:
+        fixture = suite.fixture_of(scenario)
         failures = scenario["check"](fixture["path"], "")
         if not failures:
             vacuous.append(scenario["id"])
@@ -260,6 +390,9 @@ def write_report(out: Path, meta: dict, reports: list[dict]) -> None:
         "",
         f"- version: {meta['version']} ({meta['commit']}{', dirty' if meta['dirty'] else ''})",
         f"- model: {meta['model']}",
+        f"- suite: {meta['suite']}",
+        f"- image: {meta['image']}",
+        f"- LSP: {'on' if meta['lsp'] else 'off'}",
         f"- started: {meta['started']}",
         f"- scenarios: {len(reports)}",
         f"- passed: {passed}/{len(reports)}",
@@ -268,8 +401,9 @@ def write_report(out: Path, meta: dict, reports: list[dict]) -> None:
         "| --- | --- | --- | ---: | ---: | ---: | ---: |",
     ]
     for report in reports:
+        status = "infra error" if report["infrastructureError"] else "pass" if report["pass"] else "FAIL"
         lines.append(
-            f"| {report['id']} | {report['op']} | {'pass' if report['pass'] else 'FAIL'} "
+            f"| {report['id']} | {report['op']} | {status} "
             f"| {report['seconds']} | {report['tokens']} | {report['toolCalls']} "
             f"| {len(report['changed'])} |"
         )
@@ -277,11 +411,13 @@ def write_report(out: Path, meta: dict, reports: list[dict]) -> None:
         if report["pass"]:
             continue
         lines += ["", f"## {report['id']}", "", f"Trap: {report['trap']}", ""]
+        if report["infrastructureError"]:
+            lines.append(f"- infrastructure: {report['infrastructureError']}")
         if report["agentError"]:
             lines.append(f"- agent: {report['agentError'].splitlines()[-1]}")
         for failure in report["checkFailures"]:
             lines.append(f"- check: {failure}")
-        if not report["cargoOk"]:
+        if report["cargoTail"]:
             lines += ["- cargo test failed", "", "```", report["cargoTail"].strip(), "```"]
         if report["changed"]:
             lines.append(f"- changed: {', '.join(report['changed'])}")
@@ -303,29 +439,40 @@ def main() -> int:
     parser.add_argument("--out", type=Path)
     parser.add_argument("--max-steps", type=int, default=40)
     parser.add_argument("--timeout", type=int, default=900, help="seconds per agent run")
-    parser.add_argument("--no-offline", action="store_true", help="allow cargo network access")
+    parser.add_argument("--no-offline", action="store_true", help="allow Cargo network access during --self-check")
+    parser.add_argument("--suite", type=Path, help="trusted private suite directory containing scenarios.py")
+    parser.add_argument("--image", help="reuse a local benchmark image built for this checkout")
     parser.add_argument("--keep", action="store_true", help="keep each scenario workspace")
     parser.add_argument(
         "--lsp",
         action="store_true",
-        help="also expose the language-server code tools (requires rust-analyzer)",
+        help="also expose the language-server code tools in the Docker worker",
     )
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--self-check", action="store_true", help="verify fixture and checks only")
     args = parser.parse_args()
+    suite = load_suite(args.suite)
 
     if args.list:
-        for scenario in SCENARIOS:
+        for scenario in suite.SCENARIOS:
             print(f"{scenario['id']:24} {scenario['op']:16} {scenario['trap']}")
         return 0
     if args.self_check:
-        return self_check(not args.no_offline)
+        return self_check(suite, not args.no_offline)
+    if args.no_offline:
+        parser.error("--no-offline requires --self-check; benchmark containers run offline")
 
-    selected = [by_id(name) for name in args.scenario] if args.scenario else SCENARIOS
+    selected = [suite.by_id(name) for name in args.scenario] if args.scenario else suite.SCENARIOS
     config = load_config(args.config)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     out = (args.out or (ROOT / ".data" / "bench" / stamp)).resolve()
     out.mkdir(parents=True, exist_ok=True)
+    try:
+        image = build_image(args.image)
+        probe = build_probe()
+    except (InfrastructureError, OSError, ValueError, subprocess.TimeoutExpired) as error:
+        print(f"benchmark infrastructure: {error}", file=sys.stderr)
+        return 2
 
     meta = {
         "version": re.search(
@@ -334,19 +481,25 @@ def main() -> int:
         "commit": git("rev-parse", "--short", "HEAD"),
         "dirty": bool(git("status", "--porcelain")),
         "model": config["model"],
+        "suite": "private" if args.suite else "public",
+        "image": image,
+        "lsp": args.lsp,
         "started": stamp,
     }
     reports = []
     for index, scenario in enumerate(selected, 1):
         print(f"[{index}/{len(selected)}] {scenario['id']} ...", flush=True)
-        report = run_scenario(scenario, config, out, args)
+        with tempfile.TemporaryDirectory(prefix="oaklet-bench-") as directory:
+            report = run_scenario(scenario, suite, config, out, args, image, probe, Path(directory))
+        status = "infra error" if report["infrastructureError"] else "pass" if report["pass"] else "FAIL"
         print(
-            f"    {'pass' if report['pass'] else 'FAIL'} "
-            f"{report['seconds']}s {report['tokens']} tokens {report['toolCalls']} calls",
+            f"    {status} {report['seconds']}s {report['tokens']} tokens {report['toolCalls']} calls",
             flush=True,
         )
         reports.append(report)
     write_report(out, meta, reports)
+    if any(report["infrastructureError"] for report in reports):
+        return 2
     return 0 if all(report["pass"] for report in reports) else 1
 
 
