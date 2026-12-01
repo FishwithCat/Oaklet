@@ -4,6 +4,8 @@
 //! server and apply the returned `WorkspaceEdit` through the file tools'
 //! diff and atomic-write path.
 
+mod extract;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -29,6 +31,10 @@ pub(crate) fn register_matching(
 ) {
     if !lsp.available() {
         return;
+    }
+    let extract = extract::ExtractFunction;
+    if include(extract.name()) {
+        registry.push(Box::new(extract));
     }
     for name in [
         "code_symbols",
