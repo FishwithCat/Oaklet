@@ -226,6 +226,9 @@ pub(crate) fn system_prompt(
                 .into(),
         );
     }
+    if let Some(focus) = tools.refactor_focus() {
+        rules.push(focus.guidance());
+    }
     rules.push("Keep the final answer short: what changed and how to verify it.".into());
     let base = format!(
         "You are Oaklet, a coding agent running locally in a desktop app. You help the user \

@@ -29,6 +29,9 @@ pub(super) struct Batch {
     pub images: Vec<ToolImage>,
     /// Files that may reveal instructions not loaded yet.
     pub instruction_touches: Vec<PathBuf>,
+    /// Whether a semantic edit applied changes, when an edit was attempted.
+    pub semantic_edit: Option<bool>,
+    pub located_rename_symbols: bool,
     /// The run was cancelled part-way through the batch.
     pub cancelled: bool,
 }
@@ -209,6 +212,15 @@ impl ToolRun<'_> {
             .tools
             .execute(self.tool_context, &approver, &call.name, &call.id, args)
             .await;
+        if call.name == "run_command"
+            && matches!(
+                self.tools.refactor_focus(),
+                Some(crate::tools::code::RefactorFocus::Verify(_))
+            )
+            && let Some(guidance) = super::refactor::verification_guidance(&outcome)
+        {
+            batch.reminders.push(guidance.into());
+        }
         let moved = outcome.ok && matches!(call.name.as_str(), "enter_worktree" | "exit_worktree");
         record(self.ctx, call, outcome, touched, messages, batch);
         if moved {
@@ -253,6 +265,17 @@ fn record(
     messages: &mut Vec<Value>,
     batch: &mut Batch,
 ) {
+    batch.located_rename_symbols |= call.name == "code_symbols" && outcome.ok;
+    if matches!(
+        call.name.as_str(),
+        "code_rename" | "code_action" | "code_extract_function"
+    ) {
+        if outcome.ok && !outcome.diffs.is_empty() {
+            batch.semantic_edit = Some(true);
+        } else if !outcome.ok {
+            batch.semantic_edit.get_or_insert(false);
+        }
+    }
     let result = ctx.tool_result(
         &call.id,
         outcome.ok,

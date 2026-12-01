@@ -20,6 +20,47 @@ use super::tool::parse_args;
 use super::{Tool, ToolAccess, ToolContext, ToolError, ToolOutput, ToolRegistry};
 use crate::lsp::{Data, Lsp, LspError, Query, QueryResult, RenameTarget, Symbol};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RefactorFocus {
+    ReadOrEdit(&'static str),
+    RenameOrLocate,
+    Edit(&'static str),
+    Verify(&'static [&'static str]),
+}
+
+impl RefactorFocus {
+    pub(crate) fn primary(self) -> &'static str {
+        match self {
+            Self::ReadOrEdit(tool) | Self::Edit(tool) => tool,
+            Self::RenameOrLocate => "code_rename",
+            Self::Verify(_) => "run_command",
+        }
+    }
+
+    pub(crate) fn allows(self, name: &str) -> bool {
+        name == self.primary()
+            || matches!(self, Self::ReadOrEdit(_)) && name == "read_file"
+            || matches!(self, Self::ReadOrEdit("code_rename") | Self::RenameOrLocate)
+                && name == "code_symbols"
+    }
+
+    pub(crate) fn guidance(self) -> String {
+        match self {
+            Self::ReadOrEdit("code_rename") | Self::RenameOrLocate => {
+                "Use code_rename with the declaration path, symbol, and new name. If you need to distinguish declarations, use code_symbols on that file and pass the intended position to code_rename.".into()
+            }
+            Self::ReadOrEdit(tool) => format!(
+                "For this request, start with {tool}. If you need the declaration or source selection, use read_file on the named file."
+            ),
+            Self::Edit(tool) => format!("Use {tool} for the requested semantic edit on this turn."),
+            Self::Verify(args) => format!(
+                "The semantic edit was applied. Run cargo {} in the foreground.",
+                args.join(" ")
+            ),
+        }
+    }
+}
+
 pub(crate) fn register(registry: &mut ToolRegistry, lsp: Arc<Lsp>) {
     register_matching(registry, lsp, |_| true);
 }

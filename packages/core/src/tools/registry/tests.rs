@@ -5,6 +5,7 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
+use crate::tools::code::RefactorFocus;
 use crate::tools::output::{TOOL_OUTPUT_MARKER, TOOL_OUTPUT_THRESHOLD_CHARS};
 use crate::tools::test_support::{Allow, context};
 use crate::tools::{
@@ -28,6 +29,51 @@ impl Approver for Stop {
     fn approve<'a>(&'a self, _request: ApprovalRequest) -> BoxFuture<'a, ApprovalDecision> {
         Box::pin(async { ApprovalDecision::Cancelled })
     }
+}
+
+#[tokio::test]
+async fn refactor_focus_filters_schemas_and_dispatch_until_cleared() {
+    let (ctx, root, _owner) = context("refactor-focus");
+    let mut registry = ToolRegistry::new();
+    let focus = RefactorFocus::ReadOrEdit("code_rename");
+    assert!(!registry.set_refactor_focus(Some(focus)));
+    let (rename, _) = fake("code_rename", false, false);
+    let (symbols, located) = fake("code_symbols", false, false);
+    let (unoffered, ran) = fake("other_tool", false, false);
+    registry.push_for_test(rename);
+    registry.push_for_test(symbols);
+    registry.push_for_test(unoffered);
+    assert!(registry.set_refactor_focus(Some(focus)));
+    let names = registry
+        .schemas()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|schema| schema["function"]["name"].as_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["read_file", "code_rename", "code_symbols"]);
+    assert!(registry.set_refactor_focus(Some(RefactorFocus::RenameOrLocate)));
+    let result = registry
+        .execute(&ctx, &Allow, "code_symbols", "locate", json!({}))
+        .await;
+    assert!(result.ok && located.load(Ordering::SeqCst));
+    assert!(registry.set_refactor_focus(Some(RefactorFocus::Edit("code_rename"))));
+    assert_eq!(registry.schemas()[0]["function"]["name"], "code_rename");
+    assert_eq!(registry.schemas().as_array().unwrap().len(), 1);
+    let blocked = registry
+        .execute(&ctx, &Allow, "other_tool", "blocked", json!({}))
+        .await;
+    assert!(!blocked.ok);
+    assert!(!ran.load(Ordering::SeqCst));
+    assert!(registry.set_refactor_focus(None));
+    let allowed = registry
+        .execute(&ctx, &Allow, "other_tool", "allowed", json!({}))
+        .await;
+    assert!(allowed.ok);
+    assert!(ran.load(Ordering::SeqCst));
+    registry.set_access(Access::planning());
+    assert!(!registry.set_refactor_focus(Some(focus)));
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 struct FakeTool {
@@ -128,6 +174,7 @@ fn wordy(name: &'static str, output: String) -> ToolRegistry {
         access: Access::execute(),
         planning: None,
         approved_plan: None,
+        refactor_focus: None,
     }
 }
 
@@ -516,6 +563,7 @@ async fn denied_approval_skips_execution() {
         access: Access::execute(),
         planning: None,
         approved_plan: None,
+        refactor_focus: None,
     };
     let (ctx, root, _handle) = context("denied");
     let outcome = registry
@@ -537,6 +585,7 @@ async fn cancelled_approval_skips_execution() {
         access: Access::execute(),
         planning: None,
         approved_plan: None,
+        refactor_focus: None,
     };
     let (ctx, root, _handle) = context("stopped");
     let outcome = registry
@@ -557,6 +606,7 @@ async fn timeout_is_a_failed_outcome() {
         access: Access::execute(),
         planning: None,
         approved_plan: None,
+        refactor_focus: None,
     };
     let (ctx, root, _handle) = context("timeout");
     let outcome = registry

@@ -6,6 +6,7 @@ pub(crate) mod approval;
 mod bench;
 mod messages;
 mod model;
+mod refactor;
 mod step;
 mod tool_calls;
 mod window;
@@ -67,6 +68,8 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
     let instructions_ms = instructions_started.elapsed().as_millis();
     let tools_started = std::time::Instant::now();
     let mut tools = workspace_tools(&ctx, &config, &cancel).await;
+    let mut refactor = refactor::RefactorRequest::from_input(&input, &workspace);
+    tools.set_refactor_focus(refactor.map(refactor::RefactorRequest::start));
     let tools_ms = tools_started.elapsed().as_millis();
     if cancel.is_cancelled() {
         crate::tools::shutdown_workspace(workspace.root());
@@ -129,7 +132,20 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
         // A message the user sent while this turn was working joins here, after
         // every tool result and after any job notice. The model sees it first on
         // the next request, and the turn keeps its original access.
-        for input in ctx.take_steer_inputs() {
+        let steering = ctx.take_steer_inputs();
+        if !steering.is_empty() {
+            refactor = None;
+            if tools.set_refactor_focus(None) {
+                prompt = system_prompt(
+                    &config,
+                    &tools,
+                    &model_sources,
+                    instructions.render().as_deref(),
+                );
+                messages[0]["content"] = Value::String(prompt.render());
+            }
+        }
+        for input in steering {
             let mut display = input.display;
             if let Some(object) = display.as_object_mut() {
                 object.insert("steer".into(), json!(true));
@@ -142,7 +158,9 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
         // This also runs before the first request of a run, so a saved history
         // that no longer fits the configured window after a model switch is
         // compacted before it is sent.
-        if !retry_directly
+        let verification = refactor::verification(tools.refactor_focus(), ctx.run_id());
+        if verification.is_none()
+            && !retry_directly
             && let Err(err) = window::make_room(
                 &client,
                 &config,
@@ -163,44 +181,48 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
         meter.set_schema_tokens(crate::context::estimate_text(&tools.schemas().to_string()));
         let _ = meter.prepare(&messages);
 
-        let reply = match step::request(
-            &client,
-            &config,
-            &mut tools,
-            &mut messages,
-            &mut prompt,
-            &cancel,
-            &ctx,
-            &mut overflow_retried,
-        )
-        .await
-        {
-            Ok(step::Next::Reply(reply)) => {
-                ctx.record_usage(reply.usage);
-                if let Some(usage) = reply.usage {
-                    meter.record_prompt_tokens(usage.prompt_tokens);
-                    // The gauge shows the provider's count, never a local guess.
-                    ctx.context(context_usage(
-                        &messages,
-                        &tools,
-                        &prompt,
-                        usage.prompt_tokens,
-                        config.context_window,
-                    ));
+        let reply = if let Some(verification) = verification {
+            verification
+        } else {
+            match step::request(
+                &client,
+                &config,
+                &mut tools,
+                &mut messages,
+                &mut prompt,
+                &cancel,
+                &ctx,
+                &mut overflow_retried,
+            )
+            .await
+            {
+                Ok(step::Next::Reply(reply)) => {
+                    ctx.record_usage(reply.usage);
+                    if let Some(usage) = reply.usage {
+                        meter.record_prompt_tokens(usage.prompt_tokens);
+                        // The gauge shows the provider's count, never a local guess.
+                        ctx.context(context_usage(
+                            &messages,
+                            &tools,
+                            &prompt,
+                            usage.prompt_tokens,
+                            config.context_window,
+                        ));
+                    }
+                    reply
                 }
-                reply
-            }
-            Ok(step::Next::Retry) => {
-                // The retry is a different, smaller request. Price it before
-                // the next usage anchor is recorded.
-                meter.invalidate();
-                let _ = meter.prepare(&messages);
-                retry_directly = true;
-                continue;
-            }
-            Err(err) => {
-                finish(&ctx, &cancel, &messages, err).await;
-                return;
+                Ok(step::Next::Retry) => {
+                    // The retry is a different, smaller request. Price it before
+                    // the next usage anchor is recorded.
+                    meter.invalidate();
+                    let _ = meter.prepare(&messages);
+                    retry_directly = true;
+                    continue;
+                }
+                Err(err) => {
+                    finish(&ctx, &cancel, &messages, err).await;
+                    return;
+                }
             }
         };
 
@@ -258,12 +280,20 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
         // rather than replaying stale instructions.
         let moved = config.workspace != previous_directory;
         if moved {
+            refactor = None;
             instructions = WorkspaceInstructions::load(tool_context.workspace.root());
             model_sources = load_model_sources(&config.workspace).await;
         }
+        let next_focus = refactor
+            .zip(tools.refactor_focus())
+            .and_then(|(request, focus)| {
+                request.next(focus, batch.semantic_edit, batch.located_rename_symbols)
+            });
+        let focus_changed = tools.set_refactor_focus(next_focus);
         if reload_instructions(&mut instructions, &tool_context, &batch.instruction_touches)
             || tools.access().mode() != mode
             || moved
+            || focus_changed
         {
             mode = tools.access().mode();
             prompt = system_prompt(
