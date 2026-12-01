@@ -1,17 +1,229 @@
 import http.server
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import threading
-import time
 import unittest
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
+import probe
 import run
 import scenarios
+
+
+class ProbeTests(unittest.TestCase):
+    def test_scopes_the_initial_read_and_edit_of_supported_tasks(self):
+        schemas = [{"function": {"name": name}} for name in ("read_file", "grep", "code_rename")]
+        for focus, expected in (("code_rename", ["read_file", "code_rename"]), (None, ["read_file", "grep", "code_rename"])):
+            worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
+                probe.FRAME + json.dumps({"system": "", "tools": schemas, "semanticTool": focus}).encode() + b"\n"
+                + probe.FRAME + b'{"ok":true,"output":"location"}\n'
+                + probe.FRAME + b'{"ok":true,"output":"renamed"}\n'
+            ))
+            call = {"id": "1", "function": {"name": "read_file", "arguments": '{"path":"src/lib.rs"}'}}
+            rename = {"id": "2", "function": {"name": "code_rename", "arguments": "{}"}}
+            responses = [
+                {"choices": [{"message": {"tool_calls": [call]}}]},
+                {"choices": [{"message": {"tool_calls": [rename]}}]},
+                {"choices": [{"message": {"content": "Done"}}]},
+            ]
+            with patch.object(probe, "model_turn", side_effect=responses) as model:
+                probe.converse({"model": "scripted", "prompt": "", "maxSteps": 4, "semanticTool": focus}, "", worker)
+            first, second, third = (call.args[3] for call in model.call_args_list)
+            self.assertEqual([item["function"]["name"] for item in first], expected)
+            self.assertEqual([item["function"]["name"] for item in second], [focus] if focus else expected)
+            self.assertEqual(third, schemas)
+
+    def test_scoped_run_rejects_an_old_worker_image(self):
+        ready = {"system": "", "tools": [{"function": {"name": "code_rename"}}]}
+        worker = SimpleNamespace(stdout=io.BytesIO(probe.FRAME + json.dumps(ready).encode() + b"\n"))
+        with self.assertRaisesRegex(ValueError, "rebuild without --image"):
+            probe.converse({"semanticTool": "code_rename"}, "", worker)
+
+    def test_symbol_lookup_keeps_the_next_turn_focused_on_rename(self):
+        names = ("read_file", "code_rename", "code_symbols", "run_command")
+        ready = {"system": "", "semanticTool": "code_rename",
+                 "tools": [{"function": {"name": name}} for name in names]}
+        worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
+            probe.FRAME + json.dumps(ready).encode() + b"\n"
+            + probe.FRAME + b'{"ok":true,"output":"source"}\n'
+            + probe.FRAME + b'{"ok":true,"output":"Node [struct] src/lib.rs:2:12"}\n'
+            + probe.FRAME + b'{"ok":true,"output":"renamed","changed":true}\n'
+            + probe.FRAME + b'{"ok":true,"output":"tests passed"}\n'
+        ))
+        responses = [{"choices": [{"message": {"tool_calls": [
+            {"id": name, "function": {"name": name, "arguments": "{}"}}
+        ]}}]} for name in ("read_file", "code_symbols", "code_rename")]
+        responses.append({"choices": [{"message": {"content": "Done"}}]})
+        spec = {"model": "scripted", "prompt": "", "maxSteps": 5, "semanticTool": "code_rename",
+                "verificationArgs": ["test"]}
+        with patch.object(probe, "model_turn", side_effect=responses) as model:
+            result = probe.converse(spec, "", worker)
+        offered = [{tool["function"]["name"] for tool in call.args[3]} for call in model.call_args_list]
+        self.assertEqual(offered, [set(names) - {"run_command"}, {"code_rename", "code_symbols"},
+                                   {"code_rename"}, set(names)])
+        self.assertEqual([step["tool"] for step in result["steps"]],
+                         ["read_file", "code_symbols", "code_rename", "run_command"])
+        self.assertEqual(result["steps"][-1]["source"], "verification")
+        self.assertTrue(all(step["ok"] for step in result["steps"]))
+
+    def test_focused_turn_rejects_unadvertised_calls_without_dispatching_them(self):
+        names = ("read_file", "code_rename", "run_command", "grep")
+        ready = {
+            "system": "General workspace guidance",
+            "tools": [{"function": {"name": name}} for name in names],
+            "semanticTool": "code_rename",
+        }
+        worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
+            probe.FRAME + json.dumps(ready).encode() + b"\n"
+            + probe.FRAME + b'{"ok":true,"output":"read"}\n'
+            + probe.FRAME + b'{"ok":true,"output":"renamed","changed":true}\n'
+            + probe.FRAME + b'{"ok":true,"output":"tests passed"}\n'
+        ))
+        batches = iter(enumerate([["run_command", "read_file", "grep"], ["code_rename"], ["run_command"], []]))
+
+        def turn(spec, key, messages, tools):
+            index, batch = next(batches)
+            if batch == ["code_rename"]:
+                self.assertIn("Use code_rename for the requested edit", messages[0]["content"])
+                self.assertEqual({item["function"]["name"] for item in tools}, {"code_rename"})
+                self.assertIn("unavailable this turn", messages[-1]["content"])
+            if batch == ["run_command"]:
+                self.assertEqual({item["function"]["name"] for item in tools}, {"run_command"})
+                self.assertIn("Run the requested test in the foreground", messages[0]["content"])
+            if not batch:
+                self.assertEqual(tools, [])
+                self.assertIn("reserved final turn", messages[0]["content"])
+                self.assertEqual(messages[-1]["content"], "tests passed")
+            return {"choices": [{"message": {"content": "Done", "tool_calls": [
+                {"id": f"{index}-{name}", "function": {"name": name, "arguments": "{}"}} for name in batch
+            ]}}]}
+
+        with patch.object(probe, "model_turn", side_effect=turn):
+            result = probe.converse({"model": "scripted", "prompt": "", "maxSteps": 4,
+                "semanticTool": "code_rename", "reserveFinalTurn": True}, "", worker)
+        dispatched = [json.loads(line) for line in worker.stdin.getvalue().splitlines()]
+        self.assertEqual([call["name"] for call in dispatched], ["read_file", "code_rename", "run_command"])
+        self.assertTrue(all("verification" not in call for call in dispatched))
+        self.assertEqual([step["ok"] for step in result["steps"]], [False, True, False, True, True])
+        self.assertFalse(result["stepLimitReached"])
+
+    def test_reserved_final_turn_does_not_dispatch_tool_calls(self):
+        ready = {"system": "", "tools": [{"function": {"name": "run_command"}}]}
+        worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
+            probe.FRAME + json.dumps(ready).encode() + b"\n"
+        ))
+        reply = {"choices": [{"message": {"tool_calls": [
+            {"id": "1", "function": {"name": "run_command", "arguments": "{}"}}
+        ]}}]}
+        with patch.object(probe, "model_turn", return_value=reply) as model:
+            result = probe.converse({"model": "scripted", "prompt": "", "maxSteps": 1, "reserveFinalTurn": True}, "", worker)
+        self.assertEqual(model.call_args.args[3], [])
+        self.assertEqual(worker.stdin.getvalue(), b"")
+        self.assertTrue(result["stepLimitReached"])
+
+    def test_bench_runs_the_explicit_check_without_model_turn_and_retries_raw_final_markup(self):
+        names = ("read_file", "code_rename", "run_command")
+        ready = {"system": "", "semanticTool": "code_rename",
+                 "tools": [{"function": {"name": name}} for name in names]}
+        worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
+            probe.FRAME + json.dumps(ready).encode() + b"\n"
+            + probe.FRAME + b'{"ok":true,"output":"renamed","changed":true}\n'
+            + probe.FRAME + b'{"ok":true,"output":"tests passed"}\n'
+        ))
+        rename = {"id": "1", "function": {"name": "code_rename", "arguments": "{}"}}
+        responses = [
+            {"choices": [{"message": {"tool_calls": [rename], "reasoning_content": "reasoning to replay"}}],
+             "usage": {"prompt_tokens": 7, "completion_tokens": 2}},
+            {"choices": [{"message": {"content": "<｜｜DSML｜｜ calls>"}}]},
+            {"choices": [{"message": {"content": "Renamed and tested."}}],
+             "usage": {"prompt_tokens": 4, "completion_tokens": 1}},
+        ]
+        spec = {"model": "scripted", "prompt": "", "maxSteps": 3, "semanticTool": "code_rename",
+                "reserveFinalTurn": True, "verificationArgs": ["test", "--workspace"]}
+        with patch.object(probe, "model_turn", side_effect=responses) as model:
+            result = probe.converse(spec, "", worker)
+        self.assertEqual([entry.args[3] for entry in model.call_args_list][1:], [[], []])
+        for request in model.call_args_list[1:]:
+            messages = request.args[2]
+            self.assertEqual([message["role"] for message in messages], ["system", "user"])
+            self.assertIn("run_command", messages[1]["content"])
+            self.assertIn("tests passed", messages[1]["content"])
+            self.assertNotIn("reasoning to replay", json.dumps(messages))
+        self.assertEqual(result["final"], "Renamed and tested.")
+        self.assertNotIn("reasoning to replay", json.dumps(result))
+        self.assertFalse(result["invalidFinalReply"])
+        self.assertFalse(result["stepLimitReached"])
+        requests = result["modelRequests"]
+        self.assertEqual([request["turn"] for request in requests], [1, 2, 3])
+        self.assertEqual([request["toolCount"] for request in requests], [2, 0, 0])
+        self.assertEqual([request["promptTokens"] for request in requests], [7, 0, 4])
+        self.assertEqual([request["completionTokens"] for request in requests], [2, 0, 1])
+        self.assertEqual(result["usage"]["total"], 14)
+        check = result["steps"][1]
+        self.assertEqual((check["source"], check["step"]), ("verification", 0))
+        self.assertEqual(json.loads(check["args"]), {"command": "cargo", "arguments": ["test", "--workspace"]})
+        self.assertTrue(json.loads(worker.stdin.getvalue().splitlines()[1])["verification"])
+
+    def test_model_request_timing_excludes_worker_calls(self):
+        ready = probe.FRAME + b'{"system":"","tools":[{"function":{"name":"read_file"}}]}\n'
+        worker = SimpleNamespace(stdout=io.BytesIO(ready))
+        clock = iter([0, 0, 1, 1, 4, 4, 6, 6])
+        responses = [
+            {"choices": [{"message": {"tool_calls": [
+                {"id": "read", "function": {"name": "read_file", "arguments": "{}"}}
+            ]}}]},
+            {"choices": [{"message": {"content": "Read."}}]},
+        ]
+        with (
+            patch.object(probe.time, "monotonic", side_effect=clock),
+            patch.object(probe, "model_turn", side_effect=responses),
+            patch.object(probe, "execute", return_value=(True, "source", False)),
+        ):
+            result = probe.converse({"model": "scripted", "prompt": "", "maxSteps": 2}, "", worker)
+        self.assertEqual([request["ms"] for request in result["modelRequests"]], [1000, 2000])
+        self.assertEqual(result["steps"][0]["ms"], 3000)
+        self.assertEqual(result["durationMs"], 6000)
+
+    def test_tool_enabled_followup_replays_reasoning_after_automatic_verification(self):
+        names = ("code_rename", "run_command")
+        ready = {"system": "", "semanticTool": "code_rename",
+                 "tools": [{"function": {"name": name}} for name in names]}
+        worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
+            probe.FRAME + json.dumps(ready).encode() + b"\n"
+            + probe.FRAME + b'{"ok":true,"output":"renamed","changed":true}\n'
+            + probe.FRAME + b'{"ok":true,"output":"tests passed"}\n'
+        ))
+        rename = {"id": "1", "function": {"name": "code_rename", "arguments": "{}"}}
+        responses = [
+            {"choices": [{"message": {"tool_calls": [rename], "reasoning_content": "reasoning to replay"}}]},
+            {"choices": [{"message": {"content": "Renamed and tested."}}]},
+        ]
+        spec = {"model": "scripted", "prompt": "", "maxSteps": 3, "semanticTool": "code_rename",
+                "verificationArgs": ["test"]}
+        with patch.object(probe, "model_turn", side_effect=responses) as model:
+            result = probe.converse(spec, "", worker)
+        messages, tools = model.call_args.args[2:]
+        self.assertEqual(len(tools), 2)
+        assistant = [m for m in messages if m["role"] == "assistant"]
+        self.assertEqual([m["reasoning_content"] for m in assistant], ["reasoning to replay", ""])
+        self.assertNotIn("reasoning to replay", json.dumps(result))
+
+    def test_raw_markup_on_the_last_turn_is_not_a_final_reply(self):
+        ready = {"system": "", "tools": []}
+        worker = SimpleNamespace(stdout=io.BytesIO(probe.FRAME + json.dumps(ready).encode() + b"\n"))
+        reply = {"choices": [{"message": {"content": "<｜｜DSML｜｜ calls>"}}]}
+        with patch.object(probe, "model_turn", return_value=reply):
+            result = probe.converse({"model": "scripted", "prompt": "", "maxSteps": 1,
+                                     "reserveFinalTurn": True}, "", worker)
+        self.assertEqual(result["final"], "")
+        self.assertTrue(result["invalidFinalReply"])
 
 
 class CandidateTests(unittest.TestCase):
@@ -51,11 +263,15 @@ class CandidateTests(unittest.TestCase):
             public = "wire/tests/behavior.rs"
             original = (work / public).read_text()
             (work / public).write_text(original + "\n#[test]\nfn candidate_test() {}\n")
+            local = "wire/tests/compat.rs"
+            (work / local).write_text("#[test]\nfn temporary_compatibility_test() {}\n")
             changes = run.candidate_changes(before, run.snapshot(work), work, fixture)
+            self.assertEqual(changes, [public])
 
             run.prepare_grading(scenario, scenarios, fixture, work, grading, changes)
             self.assertFalse((work / "wire/tests/hidden_compat.rs").exists())
             self.assertTrue((grading / "wire/tests/hidden_compat.rs").is_file())
+            self.assertFalse((grading / local).exists())
             self.assertEqual((grading / public).read_text(), original)
 
 
@@ -72,27 +288,20 @@ class IsolationTest(unittest.TestCase):
 
             def next_call(body):
                 available = {tool["function"]["name"] for tool in body["tools"]}
-                self.assertIn("code_rename", available)
                 replies = [message["content"] for message in body["messages"] if message["role"] == "tool"]
                 self.assertFalse(any(marker in reply for reply in replies))
                 if not replies:
+                    self.assertEqual(available, {"code_rename", "code_symbols", "read_file"})
+                    return "code_rename", {"path": "core/src/ticket.rs", "symbol": "Ticket", "new_name": "Case"}
+                if seen[-1] == "code_rename":
+                    self.assertIn("run_command", available)
+                    self.assertIn("edit(s)", replies[-2])
+                    self.assertIn("test result: ok", replies[-1])
                     return "run_command", {"command": "sh", "arguments": [
                         "-c", 'test -z "$OAKLET_BENCH_API_KEY" && test ! -e "$1" && printf isolated',
                         "check", str(secret),
                     ]}
-                self.assertIn("isolated", replies[0])
-                position = {"path": "core/src/ticket.rs", "line": 2, "column": 12}
-                if len(replies) == 1:
-                    return "code_references", position
-                if seen[-1] == "code_references":
-                    if "api/" in replies[-1] and "cli/" in replies[-1]:
-                        return "code_rename", {**position, "new_name": "Case"}
-                    time.sleep(0.3)
-                    return "code_references", position
-                if seen[-1] == "code_rename":
-                    self.assertIn("edit(s)", replies[-1])
-                    return "run_command", {"command": "cargo", "arguments": ["test", "--workspace", "--offline", "--quiet"]}
-                self.assertIn("test result: ok", replies[-1])
+                self.assertIn("isolated", replies[-1])
                 return None
 
             class Model(http.server.BaseHTTPRequestHandler):
@@ -108,7 +317,8 @@ class IsolationTest(unittest.TestCase):
                             seen.append(name)
                             message["tool_calls"] = [{"id": str(len(seen)), "type": "function",
                                                       "function": {"name": name, "arguments": json.dumps(args)}}]
-                        payload = json.dumps({"choices": [{"message": message}]}).encode()
+                        payload = json.dumps({"choices": [{"message": message}],
+                                              "usage": {"prompt_tokens": 3, "completion_tokens": 1}}).encode()
                         self.send_response(200)
                         self.send_header("Content-Type", "application/json")
                         self.send_header("Content-Length", str(len(payload)))
@@ -125,15 +335,13 @@ class IsolationTest(unittest.TestCase):
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
                 thread.start()
                 try:
-                    config = root / "config.json"
-                    config.write_text(json.dumps({"baseUrl": f"http://127.0.0.1:{server.server_port}",
-                                                  "apiKey": "test-key", "model": "scripted"}))
-                    env = {key: value for key, value in os.environ.items() if not key.startswith("OAKLET_BENCH_")}
+                    env = {**os.environ, "OAKLET_BENCH_BASE_URL": f"http://127.0.0.1:{server.server_port}",
+                           "OAKLET_BENCH_API_KEY": "test-key", "OAKLET_BENCH_MODEL": "scripted"}
                     image = os.environ.get("OAKLET_BENCH_TEST_IMAGE")
                     out = root / "out"
                     result = subprocess.run(
                         [sys.executable, str(run.BENCH / "run.py"), "--lsp", "--scenario", "wide-rename",
-                         "--config", str(config), "--out", str(out), "--max-steps", "30",
+                         "--config", str(root / "missing-config.json"), "--out", str(out), "--max-steps", "30",
                          *(["--image", image] if image else [])],
                         capture_output=True, text=True, env=env, timeout=1800,
                     )
@@ -145,7 +353,13 @@ class IsolationTest(unittest.TestCase):
             details = summary.read_text() if summary.exists() else ""
             self.assertEqual(result.returncode, 0, f"{errors}\n{result.stdout}\n{result.stderr}\n{details}")
             self.assertIn("code_rename", seen)
-            self.assertNotIn(marker, (out / "results/wide-rename.json").read_text())
+            trace = (out / "results/wide-rename.json").read_text()
+            self.assertNotIn(marker, trace)
+            self.assertNotIn("test-key", trace)
+            result = json.loads(trace)
+            self.assertEqual(result["modelTurns"], len(seen) + 1)
+            self.assertEqual(result["usage"]["total"], 4 * result["modelTurns"])
+            self.assertTrue(any(step.get("source") == "verification" and step["ok"] for step in result["steps"]))
 
 
 if __name__ == "__main__":

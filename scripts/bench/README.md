@@ -53,39 +53,63 @@ not expected every time:
 
 ## Running
 
-Run from a checkout with Cargo and a local Docker daemon running Linux containers.
-The runner builds the benchmark image using the checked-out Oaklet code. The image
-build downloads the toolchain and Cargo dependencies. Use `--image TAG` to reuse a
-trusted local image built from the same checkout with `scripts/bench/Dockerfile`.
+From the Oaklet checkout, run this with Python 3.10+ and a local Docker daemon
+running Linux containers:
 
 ```sh
-# validate the fixture and that every check rejects the unedited baseline
-python3 scripts/bench/run.py --self-check
+python3 scripts/bench/run.py --all
+```
 
-# expose code_rename / code_action with the image's rust-analyzer
+Docker builds and loads the benchmark image from this checkout and reuses its
+build cache. The first build downloads the Rust toolchain and dependencies.
+The host runs Python. Docker provides Cargo, rust-analyzer, and the native build
+dependencies. `--image TAG` optionally reuses an existing trusted image.
+
+The runner reads the Oaklet desktop configuration when available. On another
+machine, pass `--config /path/to/config.json` or set `OAKLET_BENCH_BASE_URL`,
+`OAKLET_BENCH_API_KEY`, and `OAKLET_BENCH_MODEL` in the environment. The JSON file
+uses `baseUrl`, `apiKey`, and `model`. The host Python probe owns the API key,
+model connection, and transcript.
+
+```sh
+# list scenarios, then run a named case with the image's rust-analyzer
+python3 scripts/bench/run.py --list
 python3 scripts/bench/run.py --scenario hard-rename-node --lsp
 
-# one scenario, then every scenario
-python3 scripts/bench/run.py --scenario rename-field
-python3 scripts/bench/run.py --all
-
-# another model or endpoint
-OAKLET_BENCH_MODEL=deepseek-reasoner python3 scripts/bench/run.py --all
+# check fixtures and grading rules with host Cargo
+python3 scripts/bench/run.py --self-check
 
 # run the Docker integration test with a scripted model and no real API key
 OAKLET_BENCH_TEST_DOCKER=1 python3 scripts/bench/test_isolation.py
 ```
 
-The default config is Oaklet's desktop config (`com.oaklet.desktop/config.json`).
-`--config` points elsewhere; `OAKLET_BENCH_API_KEY`, `OAKLET_BENCH_BASE_URL`,
-and `OAKLET_BENCH_MODEL` override it. The host probe owns the API key, model
-connection and transcript. `--no-offline` only applies to `--self-check`.
+`--no-offline` only applies to the host `--self-check`.
 
-Each scenario runs `agent::bench::refactor_baseline` (an `#[ignore]` test) from
-`packages/core`. Its Docker worker reuses the production registry, schemas,
-guidance and system prompt. The worker runs offline with only that scenario's
+The Rust Docker worker reuses the production registry, schemas, guidance and
+system prompt. With --lsp, the benchmark uses the scenario's declared operation
+to select one semantic tool for rename, inline, or supported function extraction.
+The first model request for these scenarios offers that tool and read_file.
+Rename also offers code_symbols until the first successful lookup, and a second
+turn spent locating a declaration leaves the following turn scoped to code_rename.
+Other operations narrow to the semantic tool after a first turn without an edit.
+After the tool applies edits, the runner executes the exact Cargo
+check explicitly requested by the scenario when it matches the fixture command.
+The check is logged as a tool call and does not spend a model turn. On success,
+the worker uses the production agent's completion guidance to encourage a final
+reply if the edit and check satisfy the request. The probe restores the normal
+tools for any remaining work and
+rejects calls outside the offered set during the focused turns. Scenarios with
+an explicit turn limit reserve their last request for the final text reply.
+After a successful automatic check, their final request summarizes the edit and
+check results from an execution record without replaying the tool-call protocol.
+Scenarios with no matching semantic
+operation or extra work such as protocol strings use the normal tools throughout.
+This measures operation-based routing
+with an intent supplied by the scenario, independent of desktop intent detection.
+The worker runs offline with only that scenario's
 copy of the project mounted. The host checkout, scoring files, and model
-configuration are outside the worker. After the worker is removed, the runner
+configuration are outside the worker. The worker tells the model when the
+fixture has no Git metadata. After the worker is removed, the runner
 copies the candidate's Rust edits into a clean fixture, adds any hidden tests,
 and runs Cargo in a separate offline container. This container uses its own build
 output. A container lifecycle failure is reported as an infrastructure error.
@@ -103,8 +127,10 @@ with additional dependencies need a benchmark image with those dependencies cach
 `.data/bench/<timestamp>/` contains:
 
 - `summary.md` / `summary.json` — suite, image, LSP mode, per-scenario result,
-  check failures, tokens, tool calls, changed files, and the final reply;
-- `results/<id>.json` — the raw agent trace;
+  check failures, tokens, model turns, tool calls, changed files, and the final reply;
+- `results/<id>.json` — the raw agent trace with per-request elapsed time,
+  offered tool count, and token usage in `modelRequests`, and individual tool
+  timings in `steps`;
 - `specs/<id>.json` — the prompt, model settings, and worker container ID;
 - `work/<id>/` — the validated candidate edits when using `--keep`.
 
@@ -113,7 +139,9 @@ finds the expected semantic result. Candidate changes are limited to Rust source
 in the fixture's crates, with Cargo manifests and build configuration fixed.
 The behavior tests use only stable wrappers and constructors, so the agent can
 change internals without touching the frozen contract. The agent can append to a
-behavior test for local verification. Grading runs the original behavior tests.
+behavior test or add a Rust integration test at a crate's tests directory for
+local verification. The grading copy uses the original tests and any hidden
+tests supplied by the suite.
 
 ## Adding a scenario
 

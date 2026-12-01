@@ -52,14 +52,13 @@ def platform_config() -> Path:
 
 
 def load_config(path: Path) -> dict:
-    if not path.is_file():
-        raise SystemExit(f"No config at {path}; pass --config or set the environment.")
-    config = json.loads(path.read_text())
+    config = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     base_url = os.environ.get("OAKLET_BENCH_BASE_URL") or config.get("baseUrl")
     api_key = os.environ.get("OAKLET_BENCH_API_KEY") or config.get("apiKey")
     model = os.environ.get("OAKLET_BENCH_MODEL") or config.get("model")
     if not base_url or not api_key or not model:
-        raise SystemExit("config needs baseUrl, apiKey and model (or the OAKLET_BENCH_* variables)")
+        raise SystemExit(f"Set baseUrl, apiKey and model in {path}, or set OAKLET_BENCH_BASE_URL, "
+                         "OAKLET_BENCH_API_KEY and OAKLET_BENCH_MODEL.")
     return {
         "base_url": base_url.rstrip("/"),
         "api_key": api_key,
@@ -144,12 +143,17 @@ def docker(*args, timeout=60) -> str:
 def build_image(image: str | None) -> str:
     docker("info", "--format", "{{.ServerVersion}}")
     if image:
-        return docker("image", "inspect", "--format", "{{.Id}}", image)
+        if "/" not in image and not re.fullmatch(r"(?:sha256:)?[0-9a-f]{12,64}", image):
+            image = f"docker.io/library/{image}"
+        try:
+            return docker("image", "inspect", "--format", "{{.Id}}", image)
+        except InfrastructureError as error:
+            raise InfrastructureError(f"{error}\nOmit --image to build from this checkout.") from error
     with tempfile.TemporaryDirectory(prefix="oaklet-bench-build-") as directory:
         image_id = Path(directory) / "image-id"
         try:
             subprocess.run(
-                ["docker", "build", "--iidfile", str(image_id), "-f", str(BENCH / "Dockerfile"), str(ROOT)],
+                ["docker", "build", "--load", "--iidfile", str(image_id), "-f", str(BENCH / "Dockerfile"), str(ROOT)],
                 check=True,
             )
             return image_id.read_text().strip()
@@ -157,20 +161,8 @@ def build_image(image: str | None) -> str:
             raise InfrastructureError(f"could not build the benchmark image: {error}") from error
 
 
-def build_probe() -> str:
-    command = ["test", "--locked", "--offline", "--lib", "--no-run", "--message-format=json"]
-    result = run_cargo(command, CORE, os.environ, 1200)
-    if result.returncode != 0:
-        raise InfrastructureError(f"could not build the host probe: {result.stderr[-2000:]}")
-    for line in result.stdout.splitlines():
-        artifact = json.loads(line)
-        if artifact.get("executable") and artifact.get("profile", {}).get("test"):
-            return artifact["executable"]
-    raise InfrastructureError("Cargo did not produce the host probe")
-
-
 @contextmanager
-def container(image: str, work: Path, command: list[str], *, writable=False, lsp=False):
+def container(image: str, work: Path, command: list[str], *, writable=False, semantic_tool=None):
     host_uid = getattr(os, "getuid", lambda: 1000)()
     uid = host_uid or 65534
     gid = getattr(os, "getgid", lambda: 1000)() or 65534
@@ -189,7 +181,7 @@ def container(image: str, work: Path, command: list[str], *, writable=False, lsp
         "--user", f"{uid}:{gid}", "--workdir", "/workspace",
         "--mount", mount, *proxy_args,
         *(["--interactive"] if writable else []),
-        *(["--env", "OAKLET_BENCH_LSP=1"] if lsp else []),
+        *(["--env", f"OAKLET_BENCH_LSP={semantic_tool}"] if semantic_tool else []),
         image, *command,
     )
     try:
@@ -200,6 +192,7 @@ def container(image: str, work: Path, command: list[str], *, writable=False, lsp
 
 def candidate_changes(before: dict, after: dict, work: Path, fixture: dict) -> list[str]:
     crate_roots = {Path(name).parent for name in before if Path(name).name == "Cargo.toml"}
+    test_dirs = {root / "tests" for root in crate_roots}
     paths = []
     for name in changed(before, after):
         path = Path(name)
@@ -209,6 +202,8 @@ def candidate_changes(before: dict, after: dict, work: Path, fixture: dict) -> l
             original = (fixture["path"] / name).read_bytes()
             if name not in after or not (work / name).read_bytes().startswith(original):
                 raise ValueError(f"{name} was modified or removed")
+        elif name not in before and path.suffix == ".rs" and path.parent in test_dirs:
+            continue
         elif path.suffix != ".rs" or not any((crate / "src") in path.parents for crate in crate_roots):
             raise ValueError(f"change outside fixture Rust source: {name}")
         paths.append(name)
@@ -256,27 +251,48 @@ def grade(fixture, grading, image, timeout):
     return cargo.returncode == 0 and state["ExitCode"] == 0, (cargo.stdout + cargo.stderr)[-1500:]
 
 
-def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: str, probe: str, stage: Path) -> dict:
+def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: str, stage: Path) -> dict:
     scenario_id = scenario["id"]
     fixture = suite.fixture_of(scenario)
     work = stage / "answer"
     copy_fixture(fixture["path"], work)
     before = snapshot(work)
 
+    prompt = scenario["prompt"]
+    if fixture["behaviors"]:
+        behavior_files = ", ".join(f"`{name}`" for name in fixture["behaviors"])
+        prompt += f"\n\nRun the existing behavior tests as written. Preserve {behavior_files}."
+    semantic_tool = None
+    if args.lsp:
+        defaults = {"rename": "code_rename", "inline": "code_action"}
+        semantic_tool = scenario.get("semanticTool", defaults.get(scenario["op"]))
+    verification_args = fixture["cargo"]
+    if (
+        not semantic_tool
+        or verification_args not in (["test"], ["test", "--workspace"], ["check"], ["check", "--workspace"])
+        or not re.search(
+            rf"(?:^|[.\n])\s*Run `cargo {re.escape(' '.join(verification_args))}`(?: when you are done)?(?:[.\n]|$)",
+            scenario["prompt"],
+            re.IGNORECASE,
+        )
+    ):
+        verification_args = None
     spec = {
-        "prompt": scenario["prompt"],
+        "prompt": prompt,
+        "semanticTool": semantic_tool,
+        "verificationArgs": verification_args,
         "out": str((out / "results" / f"{scenario_id}.json").resolve()),
         "baseUrl": config["base_url"],
         "model": config["model"],
         "maxSteps": scenario.get("maxSteps", args.max_steps),
+        "reserveFinalTurn": "maxSteps" in scenario,
     }
     (out / "results").mkdir(parents=True, exist_ok=True)
     (out / "specs").mkdir(parents=True, exist_ok=True)
     spec_path = out / "specs" / f"{scenario_id}.json"
     env = os.environ.copy()
-    env["OAKLET_BENCH"] = str(spec_path)
     env["OAKLET_BENCH_API_KEY"] = config["api_key"]
-    command = [probe, "agent::bench::refactor_baseline", "--exact", "--ignored", "--nocapture"]
+    command = [sys.executable, str(BENCH / "probe.py"), str(spec_path)]
 
     result_path = out / "results" / f"{scenario_id}.json"
     result_path.unlink(missing_ok=True)
@@ -284,12 +300,12 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
     infrastructure_error = None
     result = {}
     try:
-        with container(image, work, WORKER, writable=True, lsp=args.lsp) as worker:
-            spec_path.write_text(json.dumps({**spec, "container": worker}, indent=2))
-            agent_run = subprocess.run(command, cwd=CORE, env=env, capture_output=True, text=True, timeout=args.timeout)
+        with container(image, work, WORKER, writable=True, semantic_tool=semantic_tool) as worker:
+            spec_path.write_text(json.dumps({**spec, "container": worker}, indent=2), encoding="utf-8")
+            agent_run = subprocess.run(command, env=env, capture_output=True, text=True, timeout=args.timeout)
             if agent_run.returncode != 0 or not result_path.is_file():
                 raise InfrastructureError((agent_run.stderr or agent_run.stdout)[-2000:])
-            result = json.loads(result_path.read_text())
+            result = json.loads(result_path.read_text(encoding="utf-8"))
             if "final" not in result:
                 message = result.get("error") or "agent trace is incomplete"
                 raise InfrastructureError(f"{message}\n{agent_run.stderr[-1200:]}".strip())
@@ -323,6 +339,7 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
     report = {
         "id": scenario_id,
         "op": scenario["op"],
+        "semanticTool": semantic_tool,
         "trap": scenario["trap"],
         "pass": bool(
             cargo_ok
@@ -331,6 +348,7 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
             and infrastructure_error is None
             and steps
             and not result.get("stepLimitReached")
+            and not result.get("invalidFinalReply")
         ),
         "maxSteps": scenario.get("maxSteps", args.max_steps),
         "checkFailures": failures,
@@ -339,8 +357,10 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
         "agentError": agent_error,
         "infrastructureError": infrastructure_error,
         "stepLimitReached": result.get("stepLimitReached", False),
+        "invalidFinalReply": result.get("invalidFinalReply", False),
         "seconds": seconds,
         "durationMs": result.get("durationMs", 0),
+        "modelTurns": result.get("modelTurns", 0),
         "tokens": result.get("usage", {}).get("total", 0),
         "toolCalls": len(steps),
         "failedToolCalls": sum(1 for step in steps if not step.get("ok", True)),
@@ -392,19 +412,19 @@ def write_report(out: Path, meta: dict, reports: list[dict]) -> None:
         f"- model: {meta['model']}",
         f"- suite: {meta['suite']}",
         f"- image: {meta['image']}",
-        f"- LSP: {'on' if meta['lsp'] else 'off'}",
+        f"- LSP: {meta.get('lspPolicy', 'on' if meta['lsp'] else 'off')}",
         f"- started: {meta['started']}",
         f"- scenarios: {len(reports)}",
         f"- passed: {passed}/{len(reports)}",
         "",
-        "| scenario | op | result | agent s | tokens | calls | changed |",
-        "| --- | --- | --- | ---: | ---: | ---: | ---: |",
+        "| scenario | op | result | agent s | tokens | turns | calls | changed |",
+        "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
     ]
     for report in reports:
         status = "infra error" if report["infrastructureError"] else "pass" if report["pass"] else "FAIL"
         lines.append(
             f"| {report['id']} | {report['op']} | {status} "
-            f"| {report['seconds']} | {report['tokens']} | {report['toolCalls']} "
+            f"| {report['seconds']} | {report['tokens']} | {report.get('modelTurns', '—')} | {report['toolCalls']} "
             f"| {len(report['changed'])} |"
         )
     for report in reports:
@@ -415,6 +435,12 @@ def write_report(out: Path, meta: dict, reports: list[dict]) -> None:
             lines.append(f"- infrastructure: {report['infrastructureError']}")
         if report["agentError"]:
             lines.append(f"- agent: {report['agentError'].splitlines()[-1]}")
+        if report.get("invalidFinalReply"):
+            lines.append("- final reply: empty response or unexecuted tool-call markup")
+        if report["stepLimitReached"]:
+            lines.append(f"- step limit: used all {report['maxSteps']} model turns before a final reply")
+            if report["cargoOk"] and not report["checkFailures"]:
+                lines.append("- candidate: passed the structural checks and Cargo tests")
         for failure in report["checkFailures"]:
             lines.append(f"- check: {failure}")
         if report["cargoTail"]:
@@ -446,7 +472,7 @@ def main() -> int:
     parser.add_argument(
         "--lsp",
         action="store_true",
-        help="also expose the language-server code tools in the Docker worker",
+        help="give supported refactor tasks an operation-specific semantic tool",
     )
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--self-check", action="store_true", help="verify fixture and checks only")
@@ -469,7 +495,6 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     try:
         image = build_image(args.image)
-        probe = build_probe()
     except (InfrastructureError, OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"benchmark infrastructure: {error}", file=sys.stderr)
         return 2
@@ -484,13 +509,14 @@ def main() -> int:
         "suite": "private" if args.suite else "public",
         "image": image,
         "lsp": args.lsp,
+        "lspPolicy": "operation-scoped" if args.lsp else "off",
         "started": stamp,
     }
     reports = []
     for index, scenario in enumerate(selected, 1):
         print(f"[{index}/{len(selected)}] {scenario['id']} ...", flush=True)
         with tempfile.TemporaryDirectory(prefix="oaklet-bench-") as directory:
-            report = run_scenario(scenario, suite, config, out, args, image, probe, Path(directory))
+            report = run_scenario(scenario, suite, config, out, args, image, Path(directory))
         status = "infra error" if report["infrastructureError"] else "pass" if report["pass"] else "FAIL"
         print(
             f"    {status} {report['seconds']}s {report['tokens']} tokens {report['toolCalls']} calls",
