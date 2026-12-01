@@ -17,13 +17,28 @@ pub(crate) struct Applied {
     pub edits: usize,
 }
 
+struct Pending {
+    version: Option<i32>,
+    edits: Vec<TextEdit>,
+}
+
 /// Apply every text edit in one `WorkspaceEdit`. All ranges are validated
 /// before any file is written, so a bad edit cannot leave a half-applied tree.
-pub(crate) fn apply(workspace: &Workspace, edit: WorkspaceEdit, encoding: &str) -> Result<Applied> {
-    let mut per_file: BTreeMap<PathBuf, Vec<TextEdit>> = BTreeMap::new();
+///
+/// `open` is the session's overlay state: version and text for every document
+/// the server has open. An edit computed against an older overlay version, or
+/// against text that no longer matches disk, is rejected instead of being
+/// applied to whatever now occupies those ranges.
+pub(crate) fn apply(
+    workspace: &Workspace,
+    edit: WorkspaceEdit,
+    encoding: &str,
+    open: &BTreeMap<PathBuf, (i32, String)>,
+) -> Result<Applied> {
+    let mut per_file: BTreeMap<PathBuf, Pending> = BTreeMap::new();
     if let Some(changes) = edit.changes {
         for (uri, edits) in changes {
-            push(workspace, &mut per_file, &uri, edits)?;
+            push(workspace, &mut per_file, &uri, None, edits)?;
         }
     }
     if let Some(changes) = edit.document_changes {
@@ -34,6 +49,7 @@ pub(crate) fn apply(workspace: &Workspace, edit: WorkspaceEdit, encoding: &str) 
                         workspace,
                         &mut per_file,
                         &edit.text_document.uri,
+                        edit.text_document.version,
                         flatten(edit.edits),
                     )?;
                 }
@@ -46,6 +62,7 @@ pub(crate) fn apply(workspace: &Workspace, edit: WorkspaceEdit, encoding: &str) 
                                 workspace,
                                 &mut per_file,
                                 &edit.text_document.uri,
+                                edit.text_document.version,
                                 flatten(edit.edits),
                             )?;
                         }
@@ -63,12 +80,33 @@ pub(crate) fn apply(workspace: &Workspace, edit: WorkspaceEdit, encoding: &str) 
 
     let mut staged = Vec::new();
     let mut edits = 0;
-    for (path, changes) in per_file {
-        let before = std::fs::read_to_string(&path).map_err(|error| {
-            LspError::Invalid(format!("Cannot read {}: {error}", path.display()))
-        })?;
-        let mut ranges = Vec::with_capacity(changes.len());
-        for change in changes {
+    for (path, pending) in per_file {
+        let before = match open.get(&path) {
+            Some((version, text)) => {
+                if let Some(returned) = pending.version
+                    && returned != *version
+                {
+                    return Err(LspError::NotReady(format!(
+                        "The language server returned edits for {} at version {returned}, but Oaklet has version {version}. The server may have stale contents; retry the request.",
+                        path.display()
+                    )));
+                }
+                text.clone()
+            }
+            None => {
+                if let Some(returned) = pending.version {
+                    return Err(LspError::NotReady(format!(
+                        "The language server returned edits for {} at version {returned}, but the document is not open in Oaklet's server session. Reopen it and retry.",
+                        path.display()
+                    )));
+                }
+                std::fs::read_to_string(&path).map_err(|error| {
+                    LspError::Invalid(format!("Cannot read {}: {error}", path.display()))
+                })?
+            }
+        };
+        let mut ranges = Vec::with_capacity(pending.edits.len());
+        for change in pending.edits {
             let start = offset(&before, change.range.start, encoding)?;
             let end = offset(&before, change.range.end, encoding)?;
             if end < start {
@@ -94,6 +132,20 @@ pub(crate) fn apply(workspace: &Workspace, edit: WorkspaceEdit, encoding: &str) 
         }
         edits += ranges.len();
         staged.push((path, before, after));
+    }
+
+    // Every edit was computed against `before`; refuse to write over a file
+    // that changed after the server answered.
+    for (path, before, _) in &staged {
+        let current = std::fs::read_to_string(path).map_err(|error| {
+            LspError::Invalid(format!("Cannot read {}: {error}", path.display()))
+        })?;
+        if &current != before {
+            return Err(LspError::NotReady(format!(
+                "{} changed on disk after the language server computed its edit; no files were written. Retry the request.",
+                path.display()
+            )));
+        }
     }
 
     let mut applied = Applied::default();
@@ -123,8 +175,9 @@ fn flatten(edits: Vec<OneOf<TextEdit, lsp_types::AnnotatedTextEdit>>) -> Vec<Tex
 
 fn push(
     workspace: &Workspace,
-    per_file: &mut BTreeMap<PathBuf, Vec<TextEdit>>,
+    per_file: &mut BTreeMap<PathBuf, Pending>,
     uri: &lsp_types::Url,
+    version: Option<i32>,
     edits: Vec<TextEdit>,
 ) -> Result<()> {
     let path = uri
@@ -136,7 +189,23 @@ fn push(
     workspace
         .ensure_writable(&path)
         .map_err(LspError::Invalid)?;
-    per_file.entry(path).or_default().extend(edits);
+    let display = path.display().to_string();
+    let pending = per_file.entry(path).or_insert_with(|| Pending {
+        version,
+        edits: Vec::new(),
+    });
+    if let Some(version) = version {
+        match pending.version {
+            Some(existing) if existing != version => {
+                return Err(LspError::Invalid(format!(
+                    "The server returned edits for {display} at two different versions."
+                )));
+            }
+            None => pending.version = Some(version),
+            _ => {}
+        }
+    }
+    pending.edits.extend(edits);
     Ok(())
 }
 
@@ -205,7 +274,7 @@ mod tests {
             document_changes: None,
             change_annotations: None,
         };
-        let applied = apply(&workspace, edit, "utf-16").unwrap();
+        let applied = apply(&workspace, edit, "utf-16", &BTreeMap::new()).unwrap();
         assert_eq!(applied.edits, 2);
         assert_eq!(
             std::fs::read_to_string(root.join("lib.rs")).unwrap(),
@@ -245,7 +314,7 @@ mod tests {
             change_annotations: None,
         };
         assert!(matches!(
-            apply(&workspace, edit, "utf-16"),
+            apply(&workspace, edit, "utf-16", &BTreeMap::new()),
             Err(LspError::Invalid(message)) if message.contains("overlapping")
         ));
         assert_eq!(
@@ -279,7 +348,7 @@ mod tests {
             document_changes: None,
             change_annotations: None,
         };
-        assert!(apply(&workspace, edit, "utf-16").is_err());
+        assert!(apply(&workspace, edit, "utf-16", &BTreeMap::new()).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "fn old() {}\n");
         std::fs::remove_dir_all(root).unwrap();
         std::fs::remove_dir_all(outside).unwrap();
@@ -308,11 +377,99 @@ mod tests {
             document_changes: None,
             change_annotations: None,
         };
-        apply(&workspace, edit, "utf-16").unwrap();
+        apply(&workspace, edit, "utf-16", &BTreeMap::new()).unwrap();
         assert_eq!(
             std::fs::read_to_string(root.join("lib.rs")).unwrap(),
             "// 😀 new\n"
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn versioned(path: &std::path::Path, version: i32, edits: Vec<TextEdit>) -> WorkspaceEdit {
+        WorkspaceEdit {
+            changes: None,
+            document_changes: Some(DocumentChanges::Edits(vec![lsp_types::TextDocumentEdit {
+                text_document: lsp_types::OptionalVersionedTextDocumentIdentifier {
+                    uri: lsp_types::Url::from_file_path(path).unwrap(),
+                    version: Some(version),
+                },
+                edits: edits.into_iter().map(OneOf::Left).collect(),
+            }])),
+            change_annotations: None,
+        }
+    }
+
+    #[test]
+    fn versioned_edits_apply_when_the_open_document_matches() {
+        let (workspace, root) = workspace("lsp-edits-version-ok");
+        let path = root.join("lib.rs");
+        let before = std::fs::read_to_string(&path).unwrap();
+        let open = BTreeMap::from([(path.clone(), (1, before))]);
+        let edit = versioned(
+            &path,
+            1,
+            vec![edit(
+                lsp_types::Url::from_file_path(&path).unwrap(),
+                (0, 3),
+                (0, 6),
+                "new",
+            )],
+        );
+        apply(&workspace, edit, "utf-16", &open).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "fn new() {}\nfn caller() { old(); }\n"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn edits_for_an_older_version_are_rejected_before_writing() {
+        let (workspace, root) = workspace("lsp-edits-stale-version");
+        let path = root.join("lib.rs");
+        let before = std::fs::read_to_string(&path).unwrap();
+        let open = BTreeMap::from([(path.clone(), (2, before.clone()))]);
+        let edit = versioned(
+            &path,
+            1,
+            vec![edit(
+                lsp_types::Url::from_file_path(&path).unwrap(),
+                (0, 3),
+                (0, 6),
+                "new",
+            )],
+        );
+        assert!(matches!(
+            apply(&workspace, edit, "utf-16", &open),
+            Err(LspError::NotReady(message)) if message.contains("version")
+        ));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn edits_are_rejected_when_disk_no_longer_matches_the_snapshot() {
+        let (workspace, root) = workspace("lsp-edits-stale-disk");
+        let path = root.join("lib.rs");
+        let snapshot = std::fs::read_to_string(&path).unwrap();
+        let disk = format!("// moved\n{snapshot}");
+        std::fs::write(&path, &disk).unwrap();
+        let open = BTreeMap::from([(path.clone(), (1, snapshot))]);
+        let edit = versioned(
+            &path,
+            1,
+            vec![edit(
+                lsp_types::Url::from_file_path(&path).unwrap(),
+                (0, 3),
+                (0, 6),
+                "new",
+            )],
+        );
+        assert!(matches!(
+            apply(&workspace, edit, "utf-16", &open),
+            Err(LspError::NotReady(message)) if message.contains("changed on disk")
+        ));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), disk);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

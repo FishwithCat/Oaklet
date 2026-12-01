@@ -130,13 +130,14 @@ impl Lsp {
         cancel: &Cancel,
     ) -> Result<Applied> {
         let session = self.session(workspace, path, cancel).await?;
-        let (edit, encoding) = {
-            let mut session = session.lock().await;
-            let edit = session.rename(path, line, column, new_name, cancel).await?;
-            (edit, session.encoding().to_owned())
-        };
-        let applied = super::edits::apply(workspace, edit, &encoding)?;
         let mut session = session.lock().await;
+        let edit = session.rename(path, line, column, new_name, cancel).await?;
+        let applied = super::edits::apply(
+            workspace,
+            edit,
+            session.encoding(),
+            session.open_documents(),
+        )?;
         session.sync_paths(&applied.paths).await;
         Ok(applied)
     }
@@ -163,19 +164,20 @@ impl Lsp {
         cancel: &Cancel,
     ) -> Result<Applied> {
         let session = self.session(workspace, path, cancel).await?;
-        let (edits, encoding) = {
-            let mut session = session.lock().await;
-            let edits = session.apply_action(path, range, title, cancel).await?;
-            (edits, session.encoding().to_owned())
-        };
+        let mut session = session.lock().await;
+        let edits = session.apply_action(path, range, title, cancel).await?;
         let mut applied = Applied::default();
         for edit in edits {
-            let next = super::edits::apply(workspace, edit, &encoding)?;
+            let next = super::edits::apply(
+                workspace,
+                edit,
+                session.encoding(),
+                session.open_documents(),
+            )?;
             applied.edits += next.edits;
             applied.paths.extend(next.paths);
             applied.diffs.extend(next.diffs);
         }
-        let mut session = session.lock().await;
         session.sync_paths(&applied.paths).await;
         Ok(applied)
     }
@@ -413,6 +415,54 @@ mod tests {
                 .contains("new_name")
         );
         crate::lsp::shutdown_servers();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn rename_refreshes_open_overlays_before_requesting_edits() {
+        let (lsp, cancel, _owner) = fake();
+        let root = temp_root("lsp-rename-stale-overlay");
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("lib.rs"),
+            "fn old_name() {}\nfn caller() { old_name(); }\n",
+        )
+        .unwrap();
+        let other = root.join("other.rs");
+        std::fs::write(&other, "fn other() { old_name(); }\n").unwrap();
+        let workspace = Workspace::new(root.to_str().unwrap()).unwrap();
+
+        // A query opens other.rs as an overlay in the server.
+        lsp.query(&workspace, &other, Query::Symbols, 50, &cancel)
+            .await
+            .unwrap();
+        // An ordinary editor then moves its reference on disk.
+        std::fs::write(
+            &other,
+            "// padding padding padding\nfn other() { old_name(); }\n",
+        )
+        .unwrap();
+
+        let applied = tokio::time::timeout(
+            Duration::from_secs(10),
+            lsp.rename(&workspace, &root.join("lib.rs"), 1, 4, "new_name", &cancel),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(applied.edits, 3);
+        assert_eq!(
+            std::fs::read_to_string(root.join("lib.rs")).unwrap(),
+            "fn new_name() {}\nfn caller() { new_name(); }\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&other).unwrap(),
+            "// padding padding padding\nfn other() { new_name(); }\n"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 }

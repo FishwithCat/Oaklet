@@ -355,6 +355,12 @@ impl Session {
             .is_some_and(|value| !value.is_null() && value != &Value::Bool(false))
     }
 
+    /// The session's overlay state, so the edit applier can verify that the
+    /// server computed its ranges against the versions Oaklet still has.
+    pub(crate) fn open_documents(&self) -> &BTreeMap<PathBuf, (i32, String)> {
+        &self.documents
+    }
+
     fn failure(&self) -> LspError {
         let stderr = self.stderr.lock().unwrap();
         let stderr = String::from_utf8_lossy(&stderr);
@@ -554,6 +560,7 @@ impl Session {
                 self.language.name()
             )));
         }
+        self.sync_open_documents().await?;
         self.sync_document(path).await?;
         let params = json!({
             "textDocument": {"uri": Self::uri(path)?},
@@ -681,6 +688,7 @@ impl Session {
                 self.language.name()
             )));
         }
+        self.sync_open_documents().await?;
         self.sync_document(path).await?;
         let start = self.position(path, range.0, range.1)?;
         let end = self.position(path, range.2, range.3)?;
@@ -736,6 +744,17 @@ impl Session {
         for path in paths {
             let _ = self.sync_document(path).await;
         }
+    }
+
+    /// Re-read every open overlay before a request whose edits may target
+    /// other files. Otherwise the server computes ranges from stale text that
+    /// an ordinary editor or `edit_file` has since replaced on disk.
+    async fn sync_open_documents(&mut self) -> Result<()> {
+        let paths: Vec<PathBuf> = self.documents.keys().cloned().collect();
+        for path in paths {
+            self.sync_document(&path).await?;
+        }
+        Ok(())
     }
 
     async fn sync_document(&mut self, path: &Path) -> Result<()> {
