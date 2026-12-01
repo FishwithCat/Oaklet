@@ -188,10 +188,15 @@ fn prepare_run(
         {
             return Err("This chat is already working.".into());
         }
-        // A notice wake must not run while a plan awaits review. The live lock
-        // keeps this check and the registration atomic against a finishing run.
-        if trigger == RunTrigger::Notice && store.plan_state(session_id)?.pending {
-            return Err("A plan is waiting for review.".into());
+        // Stop and notice registration both use this lock, so a notice that
+        // already passed the idle check cannot wake a session after Stop.
+        if trigger == RunTrigger::Notice {
+            if !live.can_wake_for_job(session_id) {
+                return Err("Background job notices cannot wake this chat right now.".into());
+            }
+            if store.plan_state(session_id)?.pending {
+                return Err("A plan is waiting for review.".into());
+            }
         }
         let now = store::now_ms();
         let started = match (trigger, edit_seq) {
@@ -204,7 +209,14 @@ fn prepare_run(
         if edit_seq.is_some() {
             live.pending.remove(session_id);
             live.notices.remove(session_id);
-            live.wakes.remove(session_id);
+        }
+        if trigger == RunTrigger::Notice {
+            *live.wakes.entry(session_id.to_string()).or_default() += 1;
+        } else {
+            live.paused_job_wakes.remove(session_id);
+            if !auto_resume {
+                live.wakes.remove(session_id);
+            }
         }
         let plan_turn = plans_turn(trigger, started.plan.pending);
         if auto_resume {
@@ -782,6 +794,59 @@ fn access_for(trigger: RunTrigger, pending_plan: bool) -> Arc<Access> {
 mod tests {
     use super::*;
     use crate::tools::{ArchitectureImpact, Assessment, Intent, ToolAccess};
+
+    #[tokio::test]
+    async fn stop_blocks_notice_registration_until_the_next_user_turn() {
+        let (state, store, root) = crate::chat::test_support::state(crate::AppConfig::default());
+        let config = crate::AppConfig {
+            workspace: root.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        store.create_session("s", &config.workspace, 1).unwrap();
+        let start = |trigger| {
+            let (handle, cancel) = CancelHandle::new();
+            prepare_run(
+                &state,
+                "main",
+                "s",
+                trigger,
+                config.clone(),
+                RunInput::Direct(NewUserTurn {
+                    message: json!({ "role": "user", "content": "test" }),
+                    display: None,
+                    title: None,
+                }),
+                cancel,
+                handle,
+            )
+        };
+
+        let first = start(RunTrigger::User).unwrap().unwrap();
+        let stopped = state.chat.live().stop_session("s", "main", || false);
+        assert_eq!(stopped.as_deref(), Some(first.ctx.run_id()));
+        assert!(first.cancel.is_cancelled());
+        first.ctx.finish_stopped(Vec::new()).await;
+        assert!(start(RunTrigger::Notice).is_err());
+        assert!(state.chat.live().runs.is_empty());
+        state.chat.live().notices.insert(
+            "s".into(),
+            vec![JobNotice {
+                message: json!({ "role": "user", "content": "Job completed" }),
+            }],
+        );
+        crate::chat::notices::resume_notices(&first.ctx);
+
+        let next = start(RunTrigger::User).unwrap().unwrap();
+        assert_eq!(next.ctx.take_notices().len(), 1);
+        next.ctx.finish_done(Vec::new()).await;
+        assert!(state.chat.live().can_wake_for_job("s"));
+
+        // Stop can reach the backend between a turn ending and a notice waking it.
+        state.chat.live().stop_session("s", "main", || true);
+        assert!(start(RunTrigger::Notice).is_err());
+        assert_eq!(store.get_session("s").unwrap().unwrap().turns, 2);
+        std::fs::remove_dir_all(root).ok();
+    }
 
     #[test]
     fn closes_a_tool_block_that_stopped_before_its_results() {

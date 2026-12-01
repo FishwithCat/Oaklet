@@ -639,16 +639,16 @@ impl Tool for JobOutput {
     ) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
         Box::pin(async move {
             let args: JobOutputArgs = parse_args(args)?;
-            ctx.jobs
-                .output(
+            tokio::select! {
+                biased;
+                _ = ctx.cancel.cancelled() => Err(ToolError::Cancelled),
+                result = ctx.jobs.output(
                     ctx.workspace.root(),
                     &args.job_id,
                     args.wait,
                     args.timeout_ms,
-                )
-                .await
-                .map(ToolOutput::text)
-                .map_err(ToolError::Failed)
+                ) => result.map(ToolOutput::text).map_err(ToolError::Failed),
+            }
         })
     }
 }
@@ -736,6 +736,33 @@ mod tests {
         assert!(output.contains("hello"));
         let (status, _, _, _) = registry.jobs.lock().unwrap().get(&id).unwrap().snapshot();
         assert_eq!(status, JobStatus::Succeeded);
+    }
+
+    #[tokio::test]
+    async fn cancelling_job_output_releases_the_wait_and_keeps_the_job_running() {
+        use super::{JobOutput, Tool, ToolError};
+        use crate::tools::test_support::context;
+
+        let (ctx, root, cancel) = context("job-output-cancel");
+        let id = ctx.jobs.start(&root, &sleep(10), None, owner()).unwrap();
+        let mut output = JobOutput.execute(
+            &ctx,
+            serde_json::json!({ "job_id": id, "wait": true, "timeout_ms": 30_000 }),
+        );
+        assert!(futures_util::poll!(&mut output).is_pending());
+        cancel.cancel();
+        let result = tokio::time::timeout(super::Duration::from_secs(1), output).await;
+
+        let job = ctx.jobs.get(&root, &id).unwrap();
+        let status = job.snapshot().0;
+        ctx.jobs.kill(&root, &id, None).await.unwrap();
+        tokio::time::timeout(super::Duration::from_secs(2), job.wait_finished())
+            .await
+            .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+
+        assert!(matches!(result, Ok(Err(ToolError::Cancelled))));
+        assert_eq!(status, JobStatus::Running);
     }
 
     #[tokio::test]

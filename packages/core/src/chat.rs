@@ -175,6 +175,8 @@ struct ChatLive {
     pending: HashMap<String, Vec<PendingInput>>,
     /// Wakes opened by job notices since the session's last user message.
     wakes: HashMap<String, u32>,
+    /// Sessions that must wait for user input before job notices can wake them.
+    paused_job_wakes: HashSet<String>,
 }
 
 impl ChatLive {
@@ -197,17 +199,41 @@ impl ChatLive {
         Ok(())
     }
 
-    fn stop_session_operations(&self, session_id: &str, window: &str) {
-        for handle in [
+    fn stop_session(
+        &mut self,
+        session_id: &str,
+        window: &str,
+        owns_idle_session: impl FnOnce() -> bool,
+    ) -> Option<String> {
+        let run = self
+            .runs
+            .iter()
+            .find(|(_, handle)| handle.session_id == session_id);
+        let operations = [
             self.compacting.get(session_id),
             self.confirming.get(session_id),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|handle| handle.window == window)
+        ];
+        if run.is_some_and(|(_, handle)| handle.window != window)
+            || operations
+                .iter()
+                .flatten()
+                .any(|handle| handle.window != window)
         {
+            return None;
+        }
+        if run.is_none() && operations.iter().all(Option::is_none) && !owns_idle_session() {
+            return None;
+        }
+
+        self.paused_job_wakes.insert(session_id.to_string());
+        self.pending.remove(session_id);
+        for handle in operations.into_iter().flatten() {
             handle.cancel();
         }
+        run.map(|(id, handle)| {
+            handle.cancel.cancel();
+            id.clone()
+        })
     }
 
     fn operations(&self) -> impl Iterator<Item = &SessionOperation> {
@@ -393,6 +419,8 @@ impl ChatState {
             created_at: store::now_ms(),
         });
         let views = pending_views(pending);
+        // A new user message ends the current chain of job wakes.
+        live.wakes.remove(session_id);
         let Some((_, view)) = run else {
             let window = self
                 .store

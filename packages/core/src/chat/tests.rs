@@ -19,9 +19,10 @@ fn stopping_a_confirmation_prevents_the_handoff_to_implementation() {
             .check_plan_confirmation("s1", "main", &cancel)
             .is_ok()
     );
-    chat.live().stop_session_operations("s1", "other");
+    chat.live().stop_session("s1", "other", || false);
     assert!(!cancel.is_cancelled());
-    chat.live().stop_session_operations("s1", "main");
+    assert!(chat.live().can_wake_for_job("s1"));
+    chat.live().stop_session("s1", "main", || false);
     assert_eq!(
         chat.live()
             .check_plan_confirmation("s1", "main", &cancel)

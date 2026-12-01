@@ -137,6 +137,13 @@ async fn run_command(ctx: &ToolContext, args: Value) -> Result<ToolOutput, ToolE
     let stderr = child.stderr.take();
 
     let (status, stdout, stderr) = tokio::select! {
+        biased;
+        _ = ctx.cancel.cancelled() => {
+            tree.kill();
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return Err(ToolError::Cancelled);
+        }
         result = async {
             let (status, stdout, stderr) = tokio::join!(
                 child.wait(), read_to_end(stdout), read_to_end(stderr),
@@ -147,12 +154,6 @@ async fn run_command(ctx: &ToolContext, args: Value) -> Result<ToolOutput, ToolE
                 stderr.map_err(|error| format!("Could not read stderr: {error}"))?,
             ))
         } => result?,
-        _ = ctx.cancel.cancelled() => {
-            tree.kill();
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            return Err(ToolError::Cancelled);
-        }
     };
 
     tree.disarm();

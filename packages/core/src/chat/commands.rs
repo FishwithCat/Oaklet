@@ -195,8 +195,6 @@ pub async fn session_send(
         },
     )? {
         Ok(session) => {
-            // A queued message ends the wake chain a job notice may have started.
-            state.chat.live().wakes.remove(&session_id);
             return Ok(SendResult {
                 session,
                 queued: true,
@@ -221,9 +219,6 @@ pub async fn session_send(
         "[oaklet] send accepted in {} ms",
         received.elapsed().as_millis()
     ));
-    // A user message ends the wake chain a job notice may have started.
-    state.chat.live().wakes.remove(&session_id);
-
     Ok(SendResult {
         session,
         queued: false,
@@ -373,7 +368,6 @@ pub async fn session_confirm_plan(
         cancel,
         cancel_handle,
     )?;
-    state.chat.live().wakes.remove(&session_id);
     Ok(SendResult {
         session,
         queued: false,
@@ -642,19 +636,13 @@ fn details_message(details: &store::PlanDetails) -> String {
 
 #[tauri::command]
 pub fn session_stop(window: WebviewWindow, state: State<'_, SharedState>, session_id: String) {
-    let run_id = {
-        let live = state.chat.live();
-        live.stop_session_operations(&session_id, window.label());
-        let mut found = None;
-        for (id, handle) in live.runs.iter() {
-            if handle.session_id == session_id && handle.window == window.label() {
-                handle.cancel.cancel();
-                found = Some(id.clone());
-                break;
-            }
-        }
-        found
-    };
+    let run_id = state
+        .chat
+        .live()
+        .stop_session(&session_id, window.label(), || {
+            // The run may already have finished while a job wake is pending.
+            super::worktree::session_in_project(&state, window.label(), &session_id).is_ok()
+        });
     if let Some(run_id) = run_id {
         resolve_approvals(state.inner(), &run_id);
     }

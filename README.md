@@ -204,7 +204,9 @@ To build Oaklet from source, see [CONTRIBUTING.md](CONTRIBUTING.md).
   While the chat is idle, use **Edit message** and **Save and resend** to replace
   a message and start a new reply from that point. This removes everything that
   followed the original message in the chat.
-- **Stop** cancels the model request, a running command, or a pending approval.
+- **Stop** (also **Esc**) cancels the current reply, foreground command, or
+  pending approval. Background jobs keep running and their completion notices
+  wait for your next turn.
 - Closing a window or quitting with **⌘Q** (**Alt+F4** on Windows and Linux)
   asks before discarding unsaved file edits or stopping a running chat. Oaklet
   waits for cancelled work and session writes before exiting; if a reply cannot

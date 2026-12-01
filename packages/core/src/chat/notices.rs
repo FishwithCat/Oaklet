@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
 use super::{
-    ChatState,
+    ChatLive, ChatState,
     run::{RunContext, RunInput, RunTrigger, start_run},
 };
 use crate::SharedState;
@@ -24,6 +24,13 @@ const NOTICE_LABEL_CHARS: usize = 80;
 #[derive(Clone)]
 pub struct JobNotice {
     pub message: Value,
+}
+
+impl ChatLive {
+    pub(super) fn can_wake_for_job(&self, session_id: &str) -> bool {
+        !self.paused_job_wakes.contains(session_id)
+            && self.wakes.get(session_id).copied().unwrap_or(0) < MAX_WAKES
+    }
 }
 
 /// Announce a settled background job to the session that started it. A busy
@@ -59,8 +66,7 @@ pub(crate) fn job_settled(
                 .unsaved
                 .values()
                 .any(|(_, end)| end.session_id == session_id);
-        let spent = live.wakes.get(&session_id).copied().unwrap_or(0);
-        if busy || spent >= MAX_WAKES {
+        if busy || !live.can_wake_for_job(&session_id) {
             live.notices
                 .entry(session_id.clone())
                 .or_default()
@@ -120,18 +126,6 @@ fn wake_notice(
         cancel,
         cancel_handle,
     )?;
-    let spent = state
-        .chat
-        .live()
-        .wakes
-        .get(session_id)
-        .copied()
-        .unwrap_or(0);
-    state
-        .chat
-        .live()
-        .wakes
-        .insert(session_id.to_string(), spent.saturating_add(1));
     Ok(())
 }
 
@@ -155,17 +149,16 @@ pub(super) fn resume_notices(ctx: &RunContext) {
     {
         return;
     }
-    let spent = {
-        let live = chat.live();
-        if live.notices.get(ctx.session_id()).is_none_or(Vec::is_empty) {
+    let notices = {
+        let mut live = chat.live();
+        if !live.can_wake_for_job(ctx.session_id()) {
             return;
         }
-        live.wakes.get(ctx.session_id()).copied().unwrap_or(0)
+        live.notices.remove(ctx.session_id()).unwrap_or_default()
     };
-    if spent >= MAX_WAKES {
+    if notices.is_empty() {
         return;
     }
-    let notices = chat.take_notices(ctx.session_id());
     let text = notices
         .iter()
         .filter_map(|notice| {
