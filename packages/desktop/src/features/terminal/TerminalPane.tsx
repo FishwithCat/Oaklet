@@ -7,8 +7,7 @@ import {
   type Ref,
   type WheelEvent as ReactWheelEvent,
 } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -19,8 +18,8 @@ import { scrollbarGeometry } from "./terminal-scrollbar";
 import { terminalTheme } from "./terminal-theme";
 import { useResolvedTheme } from "../settings/theme";
 
-type TerminalOutput = { id: string; sequence: number; data: number[] };
-type TerminalExit = { id: string; code: number | null };
+// Tauri's postMessage fallback can deliver raw responses as a numeric array.
+type TerminalMessage = ArrayBuffer | number[] | { code: number | null };
 
 export type TerminalPaneHandle = {
   focus: () => void;
@@ -216,8 +215,15 @@ export function TerminalPane({
     sessionIdRef.current = sessionId;
     openedRef.current = false;
     readyRef.current = false;
-    const unlisteners: UnlistenFn[] = [];
     let flushTimer: number | undefined;
+
+    const endSession = () => {
+      window.clearTimeout(flushTimer);
+      openedRef.current = false;
+      readyRef.current = false;
+      sessionIdRef.current = null;
+      pendingRef.current = [];
+    };
 
     // Wait for startup output to settle so the command is not echoed before
     // the prompt. The shell is reading input once its output goes quiet.
@@ -231,21 +237,56 @@ export function TerminalPane({
       }, 50);
     };
 
+    let receivedBytes = 0;
+    const output = new Channel<TerminalMessage>((message) => {
+      if (disposed || sessionIdRef.current !== sessionId) return;
+      if (!(message instanceof ArrayBuffer) && !Array.isArray(message)) {
+        endSession();
+        const detail = message.code === null ? "" : ` with code ${message.code}`;
+        term.write(`\r\n\x1b[2m[process exited${detail}]\x1b[0m\r\n`);
+        return;
+      }
+
+      const data = message instanceof ArrayBuffer
+        ? new Uint8Array(message)
+        : Uint8Array.from(message);
+      // The ordered channel makes the cumulative byte count implicit.
+      receivedBytes += data.byteLength;
+      const sequence = receivedBytes;
+      term.write(data, () => {
+        if (disposed || sessionIdRef.current !== sessionId) return;
+        void invoke("terminal_ack", { id: sessionId, sequence }).catch((error) => {
+          if (disposed || sessionIdRef.current !== sessionId) return;
+          endSession();
+          term.write(`\r\n[Terminal closed: output acknowledgement failed: ${String(error)}]\r\n`);
+          void invoke("terminal_close", { id: sessionId });
+        });
+      });
+      flushWhenQuiet();
+    });
+
     const start = async () => {
-      openedRef.current = false;
+      const { cols, rows } = term;
       try {
         await invoke("terminal_open", {
           id: sessionId,
           workspace,
-          cols: term.cols,
-          rows: term.rows,
+          cols,
+          rows,
+          output,
         });
-        if (disposed) return;
+        if (disposed) {
+          void invoke("terminal_close", { id: sessionId });
+          return;
+        }
+        if (sessionIdRef.current !== sessionId) return;
         openedRef.current = true;
+        if (cols !== term.cols || rows !== term.rows) {
+          void invoke("terminal_resize", { id: sessionId, cols: term.cols, rows: term.rows });
+        }
       } catch (error) {
         if (!disposed) {
-          sessionIdRef.current = null;
-          pendingRef.current = [];
+          endSession();
           term.write(`\r\n\x1b[31m${String(error)}\x1b[0m\r\n`);
         }
       }
@@ -285,53 +326,9 @@ export function TerminalPane({
     const observer = new ResizeObserver(fitToHost);
     observer.observe(host);
 
-    void (async () => {
-      const offOutput = await listen<TerminalOutput>(
-        "terminal://output",
-        (event) => {
-          if (event.payload.id !== sessionId) return;
-          term.write(new Uint8Array(event.payload.data), () => {
-            if (!disposed) {
-              void invoke("terminal_ack", { id: sessionId, sequence: event.payload.sequence })
-                .catch((error) => {
-                  if (disposed || !openedRef.current) return;
-                  openedRef.current = false;
-                  readyRef.current = false;
-                  term.write(`\r\n[Terminal closed: output acknowledgement failed: ${String(error)}]\r\n`);
-                  void invoke("terminal_close", { id: sessionId });
-                });
-            }
-          });
-          flushWhenQuiet();
-        },
-      );
-      const offExit = await listen<TerminalExit>("terminal://exit", (event) => {
-        if (event.payload.id !== sessionId) return;
-        openedRef.current = false;
-        readyRef.current = false;
-        sessionIdRef.current = null;
-        pendingRef.current = [];
-        const code = event.payload.code;
-        const detail = code === null ? "" : ` with code ${code}`;
-        term.write(`\r\n\x1b[2m[process exited${detail}]\x1b[0m\r\n`);
-      });
-      unlisteners.push(offOutput, offExit);
-      if (disposed) {
-        offOutput();
-        offExit();
-        return;
-      }
-      fitToHost();
-      await start();
-    })();
-
     teardownRef.current = () => {
       disposed = true;
-      window.clearTimeout(flushTimer);
-      openedRef.current = false;
-      readyRef.current = false;
-      sessionIdRef.current = null;
-      pendingRef.current = [];
+      endSession();
       observer.disconnect();
       stopInput.dispose();
       stopResize.dispose();
@@ -339,7 +336,6 @@ export function TerminalPane({
       stopWrite.dispose();
       stopBuffer.dispose();
       stopSelection.dispose();
-      for (const unlisten of unlisteners) unlisten();
       void invoke("terminal_close", { id: sessionId });
       term.dispose();
       if (termRef.current === term) {
@@ -348,6 +344,9 @@ export function TerminalPane({
       }
       teardownRef.current = () => {};
     };
+
+    fitToHost();
+    void start();
   }, [active]);
 
   useEffect(() => () => teardownRef.current(), []);

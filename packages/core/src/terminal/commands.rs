@@ -1,37 +1,21 @@
-use serde::Serialize;
-use tauri::{AppHandle, Emitter, State, WebviewWindow};
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::{State, WebviewWindow};
 
 use super::{Event, TerminalSession, spawn};
 use crate::SharedState;
 
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TerminalOutput {
-    id: String,
-    sequence: u64,
-    data: Vec<u8>,
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TerminalExit {
-    id: String,
-    code: Option<u32>,
-}
-
 #[tauri::command]
 pub(crate) fn terminal_open(
-    app: AppHandle,
     window: WebviewWindow,
     state: State<'_, SharedState>,
     id: String,
     cols: u16,
     rows: u16,
     workspace: Option<String>,
+    output: Channel<InvokeResponseBody>,
 ) -> Result<(), String> {
     let workspace =
         crate::chat::worktree::view_directory(&state, window.label(), workspace.as_deref())?;
-    let window_label = window.label().to_string();
 
     let mut sessions = state
         .terminal
@@ -43,50 +27,33 @@ pub(crate) fn terminal_open(
         id.clone(),
         TerminalSession {
             session,
-            window: window_label.clone(),
+            window: window.label().to_owned(),
         },
     );
     drop(sessions);
 
     let shared = state.inner().clone();
-    let session_id = id;
     tauri::async_runtime::spawn_blocking(move || {
         while let Ok(event) = events.recv() {
             match event {
                 Event::Output(data) => {
-                    let Some(sequence) = output_flow.reserve(data.len()) else {
+                    if output_flow.reserve(data.len()).is_none() {
                         break;
-                    };
-                    if app
-                        .emit_to(
-                            &window_label,
-                            "terminal://output",
-                            TerminalOutput {
-                                id: session_id.clone(),
-                                sequence,
-                                data,
-                            },
-                        )
-                        .is_err()
-                    {
+                    }
+                    if output.send(InvokeResponseBody::Raw(data)).is_err() {
                         break;
                     }
                 }
                 Event::Exit { code } => {
-                    let _ = app.emit_to(
-                        &window_label,
-                        "terminal://exit",
-                        TerminalExit {
-                            id: session_id.clone(),
-                            code,
-                        },
-                    );
+                    // The same channel orders the exit after the last output bytes.
+                    let exit = serde_json::json!({ "code": code }).to_string();
+                    let _ = output.send(InvokeResponseBody::Json(exit));
                     break;
                 }
             }
         }
         if let Ok(mut sessions) = shared.terminal.lock() {
-            sessions.remove(&session_id);
+            sessions.remove(&id);
         }
     });
     Ok(())
