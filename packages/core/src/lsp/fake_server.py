@@ -104,6 +104,7 @@ def symbols(uri):
 
 def main():
     global ROOT
+    first_references = True
     while (message := read()) is not None:
         method = message.get("method")
         params = message.get("params", {})
@@ -158,6 +159,10 @@ def main():
             else:
                 reply(message, [])
         elif method == "textDocument/references":
+            if first_references:
+                first_references = False
+                send({"id": message["id"], "error": {"code": -32801, "message": "content modified"}})
+                continue
             uri = params["textDocument"]["uri"]
             position = params["position"]
             word, _, _ = word_at(uri, position["line"], position["character"])

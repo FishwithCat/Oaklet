@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use tokio::sync::Mutex as AsyncMutex;
 
 use super::{
-    Language, LspError, Result, client::Session, edits::Applied, server, server::ServerCommand,
+    Language, LspError, RenameTarget, Result, client::Session, edits::Applied, server,
+    server::ServerCommand,
 };
 use crate::tools::{Cancel, Workspace};
 
@@ -124,14 +125,13 @@ impl Lsp {
         &self,
         workspace: &Workspace,
         path: &Path,
-        line: u32,
-        column: u32,
+        target: RenameTarget<'_>,
         new_name: &str,
         cancel: &Cancel,
     ) -> Result<Applied> {
         let session = self.session(workspace, path, cancel).await?;
         let mut session = session.lock().await;
-        let edit = session.rename(path, line, column, new_name, cancel).await?;
+        let edit = session.rename(path, target, new_name, cancel).await?;
         let applied = super::edits::apply(
             workspace,
             edit,
@@ -272,7 +272,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn lists_symbols_and_references() {
+    async fn lists_symbols_and_retries_references_when_content_is_modified() {
         let (lsp, cancel, _owner) = fake();
         let (workspace, root) = project("lsp-query");
         let file = root.join("lib.rs");
@@ -313,7 +313,17 @@ mod tests {
         let file = root.join("lib.rs");
         let applied = tokio::time::timeout(
             Duration::from_secs(10),
-            lsp.rename(&workspace, &file, 1, 4, "new_name", &cancel),
+            lsp.rename(
+                &workspace,
+                &file,
+                RenameTarget::Position {
+                    line: 1,
+                    column: 4,
+                    symbol: None,
+                },
+                "new_name",
+                &cancel,
+            ),
         )
         .await
         .unwrap()
@@ -399,8 +409,7 @@ mod tests {
             lsp.rename(
                 &workspace,
                 &root.join("src/lib.rs"),
-                1,
-                8,
+                RenameTarget::Symbol("old_name"),
                 "new_name",
                 &cancel,
             ),
@@ -449,7 +458,17 @@ mod tests {
 
         let applied = tokio::time::timeout(
             Duration::from_secs(10),
-            lsp.rename(&workspace, &root.join("lib.rs"), 1, 4, "new_name", &cancel),
+            lsp.rename(
+                &workspace,
+                &root.join("lib.rs"),
+                RenameTarget::Position {
+                    line: 1,
+                    column: 4,
+                    symbol: None,
+                },
+                "new_name",
+                &cancel,
+            ),
         )
         .await
         .unwrap()

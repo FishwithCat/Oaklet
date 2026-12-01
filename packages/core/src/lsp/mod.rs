@@ -6,13 +6,13 @@
 //! the file tools.
 
 mod client;
-mod documents;
+pub(crate) mod documents;
 mod edits;
 mod framing;
 mod manager;
 pub(crate) mod server;
 
-pub(crate) use client::{Action, Data, Query, QueryResult, Symbol};
+pub(crate) use client::{Action, Data, Query, QueryResult, RenameTarget, Symbol};
 pub(crate) use manager::Lsp;
 #[cfg(test)]
 pub(crate) use server::ServerCommand;

@@ -3,9 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use lsp_types::{
-    DocumentChangeOperation, DocumentChanges, OneOf, Position, TextEdit, WorkspaceEdit,
-};
+use lsp_types::{DocumentChangeOperation, DocumentChanges, OneOf, TextEdit, WorkspaceEdit};
 
 use super::{LspError, Result, documents};
 use crate::tools::{FileDiff, Workspace, compute_diffs};
@@ -107,8 +105,8 @@ pub(crate) fn apply(
         };
         let mut ranges = Vec::with_capacity(pending.edits.len());
         for change in pending.edits {
-            let start = offset(&before, change.range.start, encoding)?;
-            let end = offset(&before, change.range.end, encoding)?;
+            let start = documents::offset(&before, change.range.start, encoding)?;
+            let end = documents::offset(&before, change.range.end, encoding)?;
             if end < start {
                 return Err(LspError::Invalid(format!(
                     "The server returned a reversed edit for {}.",
@@ -209,25 +207,11 @@ fn push(
     Ok(())
 }
 
-fn offset(text: &str, position: Position, encoding: &str) -> Result<usize> {
-    let position = documents::convert(text, position, encoding, "utf-32")?;
-    let line = text
-        .split('\n')
-        .nth(position.line as usize)
-        .ok_or_else(|| LspError::Invalid("Line is outside the saved document.".into()))?;
-    let line = line.strip_suffix('\r').unwrap_or(line);
-    let start: usize = text
-        .split('\n')
-        .take(position.line as usize)
-        .map(|line| line.len() + 1)
-        .sum();
-    Ok(start + documents::byte_at(line, position.character)?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tools::test_support::temp_root;
+    use lsp_types::Position;
 
     fn edit(_uri: lsp_types::Url, start: (u32, u32), end: (u32, u32), text: &str) -> TextEdit {
         TextEdit {

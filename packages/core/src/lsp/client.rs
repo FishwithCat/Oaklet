@@ -70,6 +70,15 @@ pub(crate) enum Query {
     References { line: u32, column: u32 },
 }
 
+pub(crate) enum RenameTarget<'a> {
+    Position {
+        line: u32,
+        column: u32,
+        symbol: Option<&'a str>,
+    },
+    Symbol(&'a str),
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Action {
     pub title: String,
@@ -442,6 +451,33 @@ impl Session {
         }
     }
 
+    async fn request_semantic<R>(&self, params: Value, cancel: &Cancel) -> Result<Value>
+    where
+        R: request::Request + 'static,
+        R::Params: Send + serde::de::DeserializeOwned + 'static,
+        R::Result: Send + serde::Serialize + 'static,
+    {
+        for _ in 0..6 {
+            let result = self
+                .request::<R>(params.clone(), Duration::from_secs(30), cancel)
+                .await;
+            // rust-analyzer can also report "No references found" during a cold rename.
+            let retry = matches!(&result, Err(LspError::NotReady(_)))
+                || (R::METHOD == <request::Rename as request::Request>::METHOD
+                    && matches!(&result, Err(LspError::Backend(message))
+                        if message.contains("No references found")));
+            if !retry {
+                return result;
+            }
+            tokio::select! {
+                _ = cancel.cancelled() => return Err(LspError::Cancelled),
+                _ = tokio::time::sleep(Duration::from_millis(300)) => {}
+            }
+        }
+        self.request::<R>(params, Duration::from_secs(30), cancel)
+            .await
+    }
+
     fn position(&self, path: &Path, line: u32, column: u32) -> Result<Position> {
         let text = &self
             .documents
@@ -485,11 +521,10 @@ impl Session {
                 json!({"textDocument": {"uri": uri}, "position": position})
             }
         };
-        let deadline = Duration::from_secs(30);
         let data = match query {
             Query::Symbols => {
                 let value = self
-                    .request::<request::DocumentSymbolRequest>(params, deadline, cancel)
+                    .request_semantic::<request::DocumentSymbolRequest>(params, cancel)
                     .await?;
                 let mut symbols = Vec::new();
                 for item in value.as_array().into_iter().flatten() {
@@ -503,7 +538,7 @@ impl Session {
             }
             Query::Definition { .. } => {
                 let value = self
-                    .request::<request::GotoDefinition>(params, deadline, cancel)
+                    .request_semantic::<request::GotoDefinition>(params, cancel)
                     .await?;
                 let items: Vec<Value> = if value.is_null() {
                     Vec::new()
@@ -528,7 +563,7 @@ impl Session {
                 let mut params = params;
                 params["context"] = json!({"includeDeclaration": false});
                 let value = self
-                    .request::<request::References>(params, deadline, cancel)
+                    .request_semantic::<request::References>(params, cancel)
                     .await?;
                 let locations = value
                     .as_array()
@@ -549,8 +584,7 @@ impl Session {
     pub(crate) async fn rename(
         &mut self,
         path: &Path,
-        line: u32,
-        column: u32,
+        target: RenameTarget<'_>,
         new_name: &str,
         cancel: &Cancel,
     ) -> Result<WorkspaceEdit> {
@@ -561,35 +595,32 @@ impl Session {
             )));
         }
         self.sync_open_documents().await?;
-        self.sync_document(path).await?;
-        let params = json!({
-            "textDocument": {"uri": Self::uri(path)?},
-            "position": self.position(path, line, column)?,
-            "newName": new_name,
-        });
-        let mut attempt = 0;
-        let edit = loop {
-            let params = params.clone();
-            match self
-                .request::<request::Rename>(params, Duration::from_secs(30), cancel)
-                .await
-            {
-                Ok(edit) => break edit,
-                // rust-analyzer answers "No references found" or "content
-                // modified" while the file is still entering its database;
-                // retry the same position briefly.
-                Err(error)
-                    if attempt < 6
-                        && (matches!(error, LspError::NotReady(_))
-                            || matches!(&error, LspError::Backend(message)
-                                if message.contains("No references found"))) =>
-                {
-                    attempt += 1;
-                    tokio::time::sleep(Duration::from_millis(300)).await;
-                }
-                Err(error) => return Err(error),
+        let (line, column, symbol) = match target {
+            RenameTarget::Position {
+                line,
+                column,
+                symbol,
+            } => {
+                self.sync_document(path).await?;
+                (line, column, symbol)
+            }
+            RenameTarget::Symbol(name) => {
+                let (line, column) = self.rename_position(path, name, cancel).await?;
+                (line, column, Some(name))
             }
         };
+        let position = self.position(path, line, column)?;
+        if let Some(name) = symbol {
+            self.check_rename_symbol(path, position, name)?;
+        }
+        let params = json!({
+            "textDocument": {"uri": Self::uri(path)?},
+            "position": position,
+            "newName": new_name,
+        });
+        let edit = self
+            .request_semantic::<request::Rename>(params, cancel)
+            .await?;
         let edit: Option<WorkspaceEdit> =
             serde_json::from_value(edit).map_err(|error| LspError::Backend(error.to_string()))?;
         edit.ok_or_else(|| {
@@ -598,6 +629,53 @@ impl Session {
                     .into(),
             )
         })
+    }
+
+    async fn rename_position(
+        &mut self,
+        path: &Path,
+        name: &str,
+        cancel: &Cancel,
+    ) -> Result<(u32, u32)> {
+        let result = self
+            .query(path, &Query::Symbols, usize::MAX, cancel)
+            .await?;
+        let Data::Symbols(mut symbols) = result.data else {
+            unreachable!("symbol query returned another result kind");
+        };
+        let mut position = None;
+        while let Some(symbol) = symbols.pop() {
+            let location = symbol.location;
+            if symbol.name == name && !location.external && location.path == path {
+                let next = (location.line, location.column);
+                if position.is_some_and(|previous| previous != next) {
+                    return Err(LspError::Invalid(format!(
+                        "Multiple declarations named {name:?} in this file. Pass the intended line and column."
+                    )));
+                }
+                position = Some(next);
+            }
+            symbols.extend(symbol.children);
+        }
+        position.ok_or_else(|| LspError::Invalid(format!(
+            "No declaration named {name:?} in this file. Check the file and name, or pass line and column."
+        )))
+    }
+
+    fn check_rename_symbol(&self, path: &Path, position: Position, name: &str) -> Result<()> {
+        let text = &self.documents[path].1;
+        let offset = documents::offset(text, position, self.encoding())?;
+        let identifier_char = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$');
+        if text[..offset].ends_with(identifier_char)
+            || text[offset..]
+                .strip_prefix(name)
+                .is_none_or(|tail| tail.starts_with(identifier_char))
+        {
+            return Err(LspError::Invalid(format!(
+                "Expected the first character of {name:?} at the rename position. Use code_symbols for its exact declaration position."
+            )));
+        }
+        Ok(())
     }
 
     pub(crate) async fn actions(
@@ -707,7 +785,7 @@ impl Session {
             },
         });
         let value = self
-            .request::<request::CodeActionRequest>(params, Duration::from_secs(30), cancel)
+            .request_semantic::<request::CodeActionRequest>(params, cancel)
             .await?;
         let actions = value
             .as_array()
@@ -915,9 +993,15 @@ impl Session {
                 external: true,
             });
         }
-        let text = documents::read_blocking(&path)
-            .ok_or_else(|| LspError::Invalid(format!("Cannot read {}.", path.display())))?;
-        let (line, column) = documents::to_model(&text, range.start, self.encoding())?;
+        let saved;
+        let text = if let Some((_, overlay)) = self.documents.get(&path) {
+            overlay
+        } else {
+            saved = documents::read_blocking(&path)
+                .ok_or_else(|| LspError::Invalid(format!("Cannot read {}.", path.display())))?;
+            &saved
+        };
+        let (line, column) = documents::to_model(text, range.start, self.encoding())?;
         Ok(Location {
             path,
             line,

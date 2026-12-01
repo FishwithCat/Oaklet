@@ -4,6 +4,7 @@
 //! server and apply the returned `WorkspaceEdit` through the file tools'
 //! diff and atomic-write path.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
@@ -15,9 +16,17 @@ use serde_json::{Value, json};
 
 use super::tool::parse_args;
 use super::{Tool, ToolAccess, ToolContext, ToolError, ToolOutput, ToolRegistry};
-use crate::lsp::{Data, Lsp, LspError, Query, QueryResult, Symbol};
+use crate::lsp::{Data, Lsp, LspError, Query, QueryResult, RenameTarget, Symbol};
 
 pub(crate) fn register(registry: &mut ToolRegistry, lsp: Arc<Lsp>) {
+    register_matching(registry, lsp, |_| true);
+}
+
+pub(crate) fn register_matching(
+    registry: &mut ToolRegistry,
+    lsp: Arc<Lsp>,
+    include: impl Fn(&str) -> bool,
+) {
     if !lsp.available() {
         return;
     }
@@ -28,10 +37,12 @@ pub(crate) fn register(registry: &mut ToolRegistry, lsp: Arc<Lsp>) {
         "code_rename",
         "code_action",
     ] {
-        registry.push(Box::new(CodeTool {
-            name,
-            lsp: lsp.clone(),
-        }));
+        if include(name) {
+            registry.push(Box::new(CodeTool {
+                name,
+                lsp: lsp.clone(),
+            }));
+        }
     }
 }
 
@@ -48,6 +59,7 @@ struct Args {
     column: Option<u32>,
     end_line: Option<u32>,
     end_column: Option<u32>,
+    symbol: Option<String>,
     new_name: Option<String>,
     kind: Option<String>,
     title: Option<String>,
@@ -62,16 +74,16 @@ impl Tool for CodeTool {
     fn description(&self) -> &'static str {
         match self.name {
             "code_symbols" => {
-                "List a file's symbols with the exact declaration positions the other code tools take. Use it when grep found a name but you do not know which declaration applies, or to get the position for code_references and code_rename. Positions are 1-based lines and 1-based Unicode character columns."
+                "List a file's symbols and declaration positions. Use this when you know the file and need the position for a semantic edit. Positions are 1-based lines and 1-based Unicode character columns."
             }
             "code_definition" => {
                 "Resolve a name to its declaration through the language server. Use it when imports, re-exports, traits or shadowing make a text match ambiguous; external declarations are reported without reading them."
             }
             "code_references" => {
-                "List only the references bound to the symbol at this declaration. Call it before renaming a name that may also exist in another type, crate or import. Results can be incomplete while the server is still indexing; a missing reference is not proof of absence."
+                "Inspect the usages bound to a symbol when you need to report its impact or understand how it is used. Results can be incomplete while the server is indexing."
             }
             "code_rename" => {
-                "Rename a symbol across the workspace through the language server. This updates imports, re-exports and aliases that text search misses, and refuses names the compiler would reject. Prefer it over editing references by hand; verify with the project's build or tests afterwards."
+                "Rename a symbol and its bound references across the workspace. Pass the declaration file and new_name with either its symbol name or its line and column. Supply both the symbol and its position to check the name and disambiguate repeated declarations."
             }
             _ => {
                 "List or apply language-server code actions at a position: extract function, inline, add import, quick fixes and other refactors the server implements. Without title it lists actions; with title it applies exactly that action and returns the edited files."
@@ -93,8 +105,10 @@ impl Tool for CodeTool {
                 "type": "integer", "minimum": 1,
                 "description": "1-based Unicode character column of the symbol."
             });
-            required.push("line");
-            required.push("column");
+            if self.name != "code_rename" {
+                required.push("line");
+                required.push("column");
+            }
         }
         match self.name {
             "code_definition" | "code_references" => {
@@ -104,6 +118,10 @@ impl Tool for CodeTool {
                 });
             }
             "code_rename" => {
+                properties["symbol"] = json!({
+                    "type": "string", "minLength": 1,
+                    "description": "Exact current declaration name. Optional when line and column are supplied. If supplied with a position, that position must start on this name."
+                });
                 properties["new_name"] = json!({
                     "type": "string", "minLength": 1, "maxLength": 256,
                     "description": "New symbol name."
@@ -135,12 +153,13 @@ impl Tool for CodeTool {
 
     fn guidance(&self) -> &'static str {
         match self.name {
-            "code_symbols" | "code_definition" | "code_references" => {
-                "Code tool positions are 1-based lines and 1-based Unicode character columns. Prefer code_references over grep before a rename, then use code_rename instead of editing each reference."
+            "code_rename" => {
+                "For a workspace-wide rename with a known declaration file and symbol name, call code_rename with path, symbol, and new_name first. The tool locates the declaration and updates its bound references. If the name is ambiguous, use code_symbols and retry at the intended position. Verify with one focused check."
             }
-            _ => {
-                "After code_rename or code_action, inspect the diff and run the project's build or tests (for example cargo check) to verify the semantic edit."
+            "code_action" => {
+                "To inline a Rust function everywhere, apply 'Inline into all callers' at the function declaration. If unavailable, list refactor.inline actions there. Use a call-site action for a single caller. After a successful inline, keep generated temporary bindings unless the task requires changing them and verify with one focused check. For other extractions, list code actions on the source selection."
             }
+            _ => "",
         }
     }
 
@@ -148,7 +167,10 @@ impl Tool for CodeTool {
         let path = args["path"].as_str().unwrap_or_default();
         match (args["line"].as_u64(), args["column"].as_u64()) {
             (Some(line), Some(column)) => format!("{path}:{line}:{column}"),
-            _ => path.into(),
+            _ => match args["symbol"].as_str() {
+                Some(symbol) => format!("{path} ({symbol})"),
+                None => path.into(),
+            },
         }
     }
 
@@ -217,7 +239,6 @@ impl CodeTool {
                 )))
             }
             "code_rename" => {
-                let (line, column) = position(&args)?;
                 let new_name = args.new_name.as_deref().unwrap_or_default().trim();
                 if new_name.is_empty() {
                     return Err(ToolError::InvalidArguments(
@@ -231,21 +252,23 @@ impl CodeTool {
                 }
                 let applied = self
                     .lsp
-                    .rename(&ctx.workspace, &path, line, column, new_name, &ctx.cancel)
+                    .rename(
+                        &ctx.workspace,
+                        &path,
+                        rename_target(&args)?,
+                        new_name,
+                        &ctx.cancel,
+                    )
                     .await
                     .map_err(failure)?;
-                let mut output = format!(
-                    "Renamed to {new_name}: {} edit(s) across {} file(s).",
-                    applied.edits,
-                    applied.paths.len()
-                );
                 if applied.edits == 0 {
-                    output =
-                        "The language server returned no edits; the symbol was left unchanged."
-                            .into();
+                    return Ok(ToolOutput::text("The language server returned no edits."));
                 }
-                output.push_str(
-                    "\nInspect the diff, then run the project's build or tests (for example cargo check).",
+                let output = format!(
+                    "Renamed to {new_name}: {} edit(s) across {} file(s).\n{}",
+                    applied.edits,
+                    applied.paths.len(),
+                    edit_scope(&ctx.workspace, &applied.paths),
                 );
                 Ok(ToolOutput::with_diffs(output, applied.diffs))
             }
@@ -276,13 +299,11 @@ impl CodeTool {
                             .apply_action(&ctx.workspace, &path, range, title, &ctx.cancel)
                             .await
                             .map_err(failure)?;
-                        let mut output = format!(
-                            "Applied {title:?}: {} edit(s) across {} file(s).",
+                        let output = format!(
+                            "Applied {title:?}: {} edit(s) across {} file(s).\n{}",
                             applied.edits,
-                            applied.paths.len()
-                        );
-                        output.push_str(
-                            "\nInspect the diff, then run the project's build or tests (for example cargo check).",
+                            applied.paths.len(),
+                            edit_scope(&ctx.workspace, &applied.paths),
                         );
                         Ok(ToolOutput::with_diffs(output, applied.diffs))
                     }
@@ -345,6 +366,63 @@ impl CodeTool {
     }
 }
 
+fn rename_target(args: &Args) -> Result<RenameTarget<'_>, ToolError> {
+    let symbol = args.symbol.as_deref().map(str::trim);
+    if let Some(name) = symbol {
+        if name.is_empty() || name.chars().any(char::is_control) {
+            return Err(ToolError::InvalidArguments(
+                "Supply a non-empty symbol name.".into(),
+            ));
+        }
+        if args.line.is_none() && args.column.is_none() {
+            return Ok(RenameTarget::Symbol(name));
+        }
+    }
+    let (line, column) = position(args)?;
+    Ok(RenameTarget::Position {
+        line,
+        column,
+        symbol,
+    })
+}
+
+fn edit_scope(workspace: &super::Workspace, paths: &[std::path::PathBuf]) -> String {
+    match paths {
+        [] => return "No files changed.".into(),
+        [path] => return format!("Changed file: {}.", workspace.relative(path).display()),
+        _ => {}
+    }
+    if paths.len() <= 32 {
+        let files = paths
+            .iter()
+            .map(|path| workspace.relative(path).display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        if files.len() <= 1024 {
+            return format!("Changed files: {files}.");
+        }
+    }
+    let mut directories = BTreeMap::new();
+    for path in paths {
+        let path = workspace.relative(path);
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        *directories.entry(parent.to_path_buf()).or_insert(0) += 1;
+    }
+    let mut scope = directories
+        .iter()
+        .take(12)
+        .map(|(directory, count)| format!("{} ({count})", directory.display()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if directories.len() > 12 {
+        let _ = write!(scope, ", {} more directories", directories.len() - 12);
+    }
+    format!("Changed files by directory: {scope}.")
+}
+
 fn position(args: &Args) -> Result<(u32, u32), ToolError> {
     let line = args.line.unwrap_or(0);
     let column = args.column.unwrap_or(0);
@@ -395,20 +473,16 @@ fn render_actions(path: &str, line: u32, column: u32, actions: &[crate::lsp::Act
     }
     let mut output = format!("Code actions at {path}:{line}:{column}:\n");
     for action in actions {
-        let mut details = Vec::new();
+        let _ = write!(output, "- title = {:?}", action.title);
         if let Some(kind) = &action.kind {
-            details.push(kind.clone());
+            let _ = write!(output, " | kind = {kind}");
         }
         if action.preferred {
-            details.push("preferred".into());
+            output.push_str(" | preferred");
         }
-        if details.is_empty() {
-            let _ = writeln!(output, "- {}", action.title);
-        } else {
-            let _ = writeln!(output, "- {} ({})", action.title, details.join(", "));
-        }
+        output.push('\n');
     }
-    output.push_str("Call code_action again with the exact title to apply one.\n");
+    output.push_str("To apply an action, pass its title value to code_action.\n");
     output
 }
 
@@ -475,7 +549,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rename_tool_reports_edits_and_diffs() {
+    async fn rename_tool_checks_the_name_at_a_supplied_position() {
         let Some((lsp, ctx, root, _owner)) = fixture("code-rename-tool") else {
             return;
         };
@@ -483,18 +557,93 @@ mod tests {
             name: "code_rename",
             lsp,
         };
+        let wrong_symbol = tool
+            .execute(
+                &ctx,
+                json!({"path": "src/lib.rs", "line": 1, "column": 4, "symbol": "caller", "new_name": "new_name"}),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            wrong_symbol
+                .to_string()
+                .contains("Expected the first character")
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("src/lib.rs")).unwrap(),
+            "fn old_name() {}\nfn caller() { old_name(); }\n"
+        );
         let output = tool
             .execute(
                 &ctx,
-                json!({"path": "src/lib.rs", "line": 1, "column": 4, "new_name": "new_name"}),
+                json!({"path": "src/lib.rs", "line": 1, "column": 4, "symbol": "old_name", "new_name": "new_name"}),
             )
             .await
             .unwrap();
         assert!(output.text.contains("2 edit(s)"), "{}", output.text);
+        assert!(output.text.contains("Changed file: src/lib.rs."));
         assert_eq!(output.diffs.len(), 1);
         assert_eq!(
             std::fs::read_to_string(root.join("src/lib.rs")).unwrap(),
             "fn new_name() {}\nfn caller() { new_name(); }\n"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn edit_scope_lists_compact_paths_and_groups_large_edits() {
+        let (ctx, root, _owner) = context("edit-scope");
+        let paths = [root.join("api/src/lib.rs"), root.join("core/src/lib.rs")];
+        assert_eq!(
+            edit_scope(&ctx.workspace, &paths),
+            "Changed files: api/src/lib.rs, core/src/lib.rs."
+        );
+        let long_paths: Vec<_> = (0..20)
+            .map(|index| {
+                root.join("core/src")
+                    .join(format!("{}_{index}.rs", "a".repeat(64)))
+            })
+            .collect();
+        assert_eq!(
+            edit_scope(&ctx.workspace, &long_paths),
+            "Changed files by directory: core/src (20)."
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn rename_by_name_updates_the_unique_declaration_and_refuses_ambiguity() {
+        let Some((lsp, ctx, root, _owner)) = fixture("code-rename-named") else {
+            return;
+        };
+        let path = root.join("src/lib.rs");
+        let source = "mod a { fn shared() {} }\nmod b { fn shared() {} }\nfn old_name() {}\nfn caller() { old_name(); }\n";
+        std::fs::write(&path, source).unwrap();
+        let tool = CodeTool {
+            name: "code_rename",
+            lsp,
+        };
+        let ambiguous = tool
+            .execute(
+                &ctx,
+                json!({"path": "src/lib.rs", "symbol": "shared", "new_name": "new_name"}),
+            )
+            .await
+            .unwrap_err();
+        assert!(ambiguous.to_string().contains("Multiple declarations"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+
+        let outcome = tool
+            .execute(
+                &ctx,
+                json!({"path": "src/lib.rs", "symbol": "old_name", "new_name": "new_name"}),
+            )
+            .await
+            .unwrap();
+        assert!(outcome.text.contains("2 edit(s)"), "{}", outcome.text);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            source.replace("old_name", "new_name")
         );
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -527,7 +676,13 @@ mod tests {
             .execute(&ctx, json!({"path": "src/lib.rs", "line": 1, "column": 1}))
             .await
             .unwrap();
-        assert!(listed.text.contains("Insert marker"), "{}", listed.text);
+        assert!(
+            listed
+                .text
+                .contains("title = \"Insert marker\" | kind = refactor.rewrite"),
+            "{}",
+            listed.text
+        );
 
         let applied = actions
             .execute(

@@ -81,23 +81,15 @@ pub(crate) fn end(text: &str, encoding: &str) -> Position {
     Position::new(line, tail.chars().map(|c| width(c, encoding)).sum())
 }
 
-/// Byte offset of a character index produced by converting to `utf-32`.
-pub(crate) fn byte_at(text: &str, character: u32) -> Result<usize> {
-    if character == 0 {
-        return Ok(0);
-    }
-    let mut count = 0;
-    for (byte, _) in text.char_indices() {
-        if count == character {
-            return Ok(byte);
-        }
-        count += 1;
-    }
-    if count == character {
-        Ok(text.len())
-    } else {
-        Err(LspError::Invalid("Column is outside the saved line".into()))
-    }
+/// Convert a line and column to an absolute UTF-8 byte offset.
+pub(crate) fn offset(text: &str, position: Position, encoding: &str) -> Result<usize> {
+    let position = convert(text, position, encoding, "utf-8")?;
+    let start: usize = text
+        .split_inclusive('\n')
+        .take(position.line as usize)
+        .map(str::len)
+        .sum();
+    Ok(start + position.character as usize)
 }
 
 /// Model-facing 1-based line and Unicode column for a protocol position.
@@ -176,11 +168,11 @@ mod tests {
             to_model(text, Position::new(0, 3), "utf-16").unwrap(),
             (1, 4)
         );
-        assert_eq!(byte_at(text, 6).unwrap(), "fn 名字(".len());
         assert_eq!(
-            byte_at(text, 99).unwrap_err(),
-            LspError::Invalid("Column is outside the saved line".into())
+            offset(text, Position::new(0, 6), "utf-32").unwrap(),
+            "fn 名字(".len()
         );
+        assert!(offset(text, Position::new(0, 99), "utf-32").is_err());
         assert!(from_model(text, 0, 1, "utf-16").is_err());
     }
 }
