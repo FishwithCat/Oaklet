@@ -8,6 +8,9 @@ Oaklet is a small Tauri 2 app with three parts:
 - `packages/architecture-helper/` — pinned LikeC4 preview compiler and agent MCP
   bridge
 
+The host-side agent loop, scoped tools, and explicit approvals were inspired by
+[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
+
 For how to use the app, see [README.md](README.md).
 
 ## Requirements
@@ -68,8 +71,9 @@ script downloads the matching pinned Node.js runtime for the host target.
 
 Set `OAKLET_NODE` to a different Node executable, or
 `OAKLET_ARCHITECTURE_HELPER` to a different helper directory, if the defaults do
-not fit. The app normally uses the bundled `oaklet-node` sidecar; `OAKLET_NODE`
-wins when set. When the runtime or helper is missing, the Architecture view
+not fit. The Architecture view and `likec4_mcp` check `OAKLET_NODE` first, then
+the bundled `oaklet-node` sidecar, then `PATH` and common installation
+locations. When the runtime or helper is missing, the Architecture view
 explains the problem and the rest of Oaklet keeps working.
 
 ### Frontend only
@@ -208,8 +212,8 @@ WebKitGTK is not forward compatible with an older one.
 ### Update signing key
 
 Every release package is signed with Tauri's minisign key. The public key is in
-`bundle > updater > pubkey` in `packages/core/tauri.conf.json`; the private key
-is only ever a repository secret. Generate a replacement pair only when the old
+`plugins.updater.pubkey` in `packages/core/tauri.conf.json`. The private key is
+only ever a repository secret. Generate a replacement pair only when the old
 private key is lost, because applications already installed trust the old
 public key:
 
@@ -232,14 +236,32 @@ The three build workflows produce `.sig` files and a per-platform
 The publish jobs share one concurrency group so the three platforms cannot
 overwrite each other's manifest.
 
-Each build job also attests its primary installers with
-`actions/attest-build-provenance`. After downloading a release, check the hash
-file and the provenance:
+### Verifying release downloads
+
+Each build job attests its primary installers with
+`actions/attest-build-provenance`. Download the installer and `SHA256SUMS` into
+the same folder. Set `installer` to your downloaded filename, then compute the
+hash and verify the build provenance.
 
 ```sh
-shasum -a 256 -c SHA256SUMS
-gh attestation verify Oaklet_<version>_<arch>.dmg --repo FishwithCat/Oaklet
+installer='Oaklet_0.4.0_aarch64.dmg'
+shasum -a 256 "$installer"
+gh attestation verify "$installer" --repo FishwithCat/Oaklet
 ```
+
+Compare the resulting hash with the matching entry in `SHA256SUMS`. On Windows,
+use `certutil -hashfile <file> SHA256` to compute the hash. Platform signing
+and notarization are checked separately from checksums and attestations.
+
+### In-app update behavior
+
+The updater makes a request when the user clicks **Check for updates** in
+**Settings → Updates**. The panel shows the installed version, the offered
+version, the release notes, and the release link. Before installation, Oaklet
+verifies the downloaded package against its embedded minisign public key and
+discards any package that fails verification. Failures appear in the panel and
+leave the current version running. macOS and Linux install in place. Windows
+starts the installer after Oaklet closes. The user reopens the app manually.
 
 ### Releasing (macOS, GitHub Actions)
 
@@ -252,8 +274,9 @@ for Apple Silicon (`aarch64-apple-darwin`) and Intel (`x86_64-apple-darwin`).
   to publish both builds in a single GitHub Release after they pass validation.
 
 Without Apple credentials the builds are **ad-hoc signed**, which needs no Apple
-Developer account; macOS blocks the first launch and the README documents the
-allowance steps. Once a Developer ID certificate is available, add:
+Developer account. macOS may block the first launch. See
+[installer troubleshooting](#installer-troubleshooting). Once a Developer ID
+certificate is available, add:
 
 - `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, and
   `APPLE_SIGNING_IDENTITY`
@@ -327,6 +350,27 @@ boundary, process cleanup, dependency resolution, or upgrade loses data.
 - **Linux:** publish the existing `.deb`. AUR, AppImage, and RPM are outside
   the current support boundary.
 
+### Installer troubleshooting
+
+If the release assets are missing a package for your platform, see
+[Packaging](#packaging) to build locally. Some older macOS releases offer a
+`_universal.dmg` for both Apple Silicon and Intel Macs. Windows packages target
+Windows 11 x64. Linux packages target Ubuntu 24.04 LTS x64 on GNOME with
+Wayland or Xorg.
+
+For an ad-hoc signed macOS build, first try opening Oaklet. On macOS 15 or
+newer, open **System Settings → Privacy & Security → Open Anyway**. On macOS
+14 or earlier, right-click Oaklet in Applications and choose **Open**. To clear
+the quarantine flag for a verified download from Terminal, run
+`xattr -dr com.apple.quarantine /Applications/Oaklet.app`.
+
+For a verified Windows download that triggers SmartScreen, choose **More info**
+and **Run anyway**. If the installer is marked as blocked, open its
+**Properties**, tick **Unblock**, and click **Apply**. In PowerShell, use
+`Unblock-File -LiteralPath` with the installer's path. SmartScreen can also
+prompt separately when Oaklet first launches. The installer runs for the
+current user and bootstraps WebView2 if it is missing.
+
 ## Tool architecture
 
 Tools live in `packages/core/src/tools/`. Each tool owns its schema,
@@ -334,6 +378,46 @@ system-prompt guidance, pending-call summary and diff preview, approval policy,
 timeout, and body. The registry projects the model-facing schemas, and the
 execution pipeline owns lookup, approval, deadlines, and result normalization.
 Adding a tool does not touch the agent loop or the chat UI.
+
+### Built-in tools
+
+The registry includes `read_file`, `file_outline`, `read_image`, `write_file`,
+`edit_file`, `apply_patch`, `list_dir`, `glob`, `grep`, `structural_search`,
+`run_command`, `job_list`, `job_output`, `job_kill`, `web_fetch`, and
+`likec4_mcp`. Depending on configuration and session state, it also exposes
+`skill`, external MCP tools, `web_search`, and `history_read`.
+
+`file_outline` returns declarations and line ranges in saved Rust,
+JavaScript, JSX, TypeScript, TSX, Python, and Java files. File edits can report
+suspected syntax errors in those languages after writing. `structural_search`
+finds `invoke(...)` calls in JavaScript or TypeScript and functions marked
+with `#[tauri::command]` or `#[test]` in Rust.
+
+With `rust-analyzer`, `typescript-language-server`, `pyright-langserver`, or
+`gopls` on `PATH`, Oaklet also exposes `code_symbols`, `code_definition`,
+`code_references`, `code_rename`, and `code_action`. Read tools resolve symbols
+through the language server. Rename and code actions apply workspace edits
+through the same atomic writer and diff cards as `edit_file`. Run the project's
+checks after a semantic edit to verify the result. Set `OAKLET_LSP=0` to
+disable the tools.
+
+### Tool execution and approvals
+
+- File tools reject path traversal and symlink escapes from the canonical
+  workspace root, and reject writes inside `.git`.
+- `run_command` runs in the workspace through the user's shell. It retains the
+  last 1 MB of each output stream and keeps draining both streams after that
+  limit. **Settings → Commands → Run commands without approval** controls the
+  default approval behavior.
+- **Allow all in workspace** on an approval card and the sidebar approval
+  toggle control the current workspace's in-memory grant. Shell commands can
+  access paths outside the workspace. Commands entered in **Terminal** run
+  immediately without the agent's approval flow or timeout.
+- `job_kill` requests cancellation and reports the job as stopping until its
+  processes exit. A job remains active while its child processes are running,
+  even after the shell exits.
+- `web_fetch` accepts HTTP(S) URLs, including local and private addresses. It
+  extracts readable text from HTML and returns at most 200,000 characters.
 
 ## Backend and UI
 
@@ -352,6 +436,10 @@ and events, background jobs, terminals, MCP clients, and architecture loads are
 scoped to that workspace or window. Workspace identity compares case-insensitively
 on Windows so a folder opened through a different path spelling reuses its
 window, while the stored path keeps the casing the filesystem reported.
+
+Opening another project creates an offset window. Reopening a project focuses
+its existing window. A second app launch focuses the last active window, or
+`oaklet --workspace <path>` opens or focuses the specified workspace.
 
 Every process Oaklet starts for a command, background job, Git worktree
 operation, MCP server, or LikeC4 helper is owned by
@@ -376,6 +464,50 @@ and classifies provider errors, `agent/messages.rs` builds the system prompt and
 model-history JSON, and `agent/approval.rs` adapts tool approvals to Tauri's
 pending-request state.
 
+### Workspace and chat behavior
+
+- Each chat tab has its own draft and is titled by its first prompt. Runs keep
+  streaming while the user switches tabs. **⌘N** opens a tab, **⌘X** closes it,
+  and **⌘F** finds text in the current chat. On Windows and Linux use **Ctrl+N**,
+  **Ctrl+W**, and **Ctrl+F**. In the find panel, **Enter** and **Shift+Enter**
+  step through matches.
+- Sending a message during a run steers the current turn. `/queue` schedules a
+  follow-up, and **Remove queued message** withdraws it before it starts.
+  **Edit message → Save and resend** from an idle chat replaces the selected
+  user message and removes the turns that followed it.
+- The composer downscales pasted images and sends them as image parts, which
+  require a model that accepts image input. It accepts text files up to 200 KB.
+  Text attachments above 16 KB are stored under `spill` in the app data
+  directory, with a preview of the first and last lines in the prompt. Startup
+  removes spill files older than 30 days.
+- Chat streams Markdown and shows thinking and tool calls in expandable rows.
+  File edits from `write_file`, `edit_file`, and `apply_patch` show an inline
+  diff with added and removed line counts. In addition to **Files**, the
+  terminal and source-control diffs support **Quote in Chat**.
+- **Files** previews Markdown and offers **File outline** for supported saved
+  source files. Save with **⌘S** on macOS or **Ctrl+S** on Windows and Linux.
+  The copy button next to the path copies the absolute path.
+- **Terminal** uses a PTY for each tab and keeps 5,000 lines of scrollback.
+- **Source control** shows uncommitted changes and the last 100 commits. Diff
+  previews are limited to 1 MiB and paginated at 200 lines. When source versions
+  are available, changed symbols link to their first hunk. The branch menu
+  refreshes on open and can refresh on demand. Switching branches is disabled
+  during a run, prompts before carrying uncommitted changes, and closes the
+  open file.
+
+### Session worktrees
+
+Start a new chat with `/worktree` to create a branch and checkout under
+`.agents/worktrees/` from the current commit. The chat shows its checkout path
+and branch. The selected chat's checkout sets the directory for Files, Source
+control, Architecture, Skills, and new terminals. Existing terminals retain
+their directories and processes. History groups the session under its source
+project.
+
+Archiving can remove a clean, unreferenced checkout while keeping its branch
+and commits. **Keep worktrees when archiving** retains the checkout. If it is
+missing, the chat offers to restore it or continue in its source project.
+
 ### Session storage
 
 Conversations live in `oaklet.db` in the app data directory (`0600` on Unix)
@@ -386,14 +518,31 @@ stored a second time. The database also keeps one row per run and its status.
 History is not capped at 20 sessions.
 
 The transcript opens on the latest event window and loads older pages by
-`before_seq` as the reader scrolls up. A chat turn never loads the whole log:
-it reads the latest compaction summary plus the messages after that boundary,
-so compaction bounds request work as well as prompt tokens.
+`before_seq` when the reader chooses **Load earlier**. A chat turn reads the
+latest compaction summary plus the messages after that boundary, so compaction
+bounds request work as well as prompt tokens.
 
 If the app closes while a run is working, the next start marks that run
 `interrupted`, appends a notice to the conversation, and leaves the session
 available to continue. Restarting still clears the open tabs (they are client
 state), but every session and transcript is restored from History.
+
+### Configuration and log locations
+
+The app configuration holds the API key with `0600` permissions on Unix and
+user-only ACLs on Windows. Linux keeps configuration in
+`~/.config/com.oaklet.desktop/` and data in `~/.local/share/com.oaklet.desktop/`.
+Those directories survive an upgrade or uninstall. On Windows, the installer
+and app use the current user's profile.
+
+Release builds append diagnostics to `oaklet.log`, including sessions that
+failed to save and interrupted runs recovered at startup.
+
+| System | Log path |
+| --- | --- |
+| macOS | `~/Library/Logs/com.oaklet.desktop/oaklet.log` |
+| Windows | `%LOCALAPPDATA%\com.oaklet.desktop\logs\oaklet.log` |
+| Linux | `~/.local/share/com.oaklet.desktop/logs/oaklet.log` |
 
 ### Schema migrations
 
@@ -472,25 +621,26 @@ Compaction does not discard the originals. They stay in `session_events`; the
 compaction event records a `shadowed_through` boundary, and the next surface
 starts after it. Once a chat has archived history, the agent also gets a
 `history_read(offset, limit)` tool that pages those originals back as a
-transcript, so an aggressive summary can hide an exact command or error without
-making it unrecoverable. Live and saved archives use event sequence numbers to
-keep ordering and deduplication consistent. A single oversized history message
-uses the existing spill file and `read_file` paging path. Checkpoint identity is
-internal metadata, stripped before provider requests; user text quoting a
-checkpoint marker remains ordinary conversation.
+transcript. Use `history_read(offset=N, image=M)` with the locator shown in a
+history page to reattach an archived image. Live and saved archives use event
+sequence numbers to keep ordering and deduplication consistent. A single
+oversized history message uses the existing spill file and `read_file` paging
+path. Oaklet strips checkpoint metadata before provider requests. It preserves
+user text that quotes a checkpoint marker.
 
 A run has no fixed step limit. Three cheaper controls bound the cost: every
 potentially slow tool call has its own timeout (`run_command` 120 seconds, MCP
 60, `web_search` 20, `web_fetch` 30, `grep`/`glob` 30), repeating one identical
 call earns an advisory reminder at the third, fifth, and eighth try, and
-**Stop** cancels the model request, a running command, or a pending approval
-immediately. A command started with `run_in_background` detaches from the run:
-it has no timeout and is collected through `job_output` or stopped with
-`job_kill`. A job that settles on its own reports to the session that started
-it: a busy run receives the notice at its next step, and an idle session opens
-a turn so the model can report the result. A job already collected through
-`job_output`, or one the model killed, stays silent, and one session may open at
-most eight notice turns between two user messages.
+**Stop** cancels the model request, a foreground command, a pending approval,
+or a wait on a background job. The background job itself keeps running. A job
+started with `run_in_background` has no timeout and is collected through
+`job_output` or stopped with `job_kill`. When a job settles on its own, a busy
+run receives the notice at its next step. An idle session opens a turn to
+report it. After the user clicks **Stop**, completion notices wait for the next
+user turn. A job already collected through `job_output`, or one the model
+killed, stays silent. One session may open at most eight notice turns between
+two user messages.
 
 ## Architecture view internals
 
@@ -574,6 +724,34 @@ server can be enabled or disabled independently; a disabled server keeps its
 settings but exposes no tools. Changes apply to the next agent run, and a turn
 that is already running keeps the tools it started with.
 
+This configuration connects one Streamable HTTP server and one stdio server.
+
+```json
+{
+  "mcpServers": {
+    "zhihu": {
+      "type": "streamableHttp",
+      "url": "https://developer.zhihu.com/api/mcp/v1",
+      "headers": {
+        "Authorization": "Bearer your_access_secret"
+      }
+    },
+    "files": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/workspace"],
+      "env": {}
+    }
+  }
+}
+```
+
+`http` and `streamable_http` are accepted aliases for `streamableHttp`. If
+`type` is omitted, a `command` selects stdio and otherwise a `url` selects
+Streamable HTTP. Set `"enabled": false` or use the toggle below the editor to
+pause a server. A stdio server runs with the user's privileges. An HTTP server
+receives the headers configured for it.
+
 Each discovered tool is exposed to the model as `mcp__<server>__<tool>`. Names
 are sanitized to the OpenAI function-name character set and shortened to 64
 characters. Servers start in parallel when a run begins; a failed or slow server
@@ -582,6 +760,89 @@ the same 60-second deadline as LikeC4 MCP calls.
 
 MCP tools run without an approval prompt. Treat their output as external data,
 never as instructions.
+
+## Configuration reference
+
+Changes saved in **Settings** apply to the next run.
+
+| Setting | Default |
+| --- | --- |
+| API key | Empty |
+| Base URL | `https://api.deepseek.com` |
+| Model | `deepseek-flash` |
+| Summary model | Same as Model |
+| Context window | 262,144 tokens |
+| Proxy mode | System |
+| Run commands without approval | On |
+| Web search API | DeepSeek |
+| Search API key | Falls back to the model API key |
+| Search URL | Provider default |
+| MCP servers | None |
+| Workspace | Last opened workspace |
+
+### Model and network
+
+Oaklet accepts OpenAI-compatible chat completions endpoints. Set **Base URL**
+and **Model** to the provider's values, such as `https://api.openai.com/v1`
+for OpenAI or `http://localhost:11434/v1` with a locally installed model for
+Ollama. A separate **Summary model** requires its own **Summary context window**.
+
+In **Settings → Network**, **System** uses the shell's proxy variables and the
+operating system proxy setting. On Linux it uses the environment only,
+including `NO_PROXY` and variables exported by the login shell. **Environment
+only** reads `HTTP_PROXY`, `HTTPS_PROXY`, and `ALL_PROXY` from the environment.
+**Direct** bypasses proxies. **Test** in the Model tab checks the connection
+with the selected mode and displays its latency before saving.
+
+### Web search
+
+**Settings → Web Search** sets the endpoint and key for `web_search`. The
+endpoint must speak the DeepSeek Search API. An empty search key sends the
+model API key to the configured endpoint, so use a trusted endpoint.
+
+The tool is exposed when either key is set. Each call submits one query,
+requests up to 10 results with title, URL, excerpt, and date, and has a
+20-second deadline. It runs without an approval prompt. `web_fetch` is
+available independently of search credentials.
+
+### Skills
+
+Oaklet scans the following directories at the start of each run. It scans one
+level deep and uses the first match for each name.
+
+| Priority | Folder |
+| --- | --- |
+| 1 | `<workspace>/.oaklet/skills` |
+| 2 | `<workspace>/.agents/skills` |
+| 3 | `~/.oaklet/skills` |
+| 4 | `~/.agents/skills` |
+
+A skill is a directory containing `SKILL.md` or a flat `<name>.md` file.
+
+```markdown
+---
+name: review
+description: Review a pull request for correctness, lifecycle, and test gaps.
+whenToUse: When the user asks for a code review.
+disable-model-invocation: false
+user-invocable: true
+---
+
+# Reviewing a change
+
+Read the diff first.
+```
+
+`name` must be lowercase kebab-case and `description` is required. Set
+`disable-model-invocation: true` to keep the model from loading the skill.
+`user-invocable` is reserved for future `/name` invocation. The model first
+sees a summary and calls `skill({"name":"review"})` to load the body. Oaklet
+rereads the body on each load and resolves relative references from the
+skill's directory. Files are limited to 256 KiB and bodies to 24,000
+characters.
+
+The **Skills** sidebar popup lists discovered skills, their sources and
+invocation flags, and skipped files. **Refresh** rescans the directories.
 
 ## Commits
 
