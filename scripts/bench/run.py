@@ -151,9 +151,13 @@ def build_image(image: str | None) -> str:
             raise InfrastructureError(f"{error}\nOmit --image to build from this checkout.") from error
     with tempfile.TemporaryDirectory(prefix="oaklet-bench-build-") as directory:
         image_id = Path(directory) / "image-id"
+        # Docker Desktop injects its saved proxy into every build, so a stopped local
+        # proxy makes apt fail; only keep one when the caller's environment sets it.
+        inherited = any(os.environ.get(name) for var in PROXY_ENV for name in (var, var.upper()))
+        no_proxy = [] if inherited else [f"--build-arg={name}=" for var in PROXY_ENV for name in (var, var.upper())]
         try:
             subprocess.run(
-                ["docker", "build", "--load", "--iidfile", str(image_id), "-f", str(BENCH / "Dockerfile"), str(ROOT)],
+                ["docker", "build", *no_proxy, "--load", "--iidfile", str(image_id), "-f", str(BENCH / "Dockerfile"), str(ROOT)],
                 check=True,
             )
             return image_id.read_text().strip()
