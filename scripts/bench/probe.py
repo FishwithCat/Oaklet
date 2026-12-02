@@ -93,6 +93,7 @@ def converse(spec, api_key, worker):
     messages = [{"role": "system", "content": system}, {"role": "user", "content": spec["prompt"]}]
     started = time.monotonic()
     steps = []
+    evidence = []
     model_requests = []
     prompt_tokens = completion_tokens = 0
     final = ""
@@ -129,11 +130,6 @@ def converse(spec, api_key, worker):
         verify_next = False
         turn_messages = messages
         if summarize_next:
-            evidence = [
-                {"tool": step["tool"], "arguments": step["args"], "ok": step["ok"], "output": step["outputHead"]}
-                for step in steps
-                if step["tool"] == semantic_tool or step.get("source") == "verification"
-            ]
             turn_messages = [
                 {"role": "system", "content": "Write a plain-text final reply from the recorded edit and check results. Report only actions and outcomes supported by the execution record."},
                 {"role": "user", "content": f"Original request:\n{spec['prompt']}\n\nExecution record:\n{json.dumps(evidence)}"},
@@ -194,6 +190,8 @@ def converse(spec, api_key, worker):
                     ok, output = False, f"Invalid tool arguments: {failure}"
                 else:
                     ok, output, changed = execute(worker, name, call_id, args)
+            if name == semantic_tool:
+                evidence.append({"tool": name, "arguments": raw, "ok": ok, "output": output})
             if name == semantic_tool and (not ok or changed):
                 attempted_edit = True
                 verify_next = verify_next or (ok and changed)
@@ -218,6 +216,7 @@ def converse(spec, api_key, worker):
                           "outputChars": len(output), "outputHead": output[:600], "source": "verification"})
             messages.append({"role": "tool", "tool_call_id": call_id, "content": output})
             verify_next = False
+            evidence.append({"tool": "run_command", "arguments": raw, "ok": ok, "output": output})
             summarize_next = ok and bool(spec.get("reserveFinalTurn"))
 
     return {

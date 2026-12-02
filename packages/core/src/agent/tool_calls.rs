@@ -208,7 +208,7 @@ impl ToolRun<'_> {
             workspace: self.tool_context.workspace.root(),
             cancel: self.cancel,
         };
-        let outcome = self
+        let mut outcome = self
             .tools
             .execute(self.tool_context, &approver, &call.name, &call.id, args)
             .await;
@@ -217,7 +217,7 @@ impl ToolRun<'_> {
                 self.tools.refactor_focus(),
                 Some(crate::tools::code::RefactorFocus::Verify(_))
             )
-            && let Some(guidance) = super::refactor::verification_guidance(&outcome)
+            && let Some(guidance) = super::refactor::verified_edit(&mut outcome)
         {
             batch.reminders.push(guidance.into());
         }

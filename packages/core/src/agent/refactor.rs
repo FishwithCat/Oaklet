@@ -126,9 +126,28 @@ pub(super) fn verification(focus: Option<RefactorFocus>, run_id: &str) -> Option
     })
 }
 
-pub(super) fn verification_guidance(outcome: &ToolOutcome) -> Option<&'static str> {
-    (outcome.ok && outcome.outcome == Some(ProcessOutcome::Succeeded)).then_some(
-        "The requested Cargo command completed successfully after the semantic edit. Use the tool-reported change scope and captured Cargo result when summarizing the work. If these satisfy the request and workspace instructions, report the result now. Use further tools only for a specific outstanding requirement. If you make another edit, verify the new state.",
+/// Compact only successful foreground checks. Keep diagnostics, target names and
+/// test totals, including filtered/ignored counts and zero-test targets.
+pub(super) fn verified_edit(outcome: &mut ToolOutcome) -> Option<&'static str> {
+    if !outcome.ok || outcome.outcome != Some(ProcessOutcome::Succeeded) {
+        return None;
+    }
+    if outcome
+        .output
+        .lines()
+        .any(|line| line.starts_with("test result: ok."))
+    {
+        outcome.output = outcome
+            .output
+            .lines()
+            .filter(|line| {
+                !line.is_empty() && !(line.starts_with("test ") && line.ends_with(" ... ok"))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    Some(
+        "The requested Cargo command succeeded. Summarize using the edit's reported paths and this check. For an outstanding requirement, check only the relevant symbol or file. Skip optional style cleanup. Verify any further edit.",
     )
 }
 
@@ -217,9 +236,18 @@ mod tests {
                 false,
             ),
         ] {
-            let mut outcome = ToolOutcome::failure_with_outcome("Command output", Some(status));
+            let mut outcome = ToolOutcome::failure_with_outcome(
+                "test behavior ... ok\ntest result: ok. 1 passed\nRunning tests/behavior.rs",
+                Some(status),
+            );
             outcome.ok = ok;
-            assert_eq!(verification_guidance(&outcome).is_some(), completed);
+            assert_eq!(verified_edit(&mut outcome).is_some(), completed);
+            assert_eq!(outcome.output.contains("test behavior ... ok"), !completed);
+            assert!(
+                outcome
+                    .output
+                    .contains("1 passed\nRunning tests/behavior.rs")
+            );
         }
     }
 }

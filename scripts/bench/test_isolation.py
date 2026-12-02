@@ -155,6 +155,7 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual([message["role"] for message in messages], ["system", "user"])
             self.assertIn("run_command", messages[1]["content"])
             self.assertIn("tests passed", messages[1]["content"])
+            self.assertIn("last_file.rs", messages[1]["content"])
             self.assertNotIn("reasoning to replay", json.dumps(messages))
         self.assertEqual(result["final"], "Renamed and tested.")
         self.assertNotIn("reasoning to replay", json.dumps(result))
@@ -197,8 +198,8 @@ class ProbeTests(unittest.TestCase):
                  "tools": [{"function": {"name": name}} for name in names]}
         worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
             probe.FRAME + json.dumps(ready).encode() + b"\n"
-            + probe.FRAME + b'{"ok":true,"output":"renamed","changed":true}\n'
-            + probe.FRAME + b'{"ok":true,"output":"tests passed"}\n'
+            + probe.FRAME + b'{"ok":true,"output":"' + b"x" * 700 + b' last_file.rs","changed":true}\n'
+            + probe.FRAME + b'{"ok":true,"output":"' + b"x" * 700 + b' tests passed"}\n'
         ))
         rename = {"id": "1", "function": {"name": "code_rename", "arguments": "{}"}}
         responses = [

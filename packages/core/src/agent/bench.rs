@@ -67,7 +67,7 @@ async fn refactor_worker() {
             .await;
         if name == "run_command"
             && request["verification"] == true
-            && let Some(guidance) = super::refactor::verification_guidance(&outcome)
+            && let Some(guidance) = super::refactor::verified_edit(&mut outcome)
         {
             outcome.output = format!("{guidance}\n\n{}", outcome.output);
         }
