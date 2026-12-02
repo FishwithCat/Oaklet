@@ -57,6 +57,7 @@ pub fn run() {
             update::install_update,
             storage::storage_usage,
             storage::storage_purge,
+            lsp::lsp_server_statuses,
             chat::commands::session_create,
             chat::commands::session_list,
             chat::commands::session_get,

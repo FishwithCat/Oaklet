@@ -31,6 +31,7 @@ use tokio::{
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 use super::{Language, LspError, Result, documents, framing, server::ServerCommand};
+use crate::shell_env::ApplyEnvironment;
 use crate::tools::Cancel;
 
 #[derive(Clone, Debug)]
@@ -184,6 +185,7 @@ impl Session {
         });
 
         let mut process = Command::new(&command.program);
+        process.apply_environment();
         process
             .args(&command.args)
             .current_dir(root)

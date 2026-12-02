@@ -17,6 +17,7 @@
   .settings-tablist {
     width: auto;
     flex-direction: row;
+    flex-wrap: wrap;
     padding: 0 18px 10px;
     border-right: 0;
     border-bottom: 1px solid var(--border);

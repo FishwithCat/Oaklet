@@ -19,6 +19,16 @@ pub(crate) use server::ServerCommand;
 
 use std::path::Path;
 
+#[tauri::command]
+pub(crate) async fn lsp_server_statuses(
+    state: tauri::State<'_, crate::SharedState>,
+) -> std::result::Result<Vec<manager::ServerStatus>, String> {
+    let lsp = state.lsp.clone();
+    tauri::async_runtime::spawn_blocking(move || lsp.server_statuses())
+        .await
+        .map_err(|error| format!("Could not detect language servers: {error}"))
+}
+
 /// Languages Oaklet can start a server for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Language {

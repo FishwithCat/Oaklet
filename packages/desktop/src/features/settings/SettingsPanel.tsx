@@ -10,6 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { CloseRegular } from "@mingcute/react/core-regular";
 import { errorText } from "../../shared/error-text";
 import { DataSettings } from "./DataSettings";
+import { LspSettings } from "./LspSettings";
 import { McpSettings } from "./McpSettings";
 import { ModelSettings, type TestStatus } from "./ModelSettings";
 import { UpdatesSettings } from "./UpdatesSettings";
@@ -32,6 +33,7 @@ type SettingsTab =
   | "network"
   | "web"
   | "commands"
+  | "lsp"
   | "mcp"
   | "appearance"
   | "data"
@@ -51,6 +53,7 @@ const TABS: { id: SettingsTab; label: string }[] = [
   { id: "network", label: "Network" },
   { id: "web", label: "Web Search" },
   { id: "commands", label: "Commands" },
+  { id: "lsp", label: "LSP" },
   { id: "mcp", label: "MCP" },
   { id: "appearance", label: "Appearance" },
   { id: "data", label: "Data" },
@@ -62,6 +65,7 @@ const SUBTITLES: Record<SettingsTab, string> = {
   network: "Choose how Oaklet reaches the network.",
   web: "Choose the key and endpoint the web_search tool uses.",
   commands: "Choose whether the agent asks before running commands.",
+  lsp: "See which language servers Oaklet can find for semantic code tools.",
   mcp: "Connect MCP servers and choose which ones the agent can use.",
   appearance: "Choose how Oaklet looks. Auto follows your system appearance.",
   data: "Review the history stored on this machine and delete what you no longer need.",
@@ -105,6 +109,7 @@ export function SettingsPanel({
     network: null,
     web: null,
     commands: null,
+    lsp: null,
     mcp: null,
     appearance: null,
     data: null,
@@ -280,6 +285,8 @@ export function SettingsPanel({
                 <UpdatesSettings />
               ) : tab === "data" ? (
                 <DataSettings />
+              ) : tab === "lsp" ? (
+                <LspSettings />
               ) : tab === "model" ? (
                 <ModelSettings
                   draft={draft}
@@ -329,7 +336,7 @@ export function SettingsPanel({
         {error && <p className="error-text settings-error">{error}</p>}
 
         <div className="modal-actions settings-actions">
-          {tab === "data" || tab === "updates" ? (
+          {tab === "data" || tab === "updates" || tab === "lsp" ? (
             <button type="button" onClick={close} disabled={saving}>
               Close
             </button>

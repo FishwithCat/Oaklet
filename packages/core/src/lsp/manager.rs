@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
 use tokio::sync::Mutex as AsyncMutex;
 
 use super::{
@@ -22,6 +23,22 @@ pub(crate) struct Lsp {
     sessions: AsyncMutex<HashMap<Key, std::sync::Arc<AsyncMutex<Session>>>>,
     overrides: HashMap<Language, ServerCommand>,
     disabled: bool,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Availability {
+    Available,
+    NotFound,
+    ProjectRelative,
+    Disabled,
+}
+
+#[derive(Serialize)]
+pub(crate) struct ServerStatus {
+    language: &'static str,
+    program: String,
+    availability: Availability,
 }
 
 impl Default for Lsp {
@@ -52,7 +69,48 @@ impl Lsp {
     }
 
     pub(crate) fn available(&self) -> bool {
-        !self.disabled && (!self.overrides.is_empty() || server::available())
+        !self.disabled
+            && Language::ALL.into_iter().any(|language| {
+                self.command(language)
+                    .and_then(ServerCommand::resolve)
+                    .is_some()
+            })
+    }
+
+    pub(crate) fn server_statuses(&self) -> Vec<ServerStatus> {
+        Language::ALL
+            .into_iter()
+            .map(|language| {
+                let command = self.command(language);
+                let program = command.as_ref().map_or_else(
+                    || language.default_command().0.to_owned(),
+                    |command| command.program.to_string_lossy().into_owned(),
+                );
+                let availability = if self.disabled {
+                    Availability::Disabled
+                } else {
+                    match command.and_then(ServerCommand::resolve) {
+                        Some(command) if command.project_relative() => {
+                            Availability::ProjectRelative
+                        }
+                        Some(_) => Availability::Available,
+                        None => Availability::NotFound,
+                    }
+                };
+                ServerStatus {
+                    language: language.name(),
+                    program,
+                    availability,
+                }
+            })
+            .collect()
+    }
+
+    fn command(&self, language: Language) -> Option<ServerCommand> {
+        self.overrides
+            .get(&language)
+            .cloned()
+            .or_else(|| server::command(language))
     }
 
     /// Every session for one workspace project.
@@ -89,10 +147,8 @@ impl Lsp {
             sessions.remove(&key);
         }
         let command = self
-            .overrides
-            .get(&language)
-            .cloned()
-            .or_else(|| server::command(language))
+            .command(language)
+            .and_then(ServerCommand::resolve)
             .ok_or_else(|| {
                 let (program, _) = language.default_command();
                 LspError::Unavailable(format!(
@@ -272,6 +328,59 @@ mod tests {
         )
         .unwrap();
         (Workspace::new(root.to_str().unwrap()).unwrap(), root)
+    }
+
+    #[test]
+    fn reports_server_availability_for_supported_languages() {
+        let root = temp_root("lsp-availability");
+        let mut lsp = Lsp::with_commands(HashMap::from([
+            (
+                Language::Rust,
+                ServerCommand {
+                    program: std::env::current_exe().unwrap(),
+                    args: vec![],
+                },
+            ),
+            (
+                Language::Go,
+                ServerCommand {
+                    program: root.join("gopls"),
+                    args: vec![],
+                },
+            ),
+            (
+                Language::TypeScript,
+                ServerCommand {
+                    program: PathBuf::from("./node_modules/.bin/typescript-language-server"),
+                    args: vec![],
+                },
+            ),
+        ]));
+
+        let statuses = lsp.server_statuses();
+        assert_eq!(statuses.len(), Language::ALL.len());
+        let availability = |language: Language| {
+            &statuses
+                .iter()
+                .find(|status| status.language == language.name())
+                .unwrap()
+                .availability
+        };
+        assert_eq!(availability(Language::Rust), &Availability::Available);
+        assert_eq!(availability(Language::Go), &Availability::NotFound);
+        assert_eq!(
+            availability(Language::TypeScript),
+            &Availability::ProjectRelative
+        );
+
+        lsp.disabled = true;
+        assert!(!lsp.available());
+        assert!(
+            lsp.server_statuses()
+                .iter()
+                .all(|status| status.availability == Availability::Disabled)
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
