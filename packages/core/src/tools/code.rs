@@ -24,6 +24,7 @@ use crate::lsp::{Data, Lsp, LspError, Query, QueryResult, RenameTarget, Symbol};
 pub(crate) enum RefactorFocus {
     ReadOrEdit(&'static str),
     RenameOrLocate,
+    RetryRename,
     Edit(&'static str),
     Verify(&'static [&'static str]),
 }
@@ -32,7 +33,7 @@ impl RefactorFocus {
     pub(crate) fn primary(self) -> &'static str {
         match self {
             Self::ReadOrEdit(tool) | Self::Edit(tool) => tool,
-            Self::RenameOrLocate => "code_rename",
+            Self::RenameOrLocate | Self::RetryRename => "code_rename",
             Self::Verify(_) => "run_command",
         }
     }
@@ -52,6 +53,7 @@ impl RefactorFocus {
             Self::ReadOrEdit(tool) => format!(
                 "For this request, start with {tool}. If you need the declaration or source selection, use read_file on the named file."
             ),
+            Self::RetryRename => "The previous turn requested unavailable tools. Use code_rename with the declaration already located.".into(),
             Self::Edit(tool) => format!("Use {tool} for the requested semantic edit on this turn."),
             Self::Verify(args) => format!(
                 "The semantic edit was applied. Run cargo {} in the foreground.",

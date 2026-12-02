@@ -87,6 +87,7 @@ impl RefactorRequest {
         focus: RefactorFocus,
         edit: Option<bool>,
         located_symbols: bool,
+        all_calls_unavailable: bool,
     ) -> Option<RefactorFocus> {
         if edit == Some(true)
             && let Some(args) = self.check
@@ -102,6 +103,9 @@ impl RefactorRequest {
                 RefactorFocus::ReadOrEdit(tool) => Some(RefactorFocus::Edit(tool)),
                 RefactorFocus::RenameOrLocate if located_symbols => {
                     Some(RefactorFocus::Edit("code_rename"))
+                }
+                RefactorFocus::Edit("code_rename") if all_calls_unavailable => {
+                    Some(RefactorFocus::RetryRename)
                 }
                 _ => None,
             };
@@ -168,14 +172,21 @@ mod tests {
         let rename = request("Rename Node in `node.rs` to AstNode. Run `cargo test`.").unwrap();
         let start = rename.start();
         assert_eq!(start, RefactorFocus::ReadOrEdit("code_rename"));
-        let lookup = rename.next(start, None, false).unwrap();
+        let lookup = rename.next(start, None, false, false).unwrap();
         assert_eq!(lookup, RefactorFocus::RenameOrLocate);
-        assert_eq!(rename.next(lookup, None, false), None);
-        let edit = rename.next(lookup, None, true).unwrap();
+        assert_eq!(rename.next(lookup, None, false, false), None);
+        let edit = rename.next(lookup, None, true, false).unwrap();
         assert_eq!(edit, RefactorFocus::Edit("code_rename"));
-        assert_eq!(rename.next(start, None, true), Some(edit));
-        assert_eq!(rename.next(edit, None, true), None);
-        let verify = rename.next(edit, Some(true), false).unwrap();
+        assert_eq!(rename.next(start, None, true, false), Some(edit));
+        assert_eq!(rename.next(edit, None, true, false), None);
+        let retry = rename.next(edit, None, false, true).unwrap();
+        assert_eq!(retry, RefactorFocus::RetryRename);
+        assert_eq!(rename.next(retry, None, false, true), None);
+        assert_eq!(
+            rename.next(retry, Some(true), false, false),
+            rename.next(edit, Some(true), false, false)
+        );
+        let verify = rename.next(edit, Some(true), false, false).unwrap();
         assert_eq!(verify, RefactorFocus::Verify(&["test"]));
         let reply = verification(Some(verify), "run-1").unwrap();
         assert_eq!(reply.calls[0].name, "run_command");
@@ -194,10 +205,10 @@ mod tests {
             replayed[0]["tool_calls"][0]["function"]["name"],
             "run_command"
         );
-        assert_eq!(rename.next(verify, None, false), None);
-        assert_eq!(rename.next(start, Some(false), false), None);
-        assert_eq!(rename.next(lookup, Some(false), true), None);
-        assert_eq!(rename.next(edit, Some(false), false), None);
+        assert_eq!(rename.next(verify, None, false, false), None);
+        assert_eq!(rename.next(start, Some(false), false, false), None);
+        assert_eq!(rename.next(lookup, Some(false), true, false), None);
+        assert_eq!(rename.next(edit, Some(false), false, false), None);
         assert!(request("Explain how to rename Node in `node.rs`.").is_none());
         assert!(request("Rename Node in `missing.rs`.").is_none());
         assert!(request("Extract a trait in `node.rs`.").is_none());

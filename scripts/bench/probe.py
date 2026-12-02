@@ -43,10 +43,27 @@ def execute(worker, name, call_id, args, *, verification=False):
     return ok, output, answer.get("changed") is True
 
 
-def model_turn(spec, api_key, messages, tools):
+def model_turn(spec, api_key, messages, tools, request):
     body = {"model": spec["model"], "messages": messages, "temperature": 0}
     if tools:
         body["tools"] = tools
+    if [tool["function"]["name"] for tool in tools] == ["code_rename"]:
+        request["forcedTool"] = "code_rename"
+        body["tool_choice"] = {"type": "function", "function": {"name": "code_rename"}}
+    while True:
+        try:
+            response = post_turn(spec, api_key, body)
+            if "tool_choice" in body:
+                request["forcedToolAccepted"] = True
+            return response
+        except HTTPError as failure:
+            if failure.code not in (400, 422) or not body.pop("tool_choice", None):
+                raise
+            request["forcedToolFallbackStatus"] = failure.code
+            failure.close()
+
+
+def post_turn(spec, api_key, body):
     request = Request(f"{spec['baseUrl']}/chat/completions", json.dumps(body).encode("utf-8"),
                       {"Content-Type": "application/json"})
     request.add_unredirected_header("Authorization", f"Bearer {api_key}")
@@ -106,6 +123,7 @@ def converse(spec, api_key, worker):
     verification_args = spec.get("verificationArgs")
     attempted_edit = False
     lookup_turn = 0
+    rename_retry_turn = 0
     max_steps = spec["maxSteps"]
     for turns in range(1, max_steps + 1):
         next_tools = tools
@@ -121,10 +139,12 @@ def converse(spec, api_key, worker):
             next_tools = first_tools
             names = ", ".join(tool["function"]["name"] for tool in next_tools)
             instruction = f"Tools available for this turn: {names}."
-        elif semantic_tool and not attempted_edit and (turns == 2 or (turns == 3 and lookup_turn == 2)):
+        elif semantic_tool and not attempted_edit and (turns == 2 or (turns == 3 and lookup_turn == 2) or turns == rename_retry_turn):
             location_tools = symbol_tools if not lookup_turn else []
             next_tools = edit_tools + location_tools
             instruction = f"Use {semantic_tool} for the requested edit on this turn."
+            if turns == rename_retry_turn:
+                instruction += " The declaration was already located. The previous turn requested unavailable tools."
             if location_tools:
                 instruction += " If you need the exact declaration position, call code_symbols on its file."
         verify_next = False
@@ -140,7 +160,7 @@ def converse(spec, api_key, worker):
         request = {"turn": turns, "toolCount": len(next_tools)}
         request_started = time.monotonic()
         try:
-            response = model_turn(spec, api_key, turn_messages, next_tools)
+            response = model_turn(spec, api_key, turn_messages, next_tools, request)
         except HTTPError as failure:
             request["httpStatus"] = failure.code
             with failure:
@@ -201,6 +221,10 @@ def converse(spec, api_key, worker):
                           "ms": int((time.monotonic() - call_started) * 1000),
                           "outputChars": len(output), "outputHead": output[:600]})
             messages.append({"role": "tool", "tool_call_id": call_id, "content": output})
+
+        if (lookup_turn and not rename_retry_turn and offered == {"code_rename"}
+                and all(call.get("function", {}).get("name") not in offered for call in calls)):
+            rename_retry_turn = turns + 1
 
         if verify_next and verification_args:
             call_id = f"oaklet-verification-{turns}"

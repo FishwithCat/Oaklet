@@ -273,7 +273,7 @@ pub(super) async fn stream_step(
     cancel: &Cancel,
 ) -> Result<(String, String, Vec<ToolCall>, Option<Usage>), RequestError> {
     let url = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
-    let body = json!({
+    let mut body = json!({
         "model": config.model,
         "messages": crate::context::request_messages(messages),
         "tools": tools.schemas(),
@@ -283,20 +283,36 @@ pub(super) async fn stream_step(
         "stream_options": { "include_usage": true },
     });
 
-    let mut request = client.post(&url).json(&body);
-    if !config.api_key.is_empty() {
-        request = request.bearer_auth(&config.api_key);
+    if matches!(
+        tools.refactor_focus(),
+        Some(
+            crate::tools::code::RefactorFocus::Edit("code_rename")
+                | crate::tools::code::RefactorFocus::RetryRename
+        )
+    ) {
+        crate::log::key(format_args!("[oaklet] requesting forced code_rename"));
+        body["tool_choice"] = json!({"type":"function","function":{"name":"code_rename"}});
     }
     let request_started = std::time::Instant::now();
-    let response = tokio::select! {
-        biased;
-        _ = cancel.cancelled() => return Err(RequestError::stream("Stopped.".into())),
-        response = request.send() => response.map_err(|err| {
-            RequestError::transport(format!("Could not reach {}: {err}", config.base_url))
-        })?,
-    };
+    let response = loop {
+        let mut request = client.post(&url).json(&body);
+        if !config.api_key.is_empty() {
+            request = request.bearer_auth(&config.api_key);
+        }
+        let response = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(RequestError::stream("Stopped.".into())),
+            response = request.send() => response.map_err(|err| {
+                RequestError::transport(format!("Could not reach {}: {err}", config.base_url))
+            })?,
+        };
 
-    if !response.status().is_success() {
+        if response.status().is_success() {
+            if body.get("tool_choice").is_some() {
+                crate::log::key(format_args!("[oaklet] forced code_rename request accepted"));
+            }
+            break response;
+        }
         let status = response.status();
         let retry_after = retry_after(response.headers());
         let detail = tokio::select! {
@@ -304,12 +320,24 @@ pub(super) async fn stream_step(
             _ = cancel.cancelled() => return Err(RequestError::stream("Stopped.".into())),
             detail = response.text() => detail.unwrap_or_default(),
         };
+        if matches!(status.as_u16(), 400 | 422)
+            && body
+                .as_object_mut()
+                .unwrap()
+                .remove("tool_choice")
+                .is_some()
+        {
+            crate::log::key(format_args!(
+                "[oaklet] forced code_rename request returned {status}; retrying without tool_choice"
+            ));
+            continue;
+        }
         let detail = cap(detail, 2_000);
         if is_transient_status(status) {
             return Err(RequestError::response_retry(status, detail, retry_after));
         }
         return Err(RequestError::response(status, detail));
-    }
+    };
     crate::log::key(format_args!(
         "[oaklet] model request headers in {} ms ({} messages)",
         request_started.elapsed().as_millis(),

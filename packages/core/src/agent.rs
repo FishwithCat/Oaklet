@@ -287,7 +287,12 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
         let next_focus = refactor
             .zip(tools.refactor_focus())
             .and_then(|(request, focus)| {
-                request.next(focus, batch.semantic_edit, batch.located_rename_symbols)
+                request.next(
+                    focus,
+                    batch.semantic_edit,
+                    batch.located_rename_symbols,
+                    reply.calls.iter().all(|call| !focus.allows(&call.name)),
+                )
             });
         let focus_changed = tools.set_refactor_focus(next_focus);
         if reload_instructions(&mut instructions, &tool_context, &batch.instruction_touches)

@@ -40,6 +40,23 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual([item["function"]["name"] for item in second], [focus] if focus else expected)
             self.assertEqual(third, schemas)
 
+    def test_forced_rename_retries_without_choice_on_rejection(self):
+        bodies = []
+
+        def post(spec, key, body):
+            bodies.append(dict(body))
+            if len(bodies) == 1:
+                raise probe.HTTPError("", 422, "unsupported tool choice", {}, io.BytesIO())
+            return {"choices": []}
+
+        tools = [{"function": {"name": "code_rename"}}]
+        with patch.object(probe, "post_turn", side_effect=post):
+            trace = {}
+            probe.model_turn({"model": "scripted"}, "", [], tools, trace)
+        self.assertEqual(trace, {"forcedTool": "code_rename", "forcedToolFallbackStatus": 422})
+        self.assertEqual(bodies[0].pop("tool_choice"), {"type": "function", "function": {"name": "code_rename"}})
+        self.assertEqual(bodies[0], bodies[1])
+
     def test_scoped_run_rejects_an_old_worker_image(self):
         ready = {"system": "", "tools": [{"function": {"name": "code_rename"}}]}
         worker = SimpleNamespace(stdout=io.BytesIO(probe.FRAME + json.dumps(ready).encode() + b"\n"))
@@ -73,6 +90,24 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(result["steps"][-1]["source"], "verification")
         self.assertTrue(all(step["ok"] for step in result["steps"]))
 
+    def test_located_rename_gets_only_one_retry_after_unavailable_calls(self):
+        names = ("code_symbols", "read_file", "code_rename", "grep")
+        ready = {"system": "", "semanticTool": "code_rename",
+                 "tools": [{"function": {"name": name}} for name in names]}
+        worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
+            probe.FRAME + json.dumps(ready).encode() + b"\n"
+            + probe.FRAME + b'{"ok":true,"output":"Node src/lib.rs:2:12"}\n'
+        ))
+        responses = [{"choices": [{"message": {"tool_calls": [
+            {"id": name, "function": {"name": name, "arguments": "{}"}} for name in batch
+        ]}}]} for batch in (["code_symbols"], ["list_dir", "grep"], ["read_file"])]
+        responses.append({"choices": [{"message": {"content": "Done"}}]})
+        with patch.object(probe, "model_turn", side_effect=responses) as model:
+            result = probe.converse({"model": "scripted", "prompt": "", "maxSteps": 4, "semanticTool": "code_rename"}, "", worker)
+        offered = [{tool["function"]["name"] for tool in call.args[3]} for call in model.call_args_list]
+        self.assertEqual(offered[1:], [{"code_rename"}, {"code_rename"}, set(names)])
+        self.assertEqual([step["ok"] for step in result["steps"]], [True, False, False, False])
+
     def test_focused_turn_rejects_unadvertised_calls_without_dispatching_them(self):
         names = ("read_file", "code_rename", "run_command", "grep")
         ready = {
@@ -88,7 +123,7 @@ class ProbeTests(unittest.TestCase):
         ))
         batches = iter(enumerate([["run_command", "read_file", "grep"], ["code_rename"], ["run_command"], []]))
 
-        def turn(spec, key, messages, tools):
+        def turn(spec, key, messages, tools, request):
             index, batch = next(batches)
             if batch == ["code_rename"]:
                 self.assertIn("Use code_rename for the requested edit", messages[0]["content"])
@@ -134,8 +169,8 @@ class ProbeTests(unittest.TestCase):
                  "tools": [{"function": {"name": name}} for name in names]}
         worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
             probe.FRAME + json.dumps(ready).encode() + b"\n"
-            + probe.FRAME + b'{"ok":true,"output":"renamed","changed":true}\n'
-            + probe.FRAME + b'{"ok":true,"output":"tests passed"}\n'
+            + probe.FRAME + b'{"ok":true,"output":"' + b"x" * 700 + b' last_file.rs","changed":true}\n'
+            + probe.FRAME + b'{"ok":true,"output":"' + b"x" * 700 + b' tests passed"}\n'
         ))
         rename = {"id": "1", "function": {"name": "code_rename", "arguments": "{}"}}
         responses = [
@@ -198,8 +233,8 @@ class ProbeTests(unittest.TestCase):
                  "tools": [{"function": {"name": name}} for name in names]}
         worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
             probe.FRAME + json.dumps(ready).encode() + b"\n"
-            + probe.FRAME + b'{"ok":true,"output":"' + b"x" * 700 + b' last_file.rs","changed":true}\n'
-            + probe.FRAME + b'{"ok":true,"output":"' + b"x" * 700 + b' tests passed"}\n'
+            + probe.FRAME + b'{"ok":true,"output":"renamed","changed":true}\n'
+            + probe.FRAME + b'{"ok":true,"output":"tests passed"}\n'
         ))
         rename = {"id": "1", "function": {"name": "code_rename", "arguments": "{}"}}
         responses = [
@@ -210,7 +245,7 @@ class ProbeTests(unittest.TestCase):
                 "verificationArgs": ["test"]}
         with patch.object(probe, "model_turn", side_effect=responses) as model:
             result = probe.converse(spec, "", worker)
-        messages, tools = model.call_args.args[2:]
+        messages, tools = model.call_args.args[2:4]
         self.assertEqual(len(tools), 2)
         assistant = [m for m in messages if m["role"] == "assistant"]
         self.assertEqual([m["reasoning_content"] for m in assistant], ["reasoning to replay", ""])
