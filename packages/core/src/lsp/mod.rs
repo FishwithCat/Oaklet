@@ -44,7 +44,7 @@ impl Language {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Rust => "Rust",
-            Self::TypeScript => "TypeScript",
+            Self::TypeScript => "JavaScript/TypeScript",
             Self::Python => "Python",
             Self::Go => "Go",
         }
@@ -54,7 +54,7 @@ impl Language {
     pub(crate) fn manifests(self) -> &'static [&'static str] {
         match self {
             Self::Rust => &["Cargo.toml"],
-            Self::TypeScript => &["tsconfig.json", "package.json"],
+            Self::TypeScript => &["tsconfig.json", "jsconfig.json", "package.json"],
             Self::Python => &["pyproject.toml", "setup.py", "setup.cfg"],
             Self::Go => &["go.mod"],
         }

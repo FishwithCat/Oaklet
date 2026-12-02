@@ -201,8 +201,8 @@ impl Lsp {
     }
 }
 
-/// Nearest ancestor with this language's project manifest, stopping at the
-/// workspace boundary.
+/// Nearest project manifest inside the workspace, with a fallback for JS/TS
+/// because tsserver can infer projects for standalone files.
 fn project_root(workspace: &Path, path: &Path, language: Language) -> Result<PathBuf> {
     let mut directory = path
         .parent()
@@ -222,6 +222,9 @@ fn project_root(workspace: &Path, path: &Path, language: Language) -> Result<Pat
             Some(parent) if parent.starts_with(workspace) => directory = parent,
             _ => break,
         }
+    }
+    if directory == workspace && language == Language::TypeScript {
+        return Ok(workspace.to_path_buf());
     }
     Err(LspError::Unavailable(format!(
         "No {} project was found above {}. Expected one of: {}.",
@@ -269,6 +272,95 @@ mod tests {
         )
         .unwrap();
         (Workspace::new(root.to_str().unwrap()).unwrap(), root)
+    }
+
+    #[test]
+    fn javascript_and_typescript_use_jsconfig_or_the_workspace_root() {
+        let root = temp_root("lsp-js-ts-root");
+        let project = root.join("app");
+        std::fs::create_dir(&project).unwrap();
+        for file in [
+            "script.mjs",
+            "script.cjs",
+            "script.js",
+            "view.jsx",
+            "main.ts",
+            "main.mts",
+            "main.cts",
+            "view.tsx",
+        ] {
+            let path = project.join(file);
+            let language = Language::for_path(&path).unwrap();
+            assert_eq!(language, Language::TypeScript);
+            assert_eq!(project_root(&root, &path, language).unwrap(), root);
+        }
+        std::fs::write(root.join("package.json"), "{}").unwrap();
+        std::fs::write(project.join("jsconfig.json"), "{}").unwrap();
+        assert_eq!(
+            project_root(&root, &project.join("script.js"), Language::TypeScript).unwrap(),
+            project
+        );
+        assert!(project_root(&root, &project.join("lib.rs"), Language::Rust).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires typescript-language-server and a TypeScript installation with tsserver"]
+    async fn typescript_language_server_renames_across_javascript_and_typescript() {
+        let root = temp_root("lsp-real-js-ts");
+        let javascript = root.join("math.js");
+        let typescript = root.join("main.ts");
+        std::fs::write(
+            root.join("jsconfig.json"),
+            r#"{"compilerOptions":{"allowJs":true}}"#,
+        )
+        .unwrap();
+        std::fs::write(&javascript, "export function oldName() { return 1; }\n").unwrap();
+        std::fs::write(
+            &typescript,
+            "import { oldName } from './math.js';\noldName();\n",
+        )
+        .unwrap();
+        let workspace = Workspace::new(root.to_str().unwrap()).unwrap();
+        let lsp = Lsp::new();
+        let (_owner, cancel) = CancelHandle::new();
+
+        let definition = lsp
+            .query(
+                &workspace,
+                &typescript,
+                Query::Definition { line: 2, column: 1 },
+                50,
+                &cancel,
+            )
+            .await
+            .unwrap();
+        let Data::Locations(locations) = definition.data else {
+            panic!("expected locations");
+        };
+        assert_eq!(locations[0].path, javascript);
+
+        let applied = lsp
+            .rename(
+                &workspace,
+                &javascript,
+                RenameTarget::Symbol("oldName"),
+                "newName",
+                &cancel,
+            )
+            .await
+            .unwrap();
+        assert_eq!(applied.edits, 3);
+        assert_eq!(
+            std::fs::read_to_string(&javascript).unwrap(),
+            "export function newName() { return 1; }\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&typescript).unwrap(),
+            "import { newName } from './math.js';\nnewName();\n"
+        );
+        lsp.close_workspace(workspace.root()).await;
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]

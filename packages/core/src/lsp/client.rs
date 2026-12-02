@@ -272,6 +272,12 @@ impl Session {
         };
         let uri = Url::from_directory_path(root)
             .map_err(|_| LspError::Invalid("Invalid project URI".into()))?;
+        let initialization_options = if language == Language::TypeScript {
+            // The syntax server can return incomplete cross-file results while the project loads.
+            json!({"tsserver": {"useSyntaxServer": "never"}})
+        } else {
+            json!({})
+        };
         let initialized = session
             .request::<request::Initialize>(
                 json!({
@@ -304,7 +310,7 @@ impl Session {
                         },
                         "window": {"workDoneProgress": true}
                     },
-                    "initializationOptions": {},
+                    "initializationOptions": initialization_options,
                     "clientInfo": {"name": "oaklet", "version": env!("CARGO_PKG_VERSION")}
                 }),
                 Duration::from_secs(60),

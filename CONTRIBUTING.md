@@ -401,6 +401,11 @@ through the same atomic writer and diff cards as `edit_file`. Run the project's
 checks after a semantic edit to verify the result. Set `OAKLET_LSP=0` to
 disable the tools.
 
+JavaScript and TypeScript share `typescript-language-server`, which needs a
+TypeScript installation that provides `tsserver.js` (such as TypeScript 6).
+Oaklet uses the nearest `tsconfig.json`, `jsconfig.json`, or `package.json`
+inside the workspace. For standalone JS/TS files, it uses the workspace root.
+
 ### Tool execution and approvals
 
 - File tools reject path traversal and symlink escapes from the canonical
