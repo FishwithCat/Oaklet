@@ -26,10 +26,17 @@ pub(crate) enum Language {
     TypeScript,
     Python,
     Go,
+    Swift,
 }
 
 impl Language {
-    pub(crate) const ALL: [Self; 4] = [Self::Rust, Self::TypeScript, Self::Python, Self::Go];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Rust,
+        Self::TypeScript,
+        Self::Python,
+        Self::Go,
+        Self::Swift,
+    ];
 
     pub(crate) fn for_path(path: &Path) -> Option<Self> {
         match path.extension()?.to_str()? {
@@ -37,6 +44,7 @@ impl Language {
             "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" => Some(Self::TypeScript),
             "py" | "pyi" => Some(Self::Python),
             "go" => Some(Self::Go),
+            "swift" => Some(Self::Swift),
             _ => None,
         }
     }
@@ -47,6 +55,7 @@ impl Language {
             Self::TypeScript => "JavaScript/TypeScript",
             Self::Python => "Python",
             Self::Go => "Go",
+            Self::Swift => "Swift",
         }
     }
 
@@ -57,6 +66,7 @@ impl Language {
             Self::TypeScript => &["tsconfig.json", "jsconfig.json", "package.json"],
             Self::Python => &["pyproject.toml", "setup.py", "setup.cfg"],
             Self::Go => &["go.mod"],
+            Self::Swift => &["Package.swift", "compile_commands.json"],
         }
     }
 
@@ -66,6 +76,7 @@ impl Language {
             Self::TypeScript => ("typescript-language-server", &["--stdio"]),
             Self::Python => ("pyright-langserver", &["--stdio"]),
             Self::Go => ("gopls", &[]),
+            Self::Swift => ("sourcekit-lsp", &[]),
         }
     }
 
@@ -75,6 +86,7 @@ impl Language {
             Self::TypeScript => "TYPESCRIPT",
             Self::Python => "PYTHON",
             Self::Go => "GO",
+            Self::Swift => "SWIFT",
         }
     }
 }

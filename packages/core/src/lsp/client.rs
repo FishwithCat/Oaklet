@@ -652,7 +652,14 @@ impl Session {
         let mut position = None;
         while let Some(symbol) = symbols.pop() {
             let location = symbol.location;
-            if symbol.name == name && !location.external && location.path == path {
+            // SourceKit-LSP reports function names with their argument labels.
+            let matches_name = symbol.name == name
+                || (self.language == Language::Swift
+                    && symbol
+                        .name
+                        .split_once('(')
+                        .is_some_and(|(base, _)| base == name));
+            if matches_name && !location.external && location.path == path {
                 let next = (location.line, location.column);
                 if position.is_some_and(|previous| previous != next) {
                     return Err(LspError::Invalid(format!(
@@ -669,6 +676,10 @@ impl Session {
     }
 
     fn check_rename_symbol(&self, path: &Path, position: Position, name: &str) -> Result<()> {
+        let name = match (self.language, name.split_once('(')) {
+            (Language::Swift, Some((base, _))) => base,
+            _ => name,
+        };
         let text = &self.documents[path].1;
         let offset = documents::offset(text, position, self.encoding())?;
         let identifier_char = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$');
@@ -898,6 +909,7 @@ impl Session {
                 _ if self.language == Language::Rust => "rust",
                 _ if self.language == Language::Python => "python",
                 _ if self.language == Language::Go => "go",
+                _ if self.language == Language::Swift => "swift",
                 _ => "typescript",
             };
             if open_close {

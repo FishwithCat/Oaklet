@@ -393,18 +393,22 @@ suspected syntax errors in those languages after writing. `structural_search`
 finds `invoke(...)` calls in JavaScript or TypeScript and functions marked
 with `#[tauri::command]` or `#[test]` in Rust.
 
-With `rust-analyzer`, `typescript-language-server`, `pyright-langserver`, or
-`gopls` on `PATH`, Oaklet also exposes `code_symbols`, `code_definition`,
-`code_references`, `code_rename`, and `code_action`. Read tools resolve symbols
-through the language server. Rename and code actions apply workspace edits
-through the same atomic writer and diff cards as `edit_file`. Run the project's
-checks after a semantic edit to verify the result. Set `OAKLET_LSP=0` to
-disable the tools.
+With `rust-analyzer`, `typescript-language-server`, `pyright-langserver`,
+`gopls`, or `sourcekit-lsp` on `PATH`, Oaklet also exposes `code_symbols`,
+`code_definition`, `code_references`, `code_rename`, and `code_action`. Read
+tools resolve symbols through the language server. Rename and code actions
+apply workspace edits through the same atomic writer and diff cards as
+`edit_file`. Run the project's checks after a semantic edit to verify the
+result. Set `OAKLET_LSP=0` to disable the tools.
 
 JavaScript and TypeScript share `typescript-language-server`, which needs a
 TypeScript installation that provides `tsserver.js` (such as TypeScript 6).
 Oaklet uses the nearest `tsconfig.json`, `jsconfig.json`, or `package.json`
 inside the workspace. For standalone JS/TS files, it uses the workspace root.
+
+For Swift, Oaklet uses the nearest `Package.swift` or `compile_commands.json`
+inside the workspace. SourceKit-LSP ships with Swift and Xcode. Set
+`OAKLET_LSP_SWIFT` to the server command if it is outside Oaklet's `PATH`.
 
 ### Tool execution and approvals
 

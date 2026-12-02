@@ -304,6 +304,76 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[test]
+    fn swift_uses_the_nearest_package_or_compilation_database() {
+        let root = temp_root("lsp-swift-root");
+        let project = root.join("app");
+        std::fs::create_dir(&project).unwrap();
+        let file = project.join("main.swift");
+        let language = Language::for_path(&file).unwrap();
+        assert_eq!(language, Language::Swift);
+        std::fs::write(root.join("Package.swift"), "").unwrap();
+        assert_eq!(project_root(&root, &file, language).unwrap(), root);
+        std::fs::write(project.join("compile_commands.json"), "[]").unwrap();
+        assert_eq!(project_root(&root, &file, language).unwrap(), project);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires SourceKit-LSP and a Swift toolchain; run manually"]
+    async fn sourcekit_lsp_renames_a_real_swift_package() {
+        let root = temp_root("lsp-real-swift");
+        std::fs::write(
+            root.join("Package.swift"),
+            "// swift-tools-version: 5.9\nimport PackageDescription\nlet package = Package(name: \"Fixture\", targets: [.target(name: \"Fixture\")])\n",
+        )
+        .unwrap();
+        let sources = root.join("Sources/Fixture");
+        std::fs::create_dir_all(&sources).unwrap();
+        let file = sources.join("Fixture.swift");
+        std::fs::write(&file, "func oldName() {}\nfunc caller() { oldName() }\n").unwrap();
+        let workspace = Workspace::new(root.to_str().unwrap()).unwrap();
+        let lsp = Lsp::new();
+        let (_owner, cancel) = CancelHandle::new();
+
+        let definition = lsp
+            .query(
+                &workspace,
+                &file,
+                Query::Definition {
+                    line: 2,
+                    column: 17,
+                },
+                50,
+                &cancel,
+            )
+            .await
+            .unwrap();
+        let Data::Locations(locations) = definition.data else {
+            panic!("expected locations");
+        };
+        assert_eq!(locations[0].path, file);
+        assert_eq!(locations[0].line, 1);
+
+        let applied = lsp
+            .rename(
+                &workspace,
+                &file,
+                RenameTarget::Symbol("oldName"),
+                "newName",
+                &cancel,
+            )
+            .await
+            .unwrap();
+        assert_eq!(applied.edits, 2);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "func newName() {}\nfunc caller() { newName() }\n"
+        );
+        lsp.close_workspace(workspace.root()).await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[tokio::test]
     #[ignore = "requires typescript-language-server and a TypeScript installation with tsserver"]
     async fn typescript_language_server_renames_across_javascript_and_typescript() {
