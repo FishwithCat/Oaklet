@@ -70,6 +70,15 @@ export function fileTreeRows(
   return rows;
 }
 
+export function ancestorDirectories(path: string): string[] {
+  const parts = path.split("/").filter(Boolean);
+  const directories = ["."];
+  for (let index = 1; index < parts.length; index++) {
+    directories.push(parts.slice(0, index).join("/"));
+  }
+  return directories;
+}
+
 export function lineSeparator(text: string): string {
   return text.includes("\r\n") && !/(?<!\r)\n/.test(text) ? "\r\n" : "\n";
 }

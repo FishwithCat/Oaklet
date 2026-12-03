@@ -11,7 +11,7 @@ import { errorText } from "../../shared/error-text";
 import { displayPath } from "../../shared/display-path";
 import { ContextMenu } from "../../shared/ContextMenu";
 import { statusInfo } from "../source-control/git-model";
-import { changeMarkers, fileTreeRows, pathWithin, treeKey, workspaceName, type FileChange, type FileEntry } from "./file-model";
+import { ancestorDirectories, changeMarkers, fileTreeRows, pathWithin, treeKey, workspaceName, type FileChange, type FileEntry } from "./file-model";
 
 /** Show a load note only after a beat, so fast local reads never flash. */
 function LoadingNote({ label }: { label: string }) {
@@ -23,12 +23,13 @@ function LoadingNote({ label }: { label: string }) {
   return shown ? <p role="status" className="files-tree-status">{label}</p> : null;
 }
 
-export function FileTree({ workspace, active, refreshToken, changes, selected, busy, onOpen, onCopyPath, onMutate, onRefresh, onError }: {
+export function FileTree({ workspace, active, refreshToken, changes, selected, revealToken, busy, onOpen, onCopyPath, onMutate, onRefresh, onError }: {
   workspace: string;
   active: boolean;
   refreshToken: number;
   changes: readonly FileChange[] | null;
   selected?: string;
+  revealToken: number;
   busy: boolean;
   onOpen: (path: string) => void;
   onCopyPath: (path: string) => void;
@@ -41,6 +42,7 @@ export function FileTree({ workspace, active, refreshToken, changes, selected, b
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(new Set<string>());
   const [focused, setFocused] = useState<string>();
+  const [reveal, setReveal] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ entry: FileEntry; x: number; y: number }>();
   const [renameEntry, setRenameEntry] = useState<FileEntry>();
   const [renameError, setRenameError] = useState("");
@@ -95,6 +97,29 @@ export function FileTree({ workspace, active, refreshToken, changes, selected, b
     setMenu(undefined);
     setRenameEntry(undefined);
   }, [active]);
+
+  useEffect(() => {
+    if (!active || !selected) return;
+    const ancestors = ancestorDirectories(selected);
+    setExpanded((current) => {
+      const next = new Set(current);
+      for (const path of ancestors) next.add(path);
+      return next.size === current.size ? current : next;
+    });
+    for (const path of ancestors) {
+      if (!directories[path]) void load(path, generation.current);
+    }
+    setFocused(selected);
+    setReveal(selected);
+  }, [active, selected, revealToken]);
+
+  useLayoutEffect(() => {
+    if (!reveal) return;
+    const button = buttons.current.get(reveal);
+    if (!button) return;
+    button.scrollIntoView({ block: "nearest" });
+    setReveal(null);
+  }, [reveal, rows]);
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;

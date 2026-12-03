@@ -69,6 +69,7 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
   const [lineMarks, setLineMarks] = useState<{ path: string; marks: readonly ChangedLine[] } | null>(null);
   const [browserWidth, setBrowserWidth] = useState(300);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const [revealToken, setRevealToken] = useState(0);
   const busyRef = useRef(false);
   const editor = useRef<FileEditorHandle>(null);
   const dirty = document !== null && document.content !== editorText(document.original);
@@ -273,6 +274,7 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
           refreshToken={refreshToken}
           changes={changes}
           selected={openPath}
+          revealToken={revealToken}
           busy={busy}
           onOpen={(path) => { if (path !== openPath) void openFile(path); }}
           onCopyPath={copyPath}
@@ -345,7 +347,8 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
           onClose={() => setSearchOpen(false)}
           onOpen={(path) => {
             setSearchOpen(false);
-            if (path !== openPath) void openFile(path);
+            if (path === openPath) setRevealToken((token) => token + 1);
+            else void openFile(path);
           }}
         />
       )}

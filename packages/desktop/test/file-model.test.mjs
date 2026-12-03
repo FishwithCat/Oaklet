@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { absolutePath, breadcrumbParts, changeMarkers, fileTreeRows, isMarkdownPath, isWindowsPath, lineSeparator, editorText, pathWithin, savedText, treeKey } from "../src/features/files/file-model.ts";
+import { absolutePath, ancestorDirectories, breadcrumbParts, changeMarkers, fileTreeRows, isMarkdownPath, isWindowsPath, lineSeparator, editorText, pathWithin, savedText, treeKey } from "../src/features/files/file-model.ts";
 
 test("breadcrumbs start at the workspace root and split workspace-relative paths on slashes", () => {
   assert.deepEqual(breadcrumbParts("/Users/me/acorn", "src/styles/theme.css"), [
@@ -99,6 +99,32 @@ test("tree reveals only expanded branches and preserves nested expansion", () =>
   assert.equal(fileTreeRows({ ...directories, ".": [] }, expanded).length, 0);
   assert.equal(fileTreeRows({ ".": [folder("new")] }, new Set([".", "new"])).length, 1);
   assert.deepEqual(fileTreeRows({}, expanded), []);
+});
+
+test("revealing a file expands every folder from the root to its parent", () => {
+  assert.deepEqual(ancestorDirectories("packages/core/src/agent/refactor.rs"), [
+    ".",
+    "packages",
+    "packages/core",
+    "packages/core/src",
+    "packages/core/src/agent",
+  ]);
+  assert.deepEqual(ancestorDirectories("README.md"), ["."]);
+  assert.deepEqual(ancestorDirectories("src\\main.ts"), ["."]);
+
+  const folder = (path) => ({ path, name: path.split("/").pop(), directory: true });
+  const file = (path) => ({ path, name: path.split("/").pop(), directory: false });
+  const directories = {
+    ".": [folder("src")],
+    src: [folder("src/features")],
+    "src/features": [file("src/features/chat.ts")],
+  };
+  const expanded = new Set(ancestorDirectories("src/features/chat.ts"));
+  assert.deepEqual(fileTreeRows(directories, expanded).map(({ entry }) => entry.path), [
+    "src",
+    "src/features",
+    "src/features/chat.ts",
+  ]);
 });
 
 test("markdown preview applies to md and mdx paths only", () => {
