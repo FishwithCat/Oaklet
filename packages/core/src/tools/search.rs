@@ -221,6 +221,7 @@ pub(super) struct GrepArgs {
     pub include: Option<String>,
     pub mode: GrepMode,
     pub whole_identifier: bool,
+    pub limit: Option<usize>,
 }
 
 pub(super) async fn grep(ctx: &ToolContext, args: GrepArgs) -> Result<String, ToolError> {
@@ -266,6 +267,14 @@ fn grep_blocking(
         .transpose()?;
     let root = workspace.resolve(args.path.as_deref().unwrap_or("."))?;
     let mode = args.mode;
+    let match_limit = args
+        .limit
+        .unwrap_or(MAX_GREP_MATCHES)
+        .clamp(1, MAX_GREP_MATCHES);
+    let file_limit = args
+        .limit
+        .unwrap_or(MAX_GREP_FILES)
+        .clamp(1, MAX_GREP_FILES);
 
     let mut files: Vec<FileHits> = Vec::new();
     let mut shown = 0usize;
@@ -277,7 +286,7 @@ fn grep_blocking(
         |relative| include.as_ref().is_none_or(|glob| matches(glob, relative)),
         |relative, text| {
             let budget = if mode == GrepMode::Content {
-                MAX_GREP_PER_FILE.min(MAX_GREP_MATCHES.saturating_sub(shown))
+                MAX_GREP_PER_FILE.min(match_limit.saturating_sub(shown))
             } else {
                 0
             };
@@ -301,7 +310,7 @@ fn grep_blocking(
             }
             match mode {
                 GrepMode::Content => {
-                    if shown >= MAX_GREP_MATCHES {
+                    if shown >= match_limit {
                         truncated = true;
                         return false;
                     }
@@ -309,7 +318,7 @@ fn grep_blocking(
                     files.push(hits);
                 }
                 GrepMode::Files | GrepMode::Count => {
-                    if files.len() >= MAX_GREP_FILES {
+                    if files.len() >= file_limit {
                         truncated = true;
                         return false;
                     }
@@ -361,7 +370,7 @@ fn grep_blocking(
             lines.extend(paths.iter().map(|path| (*path).to_string()));
             if truncated {
                 lines.push(format!(
-                    "[... more files omitted; showing at most {MAX_GREP_FILES}]"
+                    "[... more files omitted; showing at most {file_limit}]"
                 ));
             }
             Ok(lines.join("\n"))
@@ -380,7 +389,7 @@ fn grep_blocking(
             );
             if truncated {
                 lines.push(format!(
-                    "[... more files omitted; showing at most {MAX_GREP_FILES}]"
+                    "[... more files omitted; showing at most {file_limit}]"
                 ));
             }
             Ok(lines.join("\n"))
@@ -604,7 +613,7 @@ mod tests {
         seed(&root);
         assert!(
             ExploreContext(None)
-                .execute(&ctx, json!({ "query": "(" }))
+                .execute(&ctx, json!({ "query": "(", "mode": "content" }))
                 .await
                 .is_err()
         );

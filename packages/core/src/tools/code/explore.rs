@@ -1,5 +1,7 @@
-use std::fmt::Write as _;
-use std::path::Path;
+mod output;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -8,15 +10,18 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use self::output::{render_locations, render_symbols};
 use super::failure;
-use crate::lsp::{Data, Language, Lsp, LspError, Query, QueryResult, Symbol, documents};
-use crate::paths::relative_text;
+use crate::lsp::{Data, Language, Location, Lsp, LspError, Query, QueryResult, Symbol, documents};
 use crate::tools::outline::FileOutline;
 use crate::tools::search::{self, GrepArgs, GrepMode};
 use crate::tools::{Tool, ToolAccess, ToolContext, ToolError, ToolOutput, parse_args};
 
 const LSP_BUDGET: Duration = Duration::from_secs(60);
-const ANCHOR_LIMIT: usize = 8;
+// shortcut: bound file and position probes until workspace symbol search is available.
+const SYMBOL_FILE_LIMIT: usize = 8;
+const ANCHORS_PER_FILE: usize = 2;
+const DEFAULT_LOCATIONS: usize = 12;
 static IDENTIFIER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[\p{XID_Start}_$][\p{XID_Continue}$]*").unwrap());
 
@@ -42,28 +47,28 @@ impl Tool for ExploreContext {
     }
 
     fn description(&self) -> &'static str {
-        "Explore workspace code. Pass an exact identifier as query to locate a definition with LSP, a source path alone to list its symbols, or path with line and column to resolve a specific usage. Set references=true with a position to find bound usages. For error strings and regular expressions, pass query with mode=content, files, or count. When semantic lookup is unavailable, results identify the source-based fallback."
+        "Explore workspace code. Pass an exact symbol name as query and optionally a file or directory as path. Set references=true to find bound usages of a unique definition. Pass path, line and column to select a specific symbol and optionally query to verify its name at that position. A path alone lists file symbols. Results group locations by file and include short source excerpts. Set mode explicitly for text or regular expressions."
     }
 
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "query": {"type": "string", "minLength": 1, "description": "Exact symbol name or a Rust regular expression. Omit when supplying a source position or listing a file's symbols."},
-                "path": {"type": "string", "description": "Workspace file or directory to search. Use a file for positions and symbol lists."},
+                "query": {"type": "string", "minLength": 1, "description": "Exact symbol name. With a source position, verifies which identifier is selected. With an explicit mode, a Rust regular expression."},
+                "path": {"type": "string", "description": "Workspace file or directory to scope symbol candidates or text matches. References can span the workspace. Use a file for positions and symbol lists."},
                 "include": {"type": "string", "description": "Optional glob to filter query candidates, such as *.rs or *.{ts,tsx}."},
                 "mode": {"type": "string", "enum": ["content", "files", "count"], "description": "Explicit text search. Return matching lines, unique files, or match counts per file. Omit for automatic symbol navigation."},
                 "line": {"type": "integer", "minimum": 1, "description": "1-based symbol line."},
                 "column": {"type": "integer", "minimum": 1, "description": "1-based Unicode character column."},
-                "references": {"type": "boolean", "description": "Find bound references instead of the definition. Requires path, line and column."},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Maximum semantic locations to return, default 100."}
+                "references": {"type": "boolean", "description": "Find bound references. Supply the exact name with an optional path, or a position using path, line and column."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Maximum preview locations, default 12 for symbol navigation and its fallback. Explicit text search uses its normal caps."}
             },
             "additionalProperties": false
         })
     }
 
     fn guidance(&self) -> &'static str {
-        "Start code discovery with explore_context and an exact identifier, or pass a known path, line and column to resolve imports and ambiguous names. Set references=true at a known position to inspect impact. Use explicit text mode for error strings and regex patterns. Prefer explore_context over running shell grep or rg."
+        "Start with explore_context and an exact symbol name. For impact, send query, references=true, and the declaration path if known. If several definitions match, pass the intended path, line and column from the result. Use explicit mode for text and regular expressions. Prefer explore_context over shell grep or rg."
     }
 
     fn summary(&self, args: &Value) -> String {
@@ -103,33 +108,69 @@ impl ExploreContext {
         if ctx.cancel.is_cancelled() {
             return Err(ToolError::Cancelled);
         }
-        let limit = args.limit.unwrap_or(100).clamp(1, 500);
-        if let Some(pattern) = args.query {
-            if pattern.is_empty() || args.line.is_some() || args.column.is_some() || args.references
-            {
+        let limit = args.limit.unwrap_or(DEFAULT_LOCATIONS).clamp(1, 500);
+        let position = match (args.line, args.column) {
+            (Some(line), Some(column)) if line > 0 && column > 0 => Some((line, column)),
+            (None, None) => None,
+            _ => {
                 return Err(ToolError::InvalidArguments(
-                    "Supply a non-empty query without a source position or references.".into(),
+                    "Supply both line and column as positive, 1-based coordinates.".into(),
                 ));
             }
-            let is_symbol = args.mode.is_none()
-                && IDENTIFIER
-                    .find(&pattern)
-                    .is_some_and(|m| m.as_str() == pattern);
-            let grep = GrepArgs {
-                pattern,
-                path: args.path,
-                include: args.include,
-                mode: args.mode.unwrap_or_default(),
-                whole_identifier: is_symbol,
-            };
-            if is_symbol {
-                return self.symbol(ctx, grep, limit).await;
+        };
+
+        if let Some(mode) = args.mode {
+            if position.is_some() || args.references {
+                return Err(ToolError::InvalidArguments(
+                    "Text mode accepts a query without a position or references.".into(),
+                ));
             }
-            return search::grep(ctx, grep).await;
+            let pattern = args
+                .query
+                .ok_or_else(|| ToolError::InvalidArguments("Text mode requires a query.".into()))?;
+            return search::grep(
+                ctx,
+                GrepArgs {
+                    pattern,
+                    path: args.path,
+                    include: args.include,
+                    mode,
+                    whole_identifier: false,
+                    limit: args.limit,
+                },
+            )
+            .await;
         }
-        if args.mode.is_some() || args.include.is_some() {
+
+        if let Some(name) = &args.query {
+            if !IDENTIFIER.find(name).is_some_and(|m| m.as_str() == name) {
+                return Err(ToolError::InvalidArguments(
+                    "Supply an exact symbol name or set mode for text and regular expressions."
+                        .into(),
+                ));
+            }
+            if position.is_none() {
+                return self
+                    .symbol(
+                        ctx,
+                        GrepArgs {
+                            pattern: name.clone(),
+                            path: args.path,
+                            include: args.include,
+                            mode: GrepMode::Content,
+                            whole_identifier: true,
+                            limit: Some(limit),
+                        },
+                        args.references,
+                        limit,
+                    )
+                    .await;
+            }
+        }
+        if args.include.is_some() || (args.references && position.is_none()) {
             return Err(ToolError::InvalidArguments(
-                "mode and include require a query.".into(),
+                "Use include with a search query. References require a symbol name or a position."
+                    .into(),
             ));
         }
         let path = args.path.ok_or_else(|| {
@@ -139,32 +180,47 @@ impl ExploreContext {
         if !file.is_file() {
             return Err(ToolError::Failed(format!("Not a file: {path}")));
         }
-        let (query, position) =
-            match (args.line, args.column) {
-                (Some(line), Some(column)) if line > 0 && column > 0 => {
-                    let query = if args.references {
-                        Query::References { line, column }
-                    } else {
-                        Query::Definition { line, column }
-                    };
-                    (query, Some((line, column)))
+
+        let query = match position {
+            Some((line, column)) => {
+                if let Some(name) = &args.query {
+                    let actual = identifier_at(ctx, &file, line, column).await?;
+                    if actual.as_ref() != Some(name) {
+                        return Err(ToolError::InvalidArguments(format!(
+                            "Expected {name:?} at {path}:{line}:{column}. Check the name and position."
+                        )));
+                    }
                 }
-                (None, None) if !args.references => (Query::Symbols, None),
-                _ => return Err(ToolError::InvalidArguments(
-                    "Supply both line and column as positive, 1-based coordinates for navigation."
-                        .into(),
-                )),
-            };
+                if args.references {
+                    Query::References { line, column }
+                } else {
+                    Query::Definition { line, column }
+                }
+            }
+            None => Query::Symbols,
+        };
 
         let reason = match self.query(ctx, &file, query, limit).await {
             Ok(result) => match result.data {
                 Data::Symbols(ref symbols) if !symbols.is_empty() => {
                     let mut output = "LSP symbols:\n".to_owned();
-                    render_symbols(&mut output, symbols, ctx.workspace.root(), 0);
+                    let mut remaining = limit;
+                    let omitted = render_symbols(
+                        &mut output,
+                        symbols,
+                        ctx.workspace.root(),
+                        0,
+                        &mut remaining,
+                    );
+                    if result.truncated || omitted {
+                        output.push_str(
+                            "… more symbols omitted. Increase limit or search for a name.\n",
+                        );
+                    }
                     return Ok(output);
                 }
-                Data::Locations(ref locations) if args.references || !locations.is_empty() => {
-                    return Ok(render_locations(ctx, &result, limit, args.references));
+                Data::Locations(locations) if args.references || !locations.is_empty() => {
+                    return render_locations(ctx, locations, limit, args.references).await;
                 }
                 _ => "The language server returned no results.".to_owned(),
             },
@@ -178,19 +234,11 @@ impl ExploreContext {
             return Ok(format!("{reason}\n{}", outline.text));
         };
 
-        let source = documents::read(ctx.workspace.root(), &file)
-            .await
-            .map_err(failure)?;
-        let position = documents::from_model(&source, line, column, "utf-8").map_err(failure)?;
-        let source_line = source
-            .split('\n')
-            .nth(position.line as usize)
-            .unwrap_or_default();
-        let offset = position.character as usize;
-        let Some(symbol) = IDENTIFIER
-            .find_iter(source_line)
-            .find(|m| m.range().contains(&offset))
-        else {
+        let symbol = match args.query {
+            Some(name) => Some(name),
+            None => identifier_at(ctx, &file, line, column).await?,
+        };
+        let Some(symbol) = symbol else {
             return Err(ToolError::Failed(format!(
                 "{reason} Select an identifier or search with query."
             )));
@@ -198,11 +246,12 @@ impl ExploreContext {
         text_fallback(
             ctx,
             GrepArgs {
-                pattern: symbol.as_str().into(),
+                pattern: symbol,
                 path: None,
                 include: None,
                 mode: GrepMode::Content,
                 whole_identifier: true,
+                limit: Some(limit),
             },
             &reason,
         )
@@ -233,6 +282,7 @@ impl ExploreContext {
         &self,
         ctx: &ToolContext,
         grep: GrepArgs,
+        references: bool,
         limit: usize,
     ) -> Result<String, ToolError> {
         let languages: Vec<_> = Language::ALL
@@ -257,9 +307,9 @@ impl ExploreContext {
         let workspace = ctx.workspace.clone();
         let cancel = ctx.cancel.clone();
         let symbol = grep.pattern.clone();
-        let anchors = tokio::task::spawn_blocking(move || {
-            let mut anchors = Vec::new();
-            search::scan_text_files(
+        let scan = tokio::task::spawn_blocking(move || {
+            let mut files = Vec::new();
+            let stopped = search::scan_text_files(
                 &workspace,
                 &cancel,
                 &scope,
@@ -270,50 +320,211 @@ impl ExploreContext {
                             .is_none_or(|glob| search::matches(glob, path))
                 },
                 |path, source| {
-                    // shortcut: try two positions per file, add workspace symbol lookup if common names exhaust the probes.
-                    let positions = source.lines().enumerate().filter_map(|(line, text)| {
-                        let hit = IDENTIFIER.find_iter(text).find(|m| m.as_str() == symbol)?;
-                        Some((
-                            workspace.root().join(path),
-                            line as u32 + 1,
-                            text[..hit.start()].chars().count() as u32 + 1,
-                        ))
+                    let mut positions = source.lines().enumerate().flat_map(|(line, text)| {
+                        let symbol = &symbol;
+                        IDENTIFIER
+                            .find_iter(text)
+                            .filter(move |hit| hit.as_str() == symbol)
+                            .map(move |hit| {
+                                (
+                                    line as u32 + 1,
+                                    text[..hit.start()].chars().count() as u32 + 1,
+                                )
+                            })
                     });
-                    anchors.extend(positions.take(2.min(ANCHOR_LIMIT - anchors.len())));
-                    anchors.len() < ANCHOR_LIMIT
+                    let anchors: Vec<_> = positions.by_ref().take(ANCHORS_PER_FILE).collect();
+                    if anchors.is_empty() {
+                        return true;
+                    }
+                    if files.len() == SYMBOL_FILE_LIMIT {
+                        return false;
+                    }
+                    files.push(SymbolFile {
+                        path: workspace.root().join(path),
+                        anchors,
+                        more_anchors: positions.next().is_some(),
+                    });
+                    true
                 },
             )?;
-            Ok::<_, ToolError>(anchors)
+            Ok::<_, ToolError>((files, stopped))
         })
         .await
-        .map_err(|error| ToolError::Failed(format!("Symbol search task failed: {error}")))??;
+        .map_err(|error| ToolError::Failed(format!("Symbol search task failed: {error}")))?;
+        let (files, mut incomplete) = match scan {
+            Ok(scan) => scan,
+            Err(ToolError::Timeout(_)) => {
+                return text_fallback(
+                    ctx,
+                    grep,
+                    "The semantic candidate scan reached its time limit.",
+                )
+                .await;
+            }
+            Err(error) => return Err(error),
+        };
 
+        let mut candidates = BTreeMap::new();
         let mut reason = "No LSP definition was found in the searched scope.".to_owned();
-        let resolution = tokio::time::timeout(LSP_BUDGET, async {
-            for (file, line, column) in anchors {
-                match self.query(ctx, &file, Query::Definition { line, column }, limit).await {
-                    Ok(result) if matches!(&result.data, Data::Locations(items) if !items.is_empty()) => {
-                        let anchor = ctx.workspace.relative(&file);
-                        return Ok(Some(format!(
-                            "Resolved from {}:{line}:{column}. For an ambiguous name, pass its usage position.\n{}",
-                            relative_text(&anchor), render_locations(ctx, &result, limit, false),
-                        )));
+        let deadline = tokio::time::Instant::now() + LSP_BUDGET;
+        let discovery = tokio::time::timeout_at(deadline, async {
+            for file in files {
+                if let Ok(QueryResult {
+                    data: Data::Symbols(symbols),
+                    ..
+                }) = self.query(ctx, &file.path, Query::Symbols, limit).await
+                {
+                    let mut declarations = Vec::new();
+                    collect_declarations(symbols, &grep.pattern, &file.path, &mut declarations);
+                    if !declarations.is_empty() {
+                        candidates.extend(declarations.into_iter().map(|location| {
+                            let anchor = (location.path.clone(), location.line, location.column);
+                            (location, anchor)
+                        }));
+                        continue;
                     }
-                    Ok(_) => {}
-                    Err(LspError::Cancelled) => return Err(ToolError::Cancelled),
-                    Err(error) => reason = error.to_string(),
+                }
+                incomplete |= file.more_anchors;
+                for (line, column) in file.anchors {
+                    match self
+                        .query(ctx, &file.path, Query::Definition { line, column }, limit)
+                        .await
+                    {
+                        Ok(QueryResult {
+                            data: Data::Locations(locations),
+                            ..
+                        }) => {
+                            for location in locations {
+                                candidates
+                                    .entry(location)
+                                    .or_insert_with(|| (file.path.clone(), line, column));
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(LspError::Cancelled) => return Err(ToolError::Cancelled),
+                        Err(error) => {
+                            incomplete = true;
+                            reason = error.to_string();
+                        }
+                    }
                 }
             }
-            Ok(None)
-        }).await;
-        match resolution {
-            Ok(Ok(Some(output))) => return Ok(output),
-            Ok(Err(error)) => return Err(error),
-            Ok(Ok(None)) => {}
-            Err(_) => reason = LspError::Timeout.to_string(),
+            Ok::<_, ToolError>(())
+        })
+        .await;
+        match discovery {
+            Ok(result) => result?,
+            Err(_) => {
+                incomplete = true;
+                reason = LspError::Timeout.to_string();
+            }
         }
-        text_fallback(ctx, grep, &reason).await
+
+        if candidates.is_empty() {
+            if incomplete {
+                reason.push_str(" The semantic search was incomplete.");
+            }
+            return text_fallback(ctx, grep, &reason).await;
+        }
+        if references && candidates.len() == 1 && !incomplete {
+            let (file, line, column) = candidates.values().next().unwrap();
+            if identifier_at(ctx, file, *line, *column).await?.as_deref() != Some(&grep.pattern) {
+                let result =
+                    render_locations(ctx, candidates.into_keys().collect(), limit, false).await?;
+                return Ok(format!(
+                    "The reference position could not be verified. Pass the symbol's exact position.\n{result}"
+                ));
+            }
+            let result = tokio::time::timeout_at(
+                deadline,
+                self.query(
+                    ctx,
+                    file,
+                    Query::References {
+                        line: *line,
+                        column: *column,
+                    },
+                    limit,
+                ),
+            )
+            .await
+            .unwrap_or(Err(LspError::Timeout));
+            if matches!(result, Err(LspError::Cancelled)) {
+                return Err(ToolError::Cancelled);
+            }
+            let definitions =
+                render_locations(ctx, candidates.into_keys().collect(), limit, false).await?;
+            let references = match result {
+                Ok(QueryResult {
+                    data: Data::Locations(locations),
+                    ..
+                }) => render_locations(ctx, locations, limit, true).await?,
+                Err(error) => text_fallback(ctx, grep, &error.to_string()).await?,
+                Ok(_) => "The language server returned no reference locations.\n".into(),
+            };
+            return Ok(format!("{definitions}\n{references}"));
+        }
+
+        let mut output = String::new();
+        if candidates.len() > 1 {
+            output.push_str("Multiple definitions match. Pass the intended path, line and column to select a binding.\n");
+        }
+        if incomplete {
+            output.push_str(
+                "Semantic search was incomplete. Narrow the path or pass a source position.\n",
+            );
+        }
+        output.push_str(
+            &render_locations(ctx, candidates.into_keys().collect(), limit, false).await?,
+        );
+        Ok(output)
     }
+}
+
+struct SymbolFile {
+    path: PathBuf,
+    anchors: Vec<(u32, u32)>,
+    more_anchors: bool,
+}
+
+fn collect_declarations(
+    symbols: Vec<Symbol>,
+    name: &str,
+    path: &Path,
+    locations: &mut Vec<Location>,
+) {
+    for symbol in symbols {
+        let matches = symbol.name == name
+            || (Language::for_path(path) == Some(Language::Swift)
+                && symbol
+                    .name
+                    .split_once('(')
+                    .is_some_and(|(base, _)| base == name));
+        if matches && !symbol.location.external && symbol.location.path == path {
+            locations.push(symbol.location);
+        }
+        collect_declarations(symbol.children, name, path, locations);
+    }
+}
+
+async fn identifier_at(
+    ctx: &ToolContext,
+    file: &Path,
+    line: u32,
+    column: u32,
+) -> Result<Option<String>, ToolError> {
+    let source = documents::read(ctx.workspace.root(), file)
+        .await
+        .map_err(failure)?;
+    let position = documents::from_model(&source, line, column, "utf-8").map_err(failure)?;
+    let text = source
+        .split('\n')
+        .nth(position.line as usize)
+        .unwrap_or_default();
+    Ok(IDENTIFIER
+        .find_iter(text)
+        .find(|m| m.range().contains(&(position.character as usize)))
+        .map(|m| m.as_str().to_owned()))
 }
 
 async fn text_fallback(
@@ -326,84 +537,4 @@ async fn text_fallback(
     Ok(format!(
         "{reason}\nText matches for {label} (unverified symbol bindings):\n{output}"
     ))
-}
-
-fn render_locations(
-    ctx: &ToolContext,
-    result: &QueryResult,
-    limit: usize,
-    references: bool,
-) -> String {
-    let Data::Locations(locations) = &result.data else {
-        return String::new();
-    };
-    let mut output = if references {
-        "LSP references:\n"
-    } else {
-        "LSP definitions:\n"
-    }
-    .to_owned();
-    if locations.is_empty() {
-        output.push_str(
-            "No references reported. Results may be incomplete while the server is indexing.\n",
-        );
-    }
-    for location in locations.iter().take(limit) {
-        let path = ctx.workspace.relative(&location.path);
-        let suffix = if location.external {
-            " (external; UTF-16 columns)"
-        } else {
-            ""
-        };
-        let _ = writeln!(
-            output,
-            "{}:{}:{}{}",
-            relative_text(&path),
-            location.line,
-            location.column,
-            suffix
-        );
-    }
-    if result.truncated {
-        let _ = writeln!(output, "… {} more not shown.", locations.len() - limit);
-    }
-    output
-}
-
-fn render_symbols(output: &mut String, symbols: &[Symbol], workspace: &Path, depth: usize) {
-    for symbol in symbols {
-        let path = crate::paths::strip_workspace(workspace, &symbol.location.path)
-            .unwrap_or_else(|| symbol.location.path.clone());
-        let _ = writeln!(
-            output,
-            "{:indent$}{} [{}] {}:{}:{}",
-            "",
-            symbol.name,
-            kind_name(symbol.kind),
-            relative_text(&path),
-            symbol.location.line,
-            symbol.location.column,
-            indent = depth * 2
-        );
-        render_symbols(output, &symbol.children, workspace, depth + 1);
-    }
-}
-
-fn kind_name(kind: u32) -> &'static str {
-    match kind {
-        2 => "module",
-        5 => "class",
-        6 => "method",
-        8 => "field",
-        9 => "constructor",
-        10 => "enum",
-        11 => "trait",
-        12 => "function",
-        13 => "variable",
-        14 => "constant",
-        22 => "enum member",
-        23 => "struct",
-        24 => "event",
-        _ => "symbol",
-    }
 }

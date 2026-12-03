@@ -12,7 +12,7 @@ mod framing;
 mod manager;
 pub(crate) mod server;
 
-pub(crate) use client::{Action, Data, Query, QueryResult, RenameTarget, Symbol};
+pub(crate) use client::{Action, Data, Location, Query, QueryResult, RenameTarget, Symbol};
 pub(crate) use manager::Lsp;
 #[cfg(test)]
 pub(crate) use server::ServerCommand;

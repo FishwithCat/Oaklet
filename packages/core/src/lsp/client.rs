@@ -33,7 +33,7 @@ use super::{Language, LspError, Result, documents, framing, server::ServerComman
 use crate::shell_env::ApplyEnvironment;
 use crate::tools::Cancel;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Location {
     pub path: PathBuf,
     pub line: u32,
@@ -690,7 +690,7 @@ impl Session {
                 .is_none_or(|tail| tail.starts_with(identifier_char))
         {
             return Err(LspError::Invalid(format!(
-                "Expected the first character of {name:?} at the rename position. Use explore_context with the declaration file path for its exact position."
+                "Expected the first character of {name:?} at the rename position. Use explore_context with the symbol name and declaration file path for its exact position."
             )));
         }
         Ok(())

@@ -393,12 +393,19 @@ suspected syntax errors in those languages after writing. `structural_search`
 finds `invoke(...)` calls in JavaScript or TypeScript and functions marked
 with `#[tauri::command]` or `#[test]` in Rust.
 
-`explore_context` uses the configured language server to look up exact
-identifiers, list symbols in a file, and resolve definitions and references
-from source positions. Positions use 1-based lines and Unicode character
-columns. The tool falls back to labeled text matches or a file outline
-when semantic lookup is unavailable. Set `mode` to `content`, `files`, or
-`count` to search with a regular expression.
+`explore_context` uses the configured language server to find definitions
+by exact name and list symbols in a file. To find references, pass an exact
+`query` with `references: true` and a declaration path if known. When
+several definitions match, use the intended path, line, and column from
+the candidates to select a binding. Positions use 1-based lines and
+Unicode character columns. A query supplied with a position verifies the
+identifier there.
+
+Locations are grouped by file with short excerpts and omission counts.
+The default preview shows up to 12 locations, spread across files. The
+tool falls back to labeled text matches or a file outline when semantic
+lookup is unavailable. Set `mode` to `content`, `files`, or `count` for
+an explicit text search using a regular expression.
 
 With `rust-analyzer`, `typescript-language-server`, `pyright-langserver`,
 `gopls`, or `sourcekit-lsp` on `PATH`, Oaklet also exposes `code_rename` and

@@ -135,7 +135,7 @@ impl Tool for CodeTool {
     fn guidance(&self) -> &'static str {
         match self.name {
             "code_rename" => {
-                "Prefer code_rename for renaming a symbol and its bound references. If the name is ambiguous, use explore_context with the declaration file path to find the intended declaration and retry with its position. If semantic tooling is unavailable, locate the affected declarations and users with source tools and edit the verified references."
+                "Prefer code_rename for renaming a symbol and its bound references. If the name is ambiguous, use explore_context with the symbol name and declaration file path to find the intended declaration and retry with its position. If semantic tooling is unavailable, locate the affected declarations and users with source tools and edit the verified references."
             }
             "code_action" => {
                 "Discover refactors with code_action at the relevant declaration, call site, or source selection. Choose an action that matches the requested scope and apply its exact title using the same range and kind filter. Available actions vary by server. If the server has no suitable action, inspect the source and use file edits."
@@ -575,7 +575,12 @@ mod tests {
         let Some((lsp, ctx, root, _owner)) = fixture("explore-context") else {
             return;
         };
-        std::fs::write(root.join("src/call.rs"), "fn run() { old_name(); }\n").unwrap();
+        std::fs::write(
+            root.join("src/call.rs"),
+            "fn run() { old_name(); old_name(); }\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("src/extra.rs"), "fn run() { old_name(); }\n").unwrap();
         let registry = ToolRegistry::new_with_lsp(Some(lsp));
         for name in ["grep", "code_symbols", "code_definition", "code_references"] {
             assert!(registry.get(name).is_none(), "{name}");
@@ -585,8 +590,16 @@ mod tests {
             .execute(&ctx, &Allow, "explore_context", "definition", query.clone())
             .await;
         assert!(definition.ok, "{}", definition.output);
-        assert!(definition.output.contains("LSP definitions:\nsrc/lib.rs:"));
-        assert!(definition.output.contains("Resolved from src/call.rs:1:12"));
+        assert!(
+            definition
+                .output
+                .contains("LSP definitions: 1 in 1 file(s).")
+        );
+        assert!(
+            definition
+                .output
+                .contains("src/lib.rs (1):\n  1:4 | fn old_name() {}")
+        );
 
         let references = registry
             .execute(
@@ -594,12 +607,67 @@ mod tests {
                 &Allow,
                 "explore_context",
                 "references",
-                json!({"path": "src/lib.rs", "line": 1, "column": 4, "references": true}),
+                json!({"query": "old_name", "path": "src/lib.rs", "references": true, "limit": 2}),
             )
             .await;
         assert!(references.ok, "{}", references.output);
-        assert!(references.output.contains("LSP references:"));
-        assert!(references.output.contains("src/call.rs:1:12"));
+        assert!(
+            references
+                .output
+                .contains("LSP definitions: 1 in 1 file(s).")
+        );
+        assert!(
+            references
+                .output
+                .contains("LSP references: 4 in 3 file(s).")
+        );
+        assert!(
+            references
+                .output
+                .contains("src/call.rs (2):\n  1:12 | fn run()")
+        );
+        assert!(
+            references
+                .output
+                .contains("src/extra.rs (1):\n  1:12 | fn run()")
+        );
+        assert!(
+            references
+                .output
+                .contains("Showing 2 of 4 across 2 of 3 file(s).")
+        );
+
+        let positioned = registry
+            .execute(
+                &ctx,
+                &Allow,
+                "explore_context",
+                "position",
+                json!({"query": "old_name", "path": "src/lib.rs", "line": 1, "column": 4, "references": true}),
+            )
+            .await;
+        assert!(positioned.ok, "{}", positioned.output);
+        assert!(
+            positioned
+                .output
+                .contains("LSP references: 4 in 3 file(s).")
+        );
+
+        let mismatch = registry
+            .execute(
+                &ctx,
+                &Allow,
+                "explore_context",
+                "mismatch",
+                json!({"query": "caller", "path": "src/lib.rs", "line": 1, "column": 4, "references": true}),
+            )
+            .await;
+        assert!(!mismatch.ok);
+        assert!(
+            mismatch
+                .output
+                .contains("Expected \"caller\" at src/lib.rs:1:4")
+        );
 
         let mut text_query = query;
         text_query["mode"] = json!("files");
@@ -608,6 +676,26 @@ mod tests {
             .await;
         assert!(matches.ok, "{}", matches.output);
         assert_eq!(matches.output, "1 file(s) match:\nsrc/call.rs");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn explore_shows_distinct_declarations_before_expanding_ambiguous_references() {
+        let Some((lsp, ctx, root, _owner)) = fixture("explore-ambiguous") else {
+            return;
+        };
+        std::fs::write(root.join("src/a.rs"), "struct Shared;\n").unwrap();
+        std::fs::write(root.join("src/b.rs"), "enum Shared {}\n").unwrap();
+        let tool = ExploreContext(Some(lsp));
+        let output = tool
+            .execute(&ctx, json!({"query": "Shared", "references": true}))
+            .await
+            .unwrap()
+            .text;
+        assert!(output.contains("Multiple definitions match."));
+        assert!(output.contains("src/a.rs (1):\n  1:8 | struct Shared;"));
+        assert!(output.contains("src/b.rs (1):\n  1:6 | enum Shared {}"));
+        assert!(!output.contains("LSP references:"));
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -621,14 +709,23 @@ mod tests {
         .unwrap();
         let tool = ExploreContext(None);
         for args in [
-            json!({"query": "old_name"}),
-            json!({"path": "source.ts", "line": 1, "column": 6, "references": true}),
+            json!({"query": "old_name", "references": true}),
+            json!({"query": "old_name", "path": "source.ts", "line": 1, "column": 6, "references": true}),
         ] {
             let output = tool.execute(&ctx, args).await.unwrap().text;
             assert!(output.contains("unverified symbol bindings"));
             assert!(output.contains("const old_name = 1"));
             assert!(!output.contains("old_name_backup"));
         }
+        let regex = tool
+            .execute(&ctx, json!({"query": "old_name.*"}))
+            .await
+            .unwrap_err();
+        assert!(
+            regex
+                .to_string()
+                .contains("set mode for text and regular expressions")
+        );
         let outline = tool
             .execute(&ctx, json!({"path": "source.ts"}))
             .await
