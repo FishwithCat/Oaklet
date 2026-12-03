@@ -40,6 +40,7 @@ pub(super) async fn request(
     overflow_retried: &mut bool,
 ) -> Result<Next, String> {
     let mut attempt = 0;
+    let mut signatures_repaired = false;
     loop {
         match stream_step(ctx, client, config, tools, messages, cancel).await {
             Ok((content, reasoning, calls, usage)) => {
@@ -76,6 +77,17 @@ pub(super) async fn request(
                         ));
                     }
                     Err(force_err) => return Err(force_err),
+                }
+            }
+            Err(err) if err.is_thought_signature_rejection() && !signatures_repaired => {
+                signatures_repaired = true;
+                let filled =
+                    crate::context::fill_missing_thought_signatures(messages.as_mut_slice());
+                crate::log::key(format_args!(
+                    "[oaklet] placeholder signatures added to {filled} replayed tool calls"
+                ));
+                if filled == 0 {
+                    return Err(err.to_string());
                 }
             }
             Err(err) => return Err(err.to_string()),

@@ -87,14 +87,18 @@ pub(super) fn assistant_message(content: &str, reasoning: &str, calls: &[ToolCal
         let calls: Vec<Value> = calls
             .iter()
             .map(|call| {
-                json!({
+                let mut entry = json!({
                     "id": call.id,
                     "type": "function",
                     "function": {
                         "name": call.name,
                         "arguments": call.arguments,
                     },
-                })
+                });
+                if let Some(extra) = &call.extra_content {
+                    entry["extra_content"] = extra.clone();
+                }
+                entry
             })
             .collect();
         message["tool_calls"] = json!(calls);
@@ -505,6 +509,7 @@ mod tests {
             id: "call_1".into(),
             name: "read_file".into(),
             arguments: "{\"path\":\"a\"}".into(),
+            ..ToolCall::default()
         };
         let message = assistant_message("", "why", &[call]);
         assert_eq!(message["content"], "");

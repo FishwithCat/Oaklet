@@ -93,6 +93,10 @@ impl RequestError {
         }
     }
 
+    pub(super) fn is_thought_signature_rejection(&self) -> bool {
+        self.body.contains("thought_signature")
+    }
+
     /// Whether the run loop should send the same request again. Only failures
     /// before any streamed content are safe to repeat: replaying a partial
     /// reply would duplicate text the user already saw.
@@ -522,8 +526,7 @@ fn apply_sse_line(
 
     if let Some(items) = delta.get("tool_calls").and_then(Value::as_array) {
         for item in items {
-            let index = item.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
-            let call = calls.entry(index).or_default();
+            let call = calls.entry(tool_call_index(item, calls)).or_default();
             if let Some(id) = item.get("id").and_then(Value::as_str)
                 && !id.is_empty()
             {
@@ -537,10 +540,31 @@ fn apply_sse_line(
             if let Some(args) = item.pointer("/function/arguments").and_then(Value::as_str) {
                 call.arguments.push_str(args);
             }
+            if let Some(extra) = item.get("extra_content").filter(|extra| !extra.is_null()) {
+                call.extra_content = Some(extra.clone());
+            }
         }
     }
 
     Ok(emitted)
+}
+
+fn tool_call_index(item: &Value, calls: &BTreeMap<usize, ToolCall>) -> usize {
+    if let Some(index) = item.get("index").and_then(Value::as_u64) {
+        return index as usize;
+    }
+    let Some(id) = item
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+    else {
+        return calls.keys().next_back().copied().unwrap_or(0);
+    };
+    calls
+        .iter()
+        .find(|(_, call)| call.id == id)
+        .map(|(index, _)| *index)
+        .unwrap_or_else(|| calls.keys().next_back().map_or(0, |last| last + 1))
 }
 
 /// Read the provider's usage object. OpenAI-compatible servers put it in the
@@ -586,6 +610,7 @@ mod tests {
                 id: "repeated".into(),
                 name: "read_file".into(),
                 arguments: "{}".into(),
+                ..ToolCall::default()
             },
             ToolCall {
                 id: "repeated".into(),
@@ -773,6 +798,82 @@ mod tests {
         assert_eq!(calls[0].id, "call_a");
         assert_eq!(calls[0].name, "read_file");
         assert_eq!(calls[0].arguments, r#"{"path":"src"}"#);
+    }
+
+    #[test]
+    fn keeps_parallel_tool_calls_that_arrive_without_an_index() {
+        let mut content = String::new();
+        let mut reasoning = String::new();
+        let mut calls = BTreeMap::new();
+
+        for chunk in [
+            r#"data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"extra_content":{"google":{"thought_signature":"sig-a"}},"function":{"arguments":"{\"command\":\"ls\"}","name":"run_command"},"id":"call_a","type":"function"}]},"index":0}]}"#,
+            r#"data: {"choices":[{"delta":{"role":"assistant","tool_calls":[{"function":{"arguments":"{\"path\":\"a\"}","name":"read_file"},"id":"call_b","type":"function"}]},"index":0}]}"#,
+        ] {
+            apply_sse_line(chunk, &mut content, &mut reasoning, &mut calls).unwrap();
+        }
+
+        let calls: Vec<ToolCall> = calls.into_values().collect();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].name, "run_command");
+        assert_eq!(calls[0].arguments, r#"{"command":"ls"}"#);
+        assert_eq!(
+            calls[0].extra_content.as_ref().unwrap()["google"]["thought_signature"],
+            "sig-a"
+        );
+        assert_eq!(calls[1].name, "read_file");
+        assert_eq!(calls[1].arguments, r#"{"path":"a"}"#);
+        assert!(calls[1].extra_content.is_none());
+    }
+
+    #[test]
+    fn replays_provider_signatures_attached_to_streamed_tool_calls() {
+        let mut content = String::new();
+        let mut reasoning = String::new();
+        let mut calls = BTreeMap::new();
+
+        apply_sse_line(
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"name":"run_command","arguments":"{}"},"extra_content":{"google":{"thought_signature":"sig-a"}}}]}}]}"#,
+            &mut content,
+            &mut reasoning,
+            &mut calls,
+        )
+        .unwrap();
+        apply_sse_line(
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":1,"id":"call_b","function":{"name":"read_file","arguments":"{}"}}]}}]}"#,
+            &mut content,
+            &mut reasoning,
+            &mut calls,
+        )
+        .unwrap();
+
+        let calls: Vec<ToolCall> = calls.into_values().collect();
+        let assistant = super::super::messages::assistant_message("", "", &calls);
+        let replayed = crate::context::request_messages(&[assistant]);
+        let tool_calls = replayed[0]["tool_calls"].as_array().unwrap();
+        assert_eq!(
+            tool_calls[0]["extra_content"]["google"]["thought_signature"],
+            "sig-a"
+        );
+        assert_eq!(tool_calls[0]["function"]["name"], "run_command");
+        assert!(tool_calls[1].get("extra_content").is_none());
+    }
+
+    #[test]
+    fn recognizes_missing_thought_signature_rejections() {
+        let error = RequestError::response(
+            reqwest::StatusCode::BAD_REQUEST,
+            r#"[{"error":{"code":400,"message":"Function call is missing a thought_signature in functionCall parts.","status":"INVALID_ARGUMENT"}}]"#
+                .into(),
+        );
+        assert!(error.is_thought_signature_rejection());
+        assert!(!error.is_context_overflow());
+
+        let other = RequestError::response(
+            reqwest::StatusCode::BAD_REQUEST,
+            "invalid request: malformed tool arguments".into(),
+        );
+        assert!(!other.is_thought_signature_rejection());
     }
 
     #[test]

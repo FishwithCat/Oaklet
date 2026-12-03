@@ -142,6 +142,38 @@ fn require_reasoning_replay(message: &mut Value) {
     }
 }
 
+pub(crate) const MISSING_SIGNATURE_PLACEHOLDER: &str = "skip_thought_signature_validator";
+
+pub(crate) fn fill_missing_thought_signatures(messages: &mut [Value]) -> usize {
+    let mut filled = 0;
+    for call in messages
+        .iter_mut()
+        .filter_map(|message| message.get_mut("tool_calls"))
+        .filter_map(Value::as_array_mut)
+        .flatten()
+    {
+        let Some(call) = call.as_object_mut() else {
+            continue;
+        };
+        let signed = call
+            .get("extra_content")
+            .and_then(|extra| extra.pointer("/google/thought_signature"))
+            .and_then(Value::as_str)
+            .is_some_and(|signature| !signature.is_empty());
+        if signed {
+            continue;
+        }
+        call.insert(
+            "extra_content".into(),
+            serde_json::json!({
+                "google": { "thought_signature": MISSING_SIGNATURE_PLACEHOLDER }
+            }),
+        );
+        filled += 1;
+    }
+    filled
+}
+
 /// Merge adjacent user messages only at the provider boundary.
 pub(crate) fn request_messages(messages: &[Value]) -> Vec<Value> {
     let mut output: Vec<Value> = Vec::new();
@@ -508,6 +540,40 @@ mod request_budget_tests {
                 .get("oaklet_checkpoint")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn placeholder_signatures_fill_only_unsigned_tool_calls() {
+        let signed = json!({
+            "id":"call_1",
+            "type":"function",
+            "function": {"name":"run_command", "arguments":"{}"},
+            "extra_content": {"google": {"thought_signature": "sig-1"}}
+        });
+        let unsigned = json!({
+            "id":"call_2",
+            "type":"function",
+            "function": {"name":"read_file", "arguments":"{}"}
+        });
+        let assistant = json!({
+            "role":"assistant",
+            "content":"",
+            "tool_calls": [signed, unsigned]
+        });
+        let mut messages = vec![
+            json!({"role":"user", "content":"go"}),
+            assistant,
+            json!({"role":"tool", "tool_call_id":"call_2", "content":"ok"}),
+        ];
+
+        assert_eq!(fill_missing_thought_signatures(&mut messages), 1);
+        let calls = messages[1]["tool_calls"].as_array().unwrap();
+        assert_eq!(calls[0]["extra_content"]["google"]["thought_signature"], "sig-1");
+        assert_eq!(
+            calls[1]["extra_content"]["google"]["thought_signature"],
+            MISSING_SIGNATURE_PLACEHOLDER
+        );
+        assert_eq!(fill_missing_thought_signatures(&mut messages), 0);
     }
 }
 

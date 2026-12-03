@@ -32,6 +32,7 @@ struct ToolCall {
     id: String,
     name: String,
     arguments: String,
+    extra_content: Option<Value>,
 }
 
 /// One turn. The backend already persisted the user message and registered the

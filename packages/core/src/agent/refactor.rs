@@ -125,6 +125,7 @@ pub(super) fn verification(focus: Option<RefactorFocus>, run_id: &str) -> Option
             id: format!("refactor-check-{run_id}"),
             name: "run_command".into(),
             arguments: serde_json::json!({"command":"cargo", "arguments":args}).to_string(),
+            extra_content: None,
         }],
         usage: None,
     })

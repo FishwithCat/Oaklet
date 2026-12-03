@@ -330,11 +330,13 @@ mod tests {
                 id: "c1".into(),
                 name: "read_file".into(),
                 arguments: String::new(),
+                ..ToolCall::default()
             },
             ToolCall {
                 id: "c2".into(),
                 name: "read_file".into(),
                 arguments: String::new(),
+                ..ToolCall::default()
             },
         ];
         let executions: Vec<BoxFuture<'_, (&ToolCall, ToolOutcome, Option<PathBuf>)>> = calls
