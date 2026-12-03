@@ -154,6 +154,7 @@ fn live_runs_override_the_persisted_view() {
         context: None,
         last_usage: None,
         pending: Vec::new(),
+        pending_revision: 0,
         running: true,
         blocked: true,
         compacting: false,
@@ -217,6 +218,7 @@ fn queued_turn(text: &str) -> store::NewUserTurn {
 #[test]
 fn a_steer_joins_the_queue_and_is_claimed_once() {
     let state = busy_state();
+    let mut enqueued_revision = 0;
     let result = state
         .enqueue_input(
             "s1",
@@ -224,23 +226,26 @@ fn a_steer_joins_the_queue_and_is_claimed_once() {
             SendMode::Steer,
             "p1".into(),
             queued_turn("go left"),
-            |pending| {
-                assert_eq!(pending.len(), 1);
-                assert_eq!(pending[0].text, "go left");
+            |view| {
+                assert_eq!(view.pending.len(), 1);
+                assert_eq!(view.pending[0].text, "go left");
+                enqueued_revision = view.pending_revision;
             },
         )
         .unwrap();
     assert!(matches!(
         result,
         Ok(ref session) if session.active_run_id.as_deref() == Some("r1")
+            && session.pending_revision == enqueued_revision
     ));
     assert!(state.has_pending_steer("s1"));
 
     let mut published = 0;
-    let (taken, pending) = state.take_steer_inputs("s1", |items, pending| {
+    let (taken, pending) = state.take_steer_inputs("s1", |items, pending, revision| {
         published = items.len();
         assert_eq!(items[0]["text"], "go left");
         assert!(pending.is_empty());
+        assert!(revision > enqueued_revision);
     });
     assert_eq!(published, 1);
     assert_eq!(taken.len(), 1);
@@ -250,12 +255,13 @@ fn a_steer_joins_the_queue_and_is_claimed_once() {
 
     let view = state.live_view("s1").unwrap();
     assert!(view.pending.is_empty());
+    assert!(view.pending_revision > enqueued_revision);
     assert!(
         view.items
             .iter()
             .any(|item| item["kind"] == "user" && item["text"] == "go left")
     );
-    assert!(state.take_steer_inputs("s1", |_, _| {}).0.is_empty());
+    assert!(state.take_steer_inputs("s1", |_, _, _| {}).0.is_empty());
 }
 
 #[test]
@@ -275,7 +281,7 @@ fn a_queue_mention_waits_for_the_next_turn() {
     assert!(enqueued.is_ok());
 
     assert!(!state.has_pending_steer("s1"));
-    let (taken, pending) = state.take_steer_inputs("s1", |_, _| {});
+    let (taken, pending) = state.take_steer_inputs("s1", |_, _, _| {});
     assert!(taken.is_empty());
     assert_eq!(pending.len(), 1);
 
@@ -360,7 +366,7 @@ fn a_normal_send_waits_as_a_steer_while_compacting() {
             SendMode::Normal,
             "p1".into(),
             queued_turn("after compaction"),
-            |pending| published = pending.iter().map(|row| row.text.clone()).collect(),
+            |view| published = view.pending.iter().map(|row| row.text.clone()).collect(),
         )
         .unwrap();
     let Ok(session) = result else {

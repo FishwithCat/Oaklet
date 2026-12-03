@@ -207,7 +207,7 @@ fn prepare_run(
             (_, None) => store.begin_run(session_id, &run_id, &turn, now)?,
         };
         if edit_seq.is_some() {
-            live.pending.remove(session_id);
+            live.clear_pending(session_id);
             live.notices.remove(session_id);
         }
         if trigger == RunTrigger::Notice {
@@ -228,6 +228,7 @@ fn prepare_run(
             if queue.is_empty() {
                 live.pending.remove(session_id);
             }
+            live.pending_revision += 1;
         }
         // `prior_messages` is the surface before this user turn, read in the
         // same transaction that appended it. Trim an incomplete tool block
@@ -238,12 +239,7 @@ fn prepare_run(
             context::MessageId::Stored(started.start_seq),
         ));
         let mut view = view_from_window(started.window, false);
-        view.pending = super::pending_views(
-            live.pending
-                .get(session_id)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]),
-        );
+        live.sync_pending(&mut view);
         view.running = true;
         view.active_run_id = Some(run_id.clone());
         let view = Arc::new(Mutex::new(view));
@@ -551,10 +547,9 @@ impl RunContext {
 
     /// User messages that joined the turn at this step boundary.
     pub fn take_steer_inputs(&self) -> Vec<super::PendingInput> {
-        let (taken, _) = self
-            .state
-            .chat
-            .take_steer_inputs(&self.session_id, |items, pending| {
+        let (taken, _) = self.state.chat.take_steer_inputs(
+            &self.session_id,
+            |items, pending, pending_revision| {
                 self.emit(
                     "agent:steered",
                     SteeredEvent {
@@ -562,9 +557,11 @@ impl RunContext {
                         run_id: self.run_id.clone(),
                         items: items.to_vec(),
                         pending: pending.to_vec(),
+                        pending_revision,
                     },
                 );
-            });
+            },
+        );
         taken
     }
 
@@ -765,6 +762,7 @@ struct SteeredEvent {
     run_id: String,
     items: Vec<Value>,
     pending: Vec<PendingInputView>,
+    pending_revision: u64,
 }
 
 /// A plain user turn executes normally. `/arch` and plan revisions are

@@ -1,7 +1,7 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   ContextUsage,
-  PendingInput,
+  PendingQueueSnapshot,
   RunUsage,
   SessionView,
 } from "./session-model.ts";
@@ -63,15 +63,12 @@ export type StoppedEvent = {
   runId: string;
   session: SessionView | null;
 };
-export type PendingEvent = {
+export type PendingEvent = PendingQueueSnapshot & {
   sessionId: string;
-  pending: PendingInput[];
 };
-export type SteeredEvent = {
-  sessionId: string;
+export type SteeredEvent = PendingEvent & {
   runId: string;
   items: Item[];
-  pending: PendingInput[];
 };
 
 export type AgentEventHandlers = {

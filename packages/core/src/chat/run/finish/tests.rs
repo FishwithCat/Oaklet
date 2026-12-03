@@ -511,12 +511,14 @@ async fn a_removed_queue_message_never_starts_a_turn() {
     queue_message(&ctx, "/queue keep me");
     let chat = &ctx.state.chat;
     let pending = chat.pending_views("s");
+    let revision = chat.live_view("s").unwrap().pending_revision;
 
     assert!(chat.remove_pending("s", &pending[0].id));
     assert!(!chat.remove_pending("s", &pending[0].id));
     let live = chat.live_view("s").unwrap();
     assert_eq!(live.pending.len(), 1);
     assert_eq!(live.pending[0].id, pending[1].id);
+    assert!(live.pending_revision > revision);
     assert!(chat.remove_pending("s", &pending[1].id));
 
     ctx.finish_done(Vec::new()).await;
@@ -549,6 +551,7 @@ async fn queued_input_survives_write_failures_until_its_own_turn_commits() {
     assert_eq!(store.get_session("s").unwrap().unwrap().turns, 1);
     blocker.execute_batch("ROLLBACK").unwrap();
 
+    let revision = ctx.state.chat.live().pending_revision;
     let next = ctx.prepare_resume("/tmp").unwrap().unwrap();
     assert!(next.ctx.access().planning_only());
     assert_eq!(
@@ -558,6 +561,7 @@ async fn queued_input_survives_write_failures_until_its_own_turn_commits() {
     let view = next.ctx.view.lock().unwrap();
     assert_eq!(view.pending.len(), 1);
     assert_eq!(view.pending[0].text, "second");
+    assert!(view.pending_revision > revision);
     assert_eq!(view.items.last().unwrap()["text"], first);
     assert_eq!(store.get_session("s").unwrap().unwrap().turns, 2);
     drop(view);

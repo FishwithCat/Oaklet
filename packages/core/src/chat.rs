@@ -111,6 +111,7 @@ pub struct SessionView {
     pub items: Vec<Value>,
     /// Messages sent while this session's run was busy, in arrival order.
     pub pending: Vec<PendingInputView>,
+    pub pending_revision: u64,
     /// Seq of the oldest event in this window, or `None` for an empty session.
     pub first_seq: Option<i64>,
     /// Whether older events exist before `first_seq`.
@@ -173,6 +174,8 @@ struct ChatLive {
     notices: HashMap<String, Vec<JobNotice>>,
     /// User messages waiting for a busy session's next step or next turn.
     pending: HashMap<String, Vec<PendingInput>>,
+    /// Orders queue snapshots across events and command responses.
+    pending_revision: u64,
     /// Wakes opened by job notices since the session's last user message.
     wakes: HashMap<String, u32>,
     /// Sessions that must wait for user input before job notices can wake them.
@@ -180,6 +183,24 @@ struct ChatLive {
 }
 
 impl ChatLive {
+    fn clear_pending(&mut self, session_id: &str) {
+        if self
+            .pending
+            .remove(session_id)
+            .is_some_and(|queue| !queue.is_empty())
+        {
+            self.pending_revision += 1;
+        }
+    }
+
+    fn sync_pending(&self, view: &mut SessionView) {
+        view.pending_revision = self.pending_revision;
+        view.pending = self
+            .pending
+            .get(&view.id)
+            .map_or_else(Vec::new, |queue| pending_views(queue));
+    }
+
     fn check_plan_confirmation(
         &self,
         session_id: &str,
@@ -226,14 +247,18 @@ impl ChatLive {
         }
 
         self.paused_job_wakes.insert(session_id.to_string());
-        self.pending.remove(session_id);
         for handle in operations.into_iter().flatten() {
             handle.cancel();
         }
-        run.map(|(id, handle)| {
+        let run_id = run.map(|(id, handle)| {
             handle.cancel.cancel();
             id.clone()
-        })
+        });
+        self.clear_pending(session_id);
+        if let Some(handle) = run_id.as_ref().and_then(|id| self.runs.get(id)) {
+            self.sync_pending(&mut handle.view());
+        }
+        run_id
     }
 
     fn operations(&self) -> impl Iterator<Item = &SessionOperation> {
@@ -371,7 +396,7 @@ impl ChatState {
         emit: F,
     ) -> Result<Result<SessionView, store::NewUserTurn>, String>
     where
-        F: FnOnce(&[PendingInputView]),
+        F: FnOnce(&SessionView),
     {
         let mut live = self.live();
         let run = live
@@ -418,7 +443,7 @@ impl ChatState {
             display,
             created_at: store::now_ms(),
         });
-        let views = pending_views(pending);
+        live.pending_revision += 1;
         // A new user message ends the current chain of job wakes.
         live.wakes.remove(session_id);
         let Some((_, view)) = run else {
@@ -426,14 +451,13 @@ impl ChatState {
                 .store
                 .get_session_window(session_id, None, store::PAGE_EVENTS)?
                 .ok_or_else(|| "This session no longer exists.".to_string())?;
-            let mut view = Self::view_locked(&live, window);
-            view.pending = views;
-            emit(&view.pending);
+            let view = Self::view_locked(&live, window);
+            emit(&view);
             return Ok(Ok(view));
         };
         let mut view = view.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        view.pending = views;
-        emit(&view.pending);
+        live.sync_pending(&mut view);
+        emit(&view);
         Ok(Ok(view.clone()))
     }
 
@@ -449,8 +473,9 @@ impl ChatState {
         if queue.is_empty() {
             live.pending.remove(session_id);
         }
+        live.pending_revision += 1;
         if let Some(run) = live.runs.values().find(|run| run.session_id == session_id) {
-            run.view().pending.retain(|input| input.id != pending_id);
+            live.sync_pending(&mut run.view());
         }
         true
     }
@@ -462,7 +487,7 @@ impl ChatState {
         emit: F,
     ) -> (Vec<PendingInput>, Vec<PendingInputView>)
     where
-        F: FnOnce(&[Value], &[PendingInputView]),
+        F: FnOnce(&[Value], &[PendingInputView], u64),
     {
         let mut live = self.live();
         let view = live
@@ -484,6 +509,10 @@ impl ChatState {
         }
         *queue = remaining;
         let views = pending_views(queue);
+        if taken.is_empty() {
+            return (taken, views);
+        }
+        live.pending_revision += 1;
         let mut items = Vec::new();
         if let Some(view) = view {
             let mut view = view.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -498,12 +527,9 @@ impl ChatState {
                 items.push(item);
             }
             view.pending = views.clone();
+            view.pending_revision = live.pending_revision;
         }
-        if !taken.is_empty() {
-            // Same lock that moved the rows out of the queue publishes them,
-            // so a concurrent enqueue cannot make this event look stale.
-            emit(&items, &views);
-        }
+        emit(&items, &views, live.pending_revision);
         (taken, views)
     }
 
@@ -571,11 +597,7 @@ impl ChatState {
     fn view_locked(live: &ChatLive, window: store::SessionWindow) -> SessionView {
         let compacting = live.compacting.contains_key(&window.id);
         let mut view = view_from_window(window, compacting);
-        view.pending = live
-            .pending
-            .get(&view.id)
-            .map(|queue| pending_views(queue))
-            .unwrap_or_default();
+        live.sync_pending(&mut view);
         view
     }
 

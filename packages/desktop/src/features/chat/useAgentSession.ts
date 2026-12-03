@@ -23,6 +23,7 @@ import {
   applyToolStart,
   mergeWindow,
   prependWindow,
+  preserveNewerPending,
   settleRun,
   toChatTabInfo,
   totalUsage,
@@ -94,8 +95,10 @@ export function useAgentSession({
   }
 
   function putSession(view: SessionView) {
+    const current = sessionsRef.current[view.id];
+    if (current) view = preserveNewerPending(current, view);
     const removals = pendingRemovalsRef.current.get(view.id);
-    // An earlier send or run snapshot can arrive after a removal succeeds.
+    // The withdrawal command only returns whether it removed the input.
     if (removals && view.pending.length > 0) {
       view = { ...view, pending: view.pending.filter((input) => removals.get(input.id) !== "removed") };
     }
@@ -310,14 +313,14 @@ export function useAgentSession({
       onPending: (event) => {
         if (disposed) return;
         updateSession(event.sessionId, (tab) =>
-          applyPending(tab, event.pending),
+          applyPending(tab, event),
         );
       },
       onSteered: (event) => {
         if (disposed) return;
         batch.flush();
         updateSession(event.sessionId, (tab) =>
-          applySteered(tab, event.runId, event.items, event.pending),
+          applySteered(tab, event.runId, event.items, event),
         );
       },
     })

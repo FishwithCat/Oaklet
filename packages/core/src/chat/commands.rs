@@ -183,13 +183,14 @@ pub async fn session_send(
         mode,
         pending_id,
         turn,
-        |pending| {
+        |view| {
             let _ = app.emit_to(
                 window.label(),
                 "agent:pending",
                 PendingEvent {
                     session_id: session_id.clone(),
-                    pending: pending.to_vec(),
+                    pending: view.pending.clone(),
+                    pending_revision: view.pending_revision,
                 },
             );
         },
@@ -379,6 +380,7 @@ pub async fn session_confirm_plan(
 struct PendingEvent {
     session_id: String,
     pending: Vec<PendingInputView>,
+    pending_revision: u64,
 }
 
 async fn verify_confirmation(

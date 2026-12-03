@@ -145,6 +145,8 @@ export type SessionView = {
   items: Item[];
   /** Messages sent while the run was busy, in arrival order. */
   pending: PendingInput[];
+  /** Backend revision of the pending queue snapshot. */
+  pendingRevision: number;
   /** Seq of the oldest event in this window, or null for an empty session. */
   firstSeq: number | null;
   /** Whether events exist before `firstSeq`. */
@@ -157,6 +159,8 @@ export type SessionView = {
   compacting: boolean;
   activeRunId: string | null;
 };
+
+export type PendingQueueSnapshot = Pick<SessionView, "pending" | "pendingRevision">;
 
 export type SessionSummary = {
   id: string;
@@ -225,7 +229,7 @@ export function mergeWindow(
       : current.firstSeq !== null && current.firstSeq < first
         ? current.hasMore
         : incoming.hasMore;
-  return { ...withItems(incoming, items), firstSeq, hasMore };
+  return preserveNewerPending(current, { ...withItems(incoming, items), firstSeq, hasMore });
 }
 
 /** Prepend an older page; returns the same view when it is not older. */
@@ -275,12 +279,19 @@ export function applyContext(
   };
 }
 
-/** Replace the queue a client shows; the backend already accepted its claim. */
+/** Queue snapshots can arrive after a later claim has already updated the tab. */
 export function applyPending(
   tab: SessionView,
-  pending: PendingInput[],
+  { pending, pendingRevision }: PendingQueueSnapshot,
 ): SessionView {
-  return { ...tab, pending };
+  if (pendingRevision < tab.pendingRevision) return tab;
+  return { ...tab, pending, pendingRevision };
+}
+
+export function preserveNewerPending(current: SessionView, incoming: SessionView): SessionView {
+  return current.pendingRevision > incoming.pendingRevision
+    ? applyPending(incoming, current)
+    : incoming;
 }
 
 /** Move claimed messages from the queue into the thread. */
@@ -288,14 +299,13 @@ export function applySteered(
   tab: SessionView,
   runId: string,
   items: Item[],
-  pending: PendingInput[],
+  queue: PendingQueueSnapshot,
 ): SessionView {
-  return {
+  return applyPending({
     ...withItems(tab, [...tab.items, ...items]),
-    pending,
     running: true,
     activeRunId: runId,
-  };
+  }, queue);
 }
 
 /** Apply the authoritative view a successful send returned to the composer. */
@@ -305,6 +315,8 @@ export function applyAcceptedSend(
   session: SessionView,
   queued: boolean,
 ): SessionView {
+  // A claim may already have delivered this send and even started a new run.
+  if (queued && session.pendingRevision < current.pendingRevision) return current;
   // A steer normally joins the current run, but the backend starts a normal
   // run when it has already gone idle. That fresh window is the source of
   // truth, and it is safe to merge because no new tokens exist yet.
@@ -312,8 +324,7 @@ export function applyAcceptedSend(
     return mergeWindow(current, session);
   }
   return {
-    ...current,
-    pending: session.pending,
+    ...applyPending(current, session),
     title: session.title,
     turns: session.turns,
     updatedAt: session.updatedAt,
@@ -337,7 +348,7 @@ export function applyEditedSend(
     item.seq === undefined || (!starting && item.seq >= seq),
   );
   return withItems({
-    ...current,
+    ...applyPending(current, edited),
     firstSeq: authoritative.firstSeq,
     hasMore: authoritative.hasMore,
     title: edited.title,

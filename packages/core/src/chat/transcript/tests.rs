@@ -41,6 +41,7 @@ fn serializes_views_and_items_in_the_frontend_shape() {
         turns: 2,
         items: Vec::new(),
         pending: Vec::new(),
+        pending_revision: 0,
         first_seq: None,
         has_more: false,
         context: None,
@@ -53,6 +54,7 @@ fn serializes_views_and_items_in_the_frontend_shape() {
     let value = serde_json::to_value(&view).unwrap();
     assert_eq!(value["workspace"], "/tmp/ws");
     assert_eq!(value["updatedAt"], 7);
+    assert_eq!(value["pendingRevision"], 0);
     assert_eq!(value["activeRunId"], serde_json::Value::Null);
     assert_eq!(value["context"], serde_json::Value::Null);
     assert_eq!(value["lastUsage"], serde_json::Value::Null);

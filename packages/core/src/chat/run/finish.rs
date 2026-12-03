@@ -271,13 +271,13 @@ impl RunContext {
                     .insert(self.run_id.clone(), (self.window_label.clone(), end));
             }
             if discard_pending {
-                live.pending.remove(&self.session_id);
+                live.clear_pending(&self.session_id);
             }
             live.runs.remove(&self.run_id);
+            live.sync_pending(&mut session);
         }
 
         let mut followup = None;
-        session.pending = self.state.chat.pending_views(&self.session_id);
         if save_error.is_none() && !discard_pending && !session.pending.is_empty() {
             match self.prepare_resume(&session.workspace) {
                 Ok(run) => followup = run,
@@ -305,6 +305,7 @@ impl RunContext {
                     .cloned(),
             );
             session.pending.clone_from(&next.pending);
+            session.pending_revision = next.pending_revision;
             session.active_run_id.clone_from(&next.active_run_id);
             session.turns = next.turns;
             session.updated_at = next.updated_at;

@@ -29,6 +29,7 @@ const session = (overrides = {}) => ({
   turns: 0,
   items: [],
   pending: [],
+  pendingRevision: 0,
   firstSeq: null,
   hasMore: false,
   context: null,
@@ -106,9 +107,10 @@ test("applyContext records the latest gauge and its breakdown", () => {
 
 test("applyPending replaces the queue without touching the transcript", () => {
   const pending = [{ id: "p1", mode: "steer", text: "go left" }];
+  const queue = { pending, pendingRevision: 1 };
   const updated = applyPending(
     session({ items: [{ kind: "assistant", text: "working", streaming: true }] }),
-    pending,
+    queue,
   );
 
   assert.deepEqual(updated.pending, pending);
@@ -117,7 +119,7 @@ test("applyPending replaces the queue without touching the transcript", () => {
 
   const compacting = applyPending(
     session({ running: false, compacting: true }),
-    pending,
+    queue,
   );
   assert.equal(compacting.running, false);
   assert.deepEqual(compacting.pending, pending);
@@ -129,7 +131,7 @@ test("applySteered moves claimed messages to the end of the thread", () => {
     session({ items: [{ kind: "assistant", text: "working", streaming: true }] }),
     "run-1",
     [{ kind: "user", text: "go left" }],
-    pending,
+    { pending, pendingRevision: 2 },
   );
 
   assert.deepEqual(updated.pending, pending);
@@ -154,6 +156,7 @@ test("a queued steer merges the authoritative queue without replacing the stream
     session({
       items: [],
       pending,
+      pendingRevision: 1,
       running: true,
       activeRunId: "run-1",
     }),
@@ -163,6 +166,42 @@ test("a queued steer merges the authoritative queue without replacing the stream
   assert.deepEqual(updated.items, streaming);
   assert.deepEqual(updated.pending, pending);
   assert.equal(updated.activeRunId, "run-1");
+});
+
+test("a delayed enqueue event and send response cannot bring back a delivered steer", () => {
+  const accepted = session({
+    activeRunId: "run-1",
+    pending: [{ id: "p1", mode: "steer", text: "same text" }],
+    pendingRevision: 1,
+  });
+  const delivered = { kind: "user", text: "same text" };
+  const remaining = { id: "p2", mode: "queue", text: "same text" };
+  const current = applySteered(accepted, "run-1", [delivered], {
+    pending: [remaining],
+    pendingRevision: 3,
+  });
+
+  const afterEvent = applyPending(current, accepted);
+  const afterResponse = applyAcceptedSend(afterEvent, "steer", accepted, true);
+  assert.deepEqual(afterResponse.pending, [remaining]);
+  assert.deepEqual(afterResponse.items, [delivered]);
+});
+
+test("a queued send response cannot restore the queue or run after its follow-up starts", () => {
+  const accepted = session({
+    activeRunId: "run-1",
+    pending: [{ id: "p1", mode: "queue", text: "next" }],
+    pendingRevision: 1,
+  });
+  const followUp = session({
+    activeRunId: "run-2",
+    items: [{ kind: "user", seq: 2, text: "next" }],
+    firstSeq: 2,
+    pendingRevision: 2,
+  });
+  const current = mergeWindow(accepted, followUp);
+  assert.equal(applyAcceptedSend(current, "steer", accepted, true), current);
+  assert.deepEqual(mergeWindow(current, accepted).pending, []);
 });
 
 test("a steer that starts a run brings its user turn into the thread", () => {
@@ -187,7 +226,7 @@ test("a message accepted during compaction waits without a run", () => {
   const updated = applyAcceptedSend(
     session({ running: false, compacting: true, turns: 2, firstSeq: 1 }),
     "steer",
-    session({ pending, turns: 2, firstSeq: 1, running: false, compacting: true }),
+    session({ pending, pendingRevision: 1, turns: 2, firstSeq: 1, running: false, compacting: true }),
     true,
   );
 

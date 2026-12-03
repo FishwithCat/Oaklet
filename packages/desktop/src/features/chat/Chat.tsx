@@ -133,7 +133,7 @@ export function Chat({
   const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [scrolled, setScrolled] = useState(false);
-  const chatPaneRef = useRef<HTMLElement>(null);
+  const chatViewportRef = useRef<HTMLDivElement>(null);
   const chatRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<ChatComposerHandle>(null);
   const stickToBottomRef = useRef(true);
@@ -159,7 +159,7 @@ export function Chat({
   activeRef.current = active;
   // Any blank thread is a welcome screen, including a new tab from Command+N.
   const welcome = items.length === 0 && !hasMore;
-  const selection = useSelectionAction({ active: active && !welcome, containerRef: chatPaneRef });
+  const selection = useSelectionAction({ active: active && !welcome, containerRef: chatViewportRef });
 
   function pinToBottom() {
     const element = chatRef.current;
@@ -482,86 +482,87 @@ export function Chat({
         worktrees={worktrees}
       />
 
-      <main className="chat-pane" hidden={!active} ref={chatPaneRef}>
-        <div className="chat" ref={chatRef} onScroll={onScroll} onWheel={onWheel}>
-          {hasMore && (
-            <div className="load-older">
-              <button
-                type="button"
-                disabled={loadingOlder || compacting}
-                onClick={() => void loadEarlier()}
-              >
-                {loadingOlder ? "Loading earlier…" : "Load earlier"}
-              </button>
-              {loadOlderError && (
-                <p className="load-older-error" role="alert">
-                  {loadOlderError}
-                </p>
-              )}
-            </div>
-          )}
-          {items.length === 0 ? (
-            <Welcome />
-          ) : (
-            <ChatThread
-              key={activeTabId}
-              sessionId={activeTabId}
-              items={items}
-              running={running}
-              compacting={compacting}
-              activeRunId={activeRunId}
-              onEditMessage={async (seq, text) => {
-                if (submittingRef.current.has(activeTabId)) {
-                  throw new Error("Wait for the current message to send.");
-                }
-                submittingRef.current.add(activeTabId);
-                try {
-                  await onEditMessage(activeTabId, seq, text);
-                  if (activeTabIdRef.current === activeTabId) {
-                    stickToBottomRef.current = true;
-                    pinToBottom();
-                    composerRef.current?.focus();
+      <main className="chat-pane" hidden={!active}>
+        <div className="chat-viewport" ref={chatViewportRef}>
+          <div className="chat" ref={chatRef} onScroll={onScroll} onWheel={onWheel}>
+            {hasMore && (
+              <div className="load-older">
+                <button
+                  type="button"
+                  disabled={loadingOlder || compacting}
+                  onClick={() => void loadEarlier()}
+                >
+                  {loadingOlder ? "Loading earlier…" : "Load earlier"}
+                </button>
+                {loadOlderError && (
+                  <p className="load-older-error" role="alert">
+                    {loadOlderError}
+                  </p>
+                )}
+              </div>
+            )}
+            {items.length === 0 ? (
+              <Welcome />
+            ) : (
+              <ChatThread
+                key={activeTabId}
+                sessionId={activeTabId}
+                items={items}
+                running={running}
+                compacting={compacting}
+                activeRunId={activeRunId}
+                onEditMessage={async (seq, text) => {
+                  if (submittingRef.current.has(activeTabId)) {
+                    throw new Error("Wait for the current message to send.");
                   }
-                } finally {
-                  submittingRef.current.delete(activeTabId);
+                  submittingRef.current.add(activeTabId);
+                  try {
+                    await onEditMessage(activeTabId, seq, text);
+                    if (activeTabIdRef.current === activeTabId) {
+                      stickToBottomRef.current = true;
+                      pinToBottom();
+                      composerRef.current?.focus();
+                    }
+                  } finally {
+                    submittingRef.current.delete(activeTabId);
+                  }
+                }}
+                onApproval={onApproval}
+                onConfirmPlan={(version) => onConfirmPlan(activeTabId, version)}
+                onRevisePlan={() => composerRef.current?.focus()}
+                onCheckPlanBaseline={(version) => onCheckPlanBaseline(activeTabId, version)}
+                onLoadPlanCompare={(version, viewId) => onLoadPlanCompare(activeTabId, version, viewId)}
+                onOpenFile={onOpenFile}
+              />
+            )}
+          </div>
+          {scrolled && (
+            <button
+              type="button"
+              className="icon-button chat-jump"
+              aria-label="Jump to the previous user message"
+              title="Jump to the previous user message"
+              disabled={loadingOlder}
+              onClick={() => {
+                const element = chatRef.current;
+                if (element && !jumpToPreviousUserMessage(element)) {
+                  void loadEarlier(true);
                 }
               }}
-              onApproval={onApproval}
-              onConfirmPlan={(version) => onConfirmPlan(activeTabId, version)}
-              onRevisePlan={() => composerRef.current?.focus()}
-              onCheckPlanBaseline={(version) => onCheckPlanBaseline(activeTabId, version)}
-              onLoadPlanCompare={(version, viewId) => onLoadPlanCompare(activeTabId, version, viewId)}
-              onOpenFile={onOpenFile}
-            />
+            >
+              <ArrowBigUpDashFilled size={16} aria-hidden="true" />
+            </button>
           )}
         </div>
-        {scrolled && (
-          <button
-            type="button"
-            className="icon-button chat-jump"
-            aria-label="Jump to the previous user message"
-            title="Jump to the previous user message"
-            disabled={loadingOlder}
-            onClick={() => {
-              const element = chatRef.current;
-              if (element && !jumpToPreviousUserMessage(element)) {
-                void loadEarlier(true);
-              }
-            }}
-          >
-            <ArrowBigUpDashFilled size={16} aria-hidden="true" />
-          </button>
+        {active && pending.length > 0 && (
+          <PendingMessages
+            key={activeTabId}
+            sessionId={activeTabId}
+            pending={pending}
+            onRemovePending={onRemovePending}
+          />
         )}
       </main>
-
-      {active && pending.length > 0 && (
-        <PendingMessages
-          key={activeTabId}
-          sessionId={activeTabId}
-          pending={pending}
-          onRemovePending={onRemovePending}
-        />
-      )}
 
       {!welcome && (
         <ChatFind
