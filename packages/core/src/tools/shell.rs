@@ -36,8 +36,8 @@ impl Tool for RunCommand {
         json!({
             "type": "object",
             "properties": {
-                "command": { "type": "string", "description": "Shell command, or executable name or path when arguments is provided." },
-                "arguments": { "type": "array", "items": { "type": "string" }, "description": "Run the executable directly with these arguments. Use an empty array for an executable with no arguments." },
+                "command": { "type": "string", "description": "Executable name or path alone when arguments is present. Omit arguments to provide a complete shell command here." },
+                "arguments": { "type": "array", "items": { "type": "string" }, "description": "Subcommands, flags and operands, each in its own string. Use an empty array to run an executable without arguments." },
                 "run_in_background": { "type": "boolean", "description": "Run in the background and return a job id immediately. Collect output with job_output and stop it with job_kill." }
             },
             "required": ["command"],
@@ -129,9 +129,18 @@ async fn run_command(ctx: &ToolContext, args: Value) -> Result<ToolOutput, ToolE
     #[cfg(unix)]
     process.process_group(0);
 
-    let mut child = process
-        .spawn()
-        .map_err(|error| format!("Could not start command: {error}"))?;
+    let mut child = process.spawn().map_err(|error| {
+        let mut message = format!("Could not start command: {error}");
+        if error.kind() == std::io::ErrorKind::NotFound
+            && args.arguments.is_some()
+            && args.command.trim().contains(char::is_whitespace)
+        {
+            message.push_str(
+                ". Set command to the executable name or path only and put subcommands and flags in arguments.",
+            );
+        }
+        message
+    })?;
     let mut tree = ProcessTree::new(child.id());
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -264,6 +273,23 @@ mod tests {
         both_streams_and_fail, context, detached_hang, exit_with, print_directory, sleep, succeed,
     };
     use crate::tools::{CancelHandle, ToolContext, ToolError, Workspace};
+
+    #[tokio::test]
+    async fn explains_command_and_arguments_when_the_executable_is_not_found() {
+        let (ctx, root, _handle) = context("command-argument-shape");
+        let error = run_command(
+            &ctx,
+            json!({"command": "oaklet-nonexistent-executable test", "arguments": ["test"]}),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("put subcommands and flags in arguments")
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[tokio::test]
     async fn runs_commands_in_the_workspace_and_reports_status() {
