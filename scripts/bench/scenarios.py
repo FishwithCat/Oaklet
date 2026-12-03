@@ -28,6 +28,11 @@ FIXTURES = {
         "behaviors": ["report/tests/behavior.rs", "wire/tests/behavior.rs"],
         "cargo": ["test", "--workspace"],
     },
+    "scale": {
+        "path": FIXTURE_DIR / "scale-lab",
+        "behaviors": ["tests/behavior.rs"],
+        "cargo": ["test"],
+    },
 }
 
 
@@ -181,6 +186,33 @@ def _macro_generated(workspace: Path, _final: str) -> list[str]:
     _need(failures, "accessor!(value_copy)" in text, "the macro was not invoked with value_copy")
     _need(failures, "self.value_copy()" in text, "Counter::read does not call value_copy")
     _need(failures, "get_value" not in text, "get_value still appears in macros.rs")
+    return failures
+
+
+def _scale_rename(workspace: Path, _final: str) -> list[str]:
+    failures: list[str] = []
+    large = _text(workspace, "src/large.rs")
+    lib = _text(workspace, "src/lib.rs")
+    other = _text(workspace, "src/other.rs")
+    uses = "".join(
+        path.read_text() for path in sorted((workspace / "src").glob("uses_*.rs"))
+    )
+    _need(failures, "pub struct Account" in large, "src/large.rs does not define Account")
+    _need(failures, not re.search(r"\bLedger\b", large), "Ledger remains in src/large.rs")
+    _need(failures, "ledger_total" in large, "the stable ledger_total wrapper disappeared")
+    _need(failures, "Account" in lib, "src/lib.rs does not re-export Account")
+    _need(failures, not re.search(r"\bLedger\b", lib), "Ledger remains in src/lib.rs")
+    _need(
+        failures,
+        "Account" in uses and not re.search(r"\bLedger\b", uses),
+        "the uses_* modules were not renamed",
+    )
+    _need(
+        failures,
+        re.search(r"\bstruct Ledger\b", other) is not None,
+        "the unrelated Ledger in src/other.rs was renamed",
+    )
+    _need(failures, "other_total" in other, "other_total disappeared")
     return failures
 
 
@@ -619,6 +651,18 @@ SCENARIOS = [
             "Run `cargo test --workspace` when you are done."
         ),
         "check": _hard_wire_compat,
+    },
+    {
+        "id": "scale-rename",
+        "fixture": "scale",
+        "op": "rename",
+        "trap": "217 references in a 1,200-line module, plus an unrelated same-named type",
+        "prompt": (
+            "Rename the `Ledger` type in `src/large.rs` to `Account` throughout this crate. "
+            "The `Ledger` in `src/other.rs` is unrelated and must stay unchanged. "
+            "Run `cargo test` when you are done."
+        ),
+        "check": _scale_rename,
     },
 ]
 

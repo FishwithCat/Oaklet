@@ -51,6 +51,13 @@ not expected every time:
 | `hard-wire-compat` | rename | field, serialized key and accepted input key are three contracts |
 | `budget-rename-node` | rename | Repeat of `hard-rename-node`, with the same prompt and grading |
 
+One scale scenario runs against a single-crate fixture with a 1,200-line module.
+It is the only case sized to make a text-search or file-read result expensive:
+
+| id | operation | trap |
+| --- | --- | --- |
+| `scale-rename` | rename | 217 references in a 1,200-line module, plus an unrelated same-named type |
+
 `budget-rename-node` keeps its historical ID. It uses the run's `--max-steps`
 setting, which defaults to 40. Earlier reports for this ID used a four-turn cap
 and a prompt that mentioned the turn budget.
