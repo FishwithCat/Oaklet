@@ -15,7 +15,8 @@ use super::{
 
 const MAX_SYMBOLS: usize = 200;
 const TIMEOUT: Duration = Duration::from_secs(10);
-const TRUNCATED: &str = "\n[Outline truncated. Use grep or read_file for other symbols.]";
+const TRUNCATED: &str =
+    "\n[Outline truncated. Use explore_context or read_file for other symbols.]";
 
 pub(super) struct FileOutline;
 

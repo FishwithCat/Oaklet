@@ -69,12 +69,17 @@ impl Lsp {
     }
 
     pub(crate) fn available(&self) -> bool {
+        Language::ALL
+            .into_iter()
+            .any(|language| self.available_for(language))
+    }
+
+    pub(crate) fn available_for(&self, language: Language) -> bool {
         !self.disabled
-            && Language::ALL.into_iter().any(|language| {
-                self.command(language)
-                    .and_then(ServerCommand::resolve)
-                    .is_some()
-            })
+            && self
+                .command(language)
+                .and_then(ServerCommand::resolve)
+                .is_some()
     }
 
     pub(crate) fn server_statuses(&self) -> Vec<ServerStatus> {

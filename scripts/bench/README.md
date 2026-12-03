@@ -93,7 +93,7 @@ The Rust Docker worker reuses the production registry, schemas, guidance and
 system prompt. With --lsp, the benchmark uses the scenario's declared operation
 to select one semantic tool for rename, inline, or supported function extraction.
 The first model request for these scenarios offers that tool and read_file.
-Rename also offers code_symbols until the first successful lookup, and a second
+Rename also offers explore_context until the first successful lookup, and a second
 turn spent locating a declaration leaves the following turn scoped to code_rename.
 Other operations narrow to the semantic tool after a first turn without an edit.
 After the tool applies edits, the runner executes the exact Cargo

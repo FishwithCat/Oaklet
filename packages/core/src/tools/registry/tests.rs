@@ -237,7 +237,7 @@ fn projects_every_tool_once() {
             "apply_patch",
             "list_dir",
             "glob",
-            "grep",
+            "explore_context",
             "structural_search",
             "run_command",
             "job_list",
@@ -280,7 +280,7 @@ fn only_read_only_tools_are_concurrency_safe() {
     assert!(registry.is_concurrency_safe("read_image"));
     assert!(registry.is_concurrency_safe("list_dir"));
     assert!(registry.is_concurrency_safe("glob"));
-    assert!(registry.is_concurrency_safe("grep"));
+    assert!(registry.is_concurrency_safe("explore_context"));
     assert!(registry.is_concurrency_safe("job_list"));
     for name in [
         "write_file",
@@ -320,7 +320,7 @@ async fn planning_gate_hides_writes_and_never_opens_them() {
         "read_image",
         "list_dir",
         "glob",
-        "grep",
+        "explore_context",
     ] {
         assert!(names.iter().any(|name| name == allowed), "{allowed}");
     }

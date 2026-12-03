@@ -28,8 +28,9 @@ impl ToolRegistry {
         config: &crate::AppConfig,
         cancel: &Cancel,
     ) -> Self {
-        let mut registry = Self::new();
-        code::register(&mut registry, app.state::<crate::SharedState>().lsp.clone());
+        let lsp = app.state::<crate::SharedState>().lsp.clone();
+        let mut registry = Self::new_with_lsp(Some(lsp.clone()));
+        code::register(&mut registry, lsp);
         let workspace = PathBuf::from(&config.workspace);
         let home = app.path().home_dir().ok();
         let catalog = tauri::async_runtime::spawn_blocking(move || {
@@ -90,6 +91,10 @@ impl ToolRegistry {
     }
 
     pub fn new() -> Self {
+        Self::new_with_lsp(None)
+    }
+
+    pub(crate) fn new_with_lsp(lsp: Option<Arc<crate::lsp::Lsp>>) -> Self {
         Self {
             tools: vec![
                 Box::new(plan::AssessChange),
@@ -102,7 +107,7 @@ impl ToolRegistry {
                 Box::new(patch::ApplyPatch),
                 Box::new(fs::ListDir),
                 Box::new(search::Glob),
-                Box::new(search::Grep),
+                Box::new(code::ExploreContext(lsp)),
                 Box::new(structure::StructuralSearch),
                 Box::new(shell::RunCommand),
                 Box::new(jobs::JobList),

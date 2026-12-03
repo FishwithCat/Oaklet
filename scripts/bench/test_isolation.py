@@ -64,7 +64,7 @@ class ProbeTests(unittest.TestCase):
             probe.converse({"semanticTool": "code_rename"}, "", worker)
 
     def test_symbol_lookup_keeps_the_next_turn_focused_on_rename(self):
-        names = ("read_file", "code_rename", "code_symbols", "run_command")
+        names = ("read_file", "code_rename", "explore_context", "run_command")
         ready = {"system": "", "semanticTool": "code_rename",
                  "tools": [{"function": {"name": name}} for name in names]}
         worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
@@ -76,22 +76,22 @@ class ProbeTests(unittest.TestCase):
         ))
         responses = [{"choices": [{"message": {"tool_calls": [
             {"id": name, "function": {"name": name, "arguments": "{}"}}
-        ]}}]} for name in ("read_file", "code_symbols", "code_rename")]
+        ]}}]} for name in ("read_file", "explore_context", "code_rename")]
         responses.append({"choices": [{"message": {"content": "Done"}}]})
         spec = {"model": "scripted", "prompt": "", "maxSteps": 5, "semanticTool": "code_rename",
                 "verificationArgs": ["test"]}
         with patch.object(probe, "model_turn", side_effect=responses) as model:
             result = probe.converse(spec, "", worker)
         offered = [{tool["function"]["name"] for tool in call.args[3]} for call in model.call_args_list]
-        self.assertEqual(offered, [set(names) - {"run_command"}, {"code_rename", "code_symbols"},
+        self.assertEqual(offered, [set(names) - {"run_command"}, {"code_rename", "explore_context"},
                                    {"code_rename"}, set(names)])
         self.assertEqual([step["tool"] for step in result["steps"]],
-                         ["read_file", "code_symbols", "code_rename", "run_command"])
+                         ["read_file", "explore_context", "code_rename", "run_command"])
         self.assertEqual(result["steps"][-1]["source"], "verification")
         self.assertTrue(all(step["ok"] for step in result["steps"]))
 
     def test_located_rename_gets_only_one_retry_after_unavailable_calls(self):
-        names = ("code_symbols", "read_file", "code_rename", "grep")
+        names = ("explore_context", "read_file", "code_rename", "glob")
         ready = {"system": "", "semanticTool": "code_rename",
                  "tools": [{"function": {"name": name}} for name in names]}
         worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
@@ -100,7 +100,7 @@ class ProbeTests(unittest.TestCase):
         ))
         responses = [{"choices": [{"message": {"tool_calls": [
             {"id": name, "function": {"name": name, "arguments": "{}"}} for name in batch
-        ]}}]} for batch in (["code_symbols"], ["list_dir", "grep"], ["read_file"])]
+        ]}}]} for batch in (["explore_context"], ["list_dir", "glob"], ["read_file"])]
         responses.append({"choices": [{"message": {"content": "Done"}}]})
         with patch.object(probe, "model_turn", side_effect=responses) as model:
             result = probe.converse({"model": "scripted", "prompt": "", "maxSteps": 4, "semanticTool": "code_rename"}, "", worker)
@@ -327,7 +327,7 @@ class IsolationTest(unittest.TestCase):
                 replies = [message["content"] for message in body["messages"] if message["role"] == "tool"]
                 self.assertFalse(any(marker in reply for reply in replies))
                 if not replies:
-                    self.assertEqual(available, {"code_rename", "code_symbols", "read_file"})
+                    self.assertEqual(available, {"code_rename", "explore_context", "read_file"})
                     return "code_rename", {"path": "core/src/ticket.rs", "symbol": "Ticket", "new_name": "Case"}
                 if seen[-1] == "code_rename":
                     self.assertIn("run_command", available)

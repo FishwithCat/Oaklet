@@ -690,7 +690,7 @@ impl Session {
                 .is_none_or(|tail| tail.starts_with(identifier_char))
         {
             return Err(LspError::Invalid(format!(
-                "Expected the first character of {name:?} at the rename position. Use code_symbols for its exact declaration position."
+                "Expected the first character of {name:?} at the rename position. Use explore_context with the declaration file path for its exact position."
             )));
         }
         Ok(())

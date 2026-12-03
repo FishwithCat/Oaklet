@@ -382,7 +382,7 @@ Adding a tool does not touch the agent loop or the chat UI.
 ### Built-in tools
 
 The registry includes `read_file`, `file_outline`, `read_image`, `write_file`,
-`edit_file`, `apply_patch`, `list_dir`, `glob`, `grep`, `structural_search`,
+`edit_file`, `apply_patch`, `list_dir`, `glob`, `explore_context`, `structural_search`,
 `run_command`, `job_list`, `job_output`, `job_kill`, `web_fetch`, and
 `likec4_mcp`. Depending on configuration and session state, it also exposes
 `skill`, external MCP tools, `web_search`, and `history_read`.
@@ -393,15 +393,20 @@ suspected syntax errors in those languages after writing. `structural_search`
 finds `invoke(...)` calls in JavaScript or TypeScript and functions marked
 with `#[tauri::command]` or `#[test]` in Rust.
 
+`explore_context` uses the configured language server to look up exact
+identifiers, list symbols in a file, and resolve definitions and references
+from source positions. Positions use 1-based lines and Unicode character
+columns. The tool falls back to labeled text matches or a file outline
+when semantic lookup is unavailable. Set `mode` to `content`, `files`, or
+`count` to search with a regular expression.
+
 With `rust-analyzer`, `typescript-language-server`, `pyright-langserver`,
-`gopls`, or `sourcekit-lsp` on `PATH`, Oaklet also exposes `code_symbols`,
-`code_definition`, `code_references`, `code_rename`, and `code_action`. Read
-tools resolve symbols through the language server. Rename and code actions
-apply workspace edits through the same atomic writer and diff cards as
-`edit_file`. Code actions depend on the server and source selection. Oaklet can
-use its regular inspection and editing tools when a server lacks a suitable
-action, and verify the result with the affected projects' checks. Set
-`OAKLET_LSP=0` to disable the semantic tools.
+`gopls`, or `sourcekit-lsp` on `PATH`, Oaklet also exposes `code_rename` and
+`code_action`. They apply workspace edits through the same atomic writer
+and diff cards as `edit_file`. Code actions depend on the server and
+source selection. Oaklet can use its regular inspection and editing tools
+when a server lacks a suitable action, and verify the result with the
+affected projects' checks. Set `OAKLET_LSP=0` to disable language servers.
 
 JavaScript and TypeScript share `typescript-language-server`, which needs a
 TypeScript installation that provides `tsserver.js` (such as TypeScript 6).
@@ -641,7 +646,7 @@ user text that quotes a checkpoint marker.
 
 A run has no fixed step limit. Three cheaper controls bound the cost: every
 potentially slow tool call has its own timeout (`run_command` 120 seconds, MCP
-60, `web_search` 20, `web_fetch` 30, `grep`/`glob` 30), repeating one identical
+60, `web_search` 20, `web_fetch` and `glob` 30, `explore_context` 125), repeating one identical
 call earns an advisory reminder at the third, fifth, and eighth try, and
 **Stop** cancels the model request, a foreground command, a pending approval,
 or a wait on a background job. The background job itself keeps running. A job

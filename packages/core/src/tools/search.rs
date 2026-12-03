@@ -1,4 +1,4 @@
-//! Workspace discovery: `glob` for file paths and `grep` for file contents.
+//! Workspace discovery by file path and file contents.
 //!
 //! Both walk with the `ignore` crate, so the same `.gitignore`/`.ignore` rules
 //! that hide files from the user also hide them from the model. Results are
@@ -206,91 +206,29 @@ fn glob(workspace: &Workspace, cancel: &super::Cancel, args: Value) -> Result<St
     Ok(lines.join("\n"))
 }
 
-pub struct Grep;
-
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum GrepMode {
+pub(super) enum GrepMode {
     #[default]
     Content,
     Files,
     Count,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GrepArgs {
-    pattern: String,
-    path: Option<String>,
-    include: Option<String>,
-    #[serde(default)]
-    mode: GrepMode,
+pub(super) struct GrepArgs {
+    pub pattern: String,
+    pub path: Option<String>,
+    pub include: Option<String>,
+    pub mode: GrepMode,
+    pub whole_identifier: bool,
 }
 
-impl Tool for Grep {
-    fn name(&self) -> &str {
-        "grep"
-    }
-
-    fn access(&self) -> ToolAccess {
-        ToolAccess::ReadOnly
-    }
-
-    fn description(&self) -> &'static str {
-        "Search file contents with a Rust regular expression, honoring .gitignore and .ignore. Modes: \"content\" returns matching lines (up to 250, at most 20 per file), \"files\" returns matching file paths (up to 100), and \"count\" returns the match count per file (up to 100 files)."
-    }
-
-    fn parameters(&self) -> Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "pattern": { "type": "string", "description": "Regular expression to search for." },
-                "path": { "type": "string", "description": "File or directory to search. Defaults to the workspace root." },
-                "include": { "type": "string", "description": "One glob filter for which files to search, such as \"*.rs\" or \"*.{ts,tsx}\"." },
-                "mode": {
-                    "type": "string",
-                    "enum": ["content", "files", "count"],
-                    "description": "Output mode: \"content\" (matching lines, default), \"files\" (unique matching paths), or \"count\" (matching lines per file)."
-                }
-            },
-            "required": ["pattern"],
-            "additionalProperties": false
-        })
-    }
-
-    fn guidance(&self) -> &'static str {
-        "Use grep to locate symbols, call sites, and error text; it searches recursively and respects .gitignore. Prefer it over run_command with rg/grep. For a broad search where you only need to know which files are involved, pass mode: \"files\" (e.g. {\"pattern\": \"fn main\", \"mode\": \"files\"}); use mode: \"count\" to see where matches cluster, then narrow with include or path."
-    }
-
-    fn summary(&self, args: &Value) -> String {
-        args.get("pattern")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string()
-    }
-
-    fn is_concurrency_safe(&self) -> bool {
-        true
-    }
-
-    fn timeout(&self) -> Option<Duration> {
-        Some(SEARCH_TIMEOUT)
-    }
-
-    fn execute<'a>(
-        &'a self,
-        ctx: &'a ToolContext,
-        args: Value,
-    ) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
-        let workspace = ctx.workspace.clone();
-        let cancel = ctx.cancel.clone();
-        Box::pin(async move {
-            match tokio::task::spawn_blocking(move || grep(&workspace, &cancel, args)).await {
-                Ok(result) => result.map(ToolOutput::text),
-                Err(error) => Err(ToolError::Failed(format!("Grep task failed: {error}"))),
-            }
-        })
-    }
+pub(super) async fn grep(ctx: &ToolContext, args: GrepArgs) -> Result<String, ToolError> {
+    let workspace = ctx.workspace.clone();
+    let cancel = ctx.cancel.clone();
+    tokio::task::spawn_blocking(move || grep_blocking(&workspace, &cancel, args))
+        .await
+        .map_err(|error| ToolError::Failed(format!("Text search task failed: {error}")))?
 }
 
 struct FileHits {
@@ -299,14 +237,25 @@ struct FileHits {
     total: usize,
 }
 
-fn grep(workspace: &Workspace, cancel: &super::Cancel, args: Value) -> Result<String, ToolError> {
-    let args: GrepArgs = parse_args(args)?;
+fn grep_blocking(
+    workspace: &Workspace,
+    cancel: &super::Cancel,
+    args: GrepArgs,
+) -> Result<String, ToolError> {
     if args.pattern.is_empty() {
         return Err(ToolError::InvalidArguments(
             "pattern must not be empty.".into(),
         ));
     }
-    let pattern = Regex::new(&args.pattern)
+    let expression = if args.whole_identifier {
+        format!(
+            r"(?:^|[^\p{{XID_Continue}}$]){}(?:$|[^\p{{XID_Continue}}$])",
+            regex::escape(&args.pattern),
+        )
+    } else {
+        args.pattern.clone()
+    };
+    let pattern = Regex::new(&expression)
         .map_err(|error| ToolError::InvalidArguments(format!("invalid regex: {error}")))?;
     let include = args
         .include
@@ -491,7 +440,8 @@ pub(super) fn scan_text_files(
 mod tests {
     use serde_json::json;
 
-    use super::{Glob, Grep, Tool};
+    use super::{Glob, Tool};
+    use crate::tools::code::ExploreContext;
     use crate::tools::test_support::context;
 
     fn seed(root: &std::path::Path) {
@@ -529,8 +479,11 @@ mod tests {
     async fn grep_reports_lines_and_filters_by_include() {
         let (ctx, root, _handle) = context("grep");
         seed(&root);
-        let output = Grep
-            .execute(&ctx, json!({ "pattern": "alpha", "include": "*.rs" }))
+        let output = ExploreContext(None)
+            .execute(
+                &ctx,
+                json!({ "query": "alpha", "include": "*.rs", "mode": "content" }),
+            )
             .await
             .unwrap();
         assert!(output.text.contains("src/a.rs"));
@@ -546,8 +499,8 @@ mod tests {
         let (ctx, root, _handle) = context("grep-files");
         seed(&root);
         std::fs::write(root.join("src/many.rs"), "alpha\nalpha\nalpha\n").unwrap();
-        let output = Grep
-            .execute(&ctx, json!({ "pattern": "alpha", "mode": "files" }))
+        let output = ExploreContext(None)
+            .execute(&ctx, json!({ "query": "alpha", "mode": "files" }))
             .await
             .unwrap();
         assert!(output.text.starts_with("3 file(s) match:"));
@@ -556,10 +509,10 @@ mod tests {
         assert!(output.text.contains("src/b.ts"));
         assert!(!output.text.contains("ignored/c.rs"));
 
-        let scoped = Grep
+        let scoped = ExploreContext(None)
             .execute(
                 &ctx,
-                json!({ "pattern": "alpha", "mode": "files", "path": "src/a.rs" }),
+                json!({ "query": "alpha", "mode": "files", "path": "src/a.rs" }),
             )
             .await
             .unwrap();
@@ -573,8 +526,8 @@ mod tests {
         let (ctx, root, _handle) = context("grep-count");
         seed(&root);
         std::fs::write(root.join("src/many.rs"), "alpha\nalpha\nalpha\n").unwrap();
-        let output = Grep
-            .execute(&ctx, json!({ "pattern": "alpha", "mode": "count" }))
+        let output = ExploreContext(None)
+            .execute(&ctx, json!({ "query": "alpha", "mode": "count" }))
             .await
             .unwrap();
         assert!(output.text.starts_with("3 file(s) with matches:"));
@@ -593,8 +546,11 @@ mod tests {
         let (ctx, root, _handle) = context("grep-per-file");
         seed(&root);
         std::fs::write(root.join("many.rs"), "alpha\n".repeat(25)).unwrap();
-        let output = Grep
-            .execute(&ctx, json!({ "pattern": "alpha", "path": "many.rs" }))
+        let output = ExploreContext(None)
+            .execute(
+                &ctx,
+                json!({ "query": "alpha", "mode": "content", "path": "many.rs" }),
+            )
             .await
             .unwrap();
         assert!(output.text.starts_with("20 match(es):"));
@@ -611,16 +567,16 @@ mod tests {
     async fn grep_modes_have_distinct_empty_results() {
         let (ctx, root, _handle) = context("grep-empty");
         seed(&root);
-        let content = Grep
-            .execute(&ctx, json!({ "pattern": "zzz" }))
+        let content = ExploreContext(None)
+            .execute(&ctx, json!({ "query": "zzz", "mode": "content" }))
             .await
             .unwrap();
-        let files = Grep
-            .execute(&ctx, json!({ "pattern": "zzz", "mode": "files" }))
+        let files = ExploreContext(None)
+            .execute(&ctx, json!({ "query": "zzz", "mode": "files" }))
             .await
             .unwrap();
-        let count = Grep
-            .execute(&ctx, json!({ "pattern": "zzz", "mode": "count" }))
+        let count = ExploreContext(None)
+            .execute(&ctx, json!({ "query": "zzz", "mode": "count" }))
             .await
             .unwrap();
         assert_eq!(content.text, "No matches for zzz.");
@@ -634,7 +590,8 @@ mod tests {
         let (ctx, root, _handle) = context("grep-mode-error");
         seed(&root);
         assert!(
-            Grep.execute(&ctx, json!({ "pattern": "alpha", "mode": "bogus" }))
+            ExploreContext(None)
+                .execute(&ctx, json!({ "query": "alpha", "mode": "bogus" }))
                 .await
                 .is_err()
         );
@@ -645,7 +602,12 @@ mod tests {
     async fn invalid_patterns_and_outside_paths_are_rejected() {
         let (ctx, root, _handle) = context("search-errors");
         seed(&root);
-        assert!(Grep.execute(&ctx, json!({ "pattern": "(" })).await.is_err());
+        assert!(
+            ExploreContext(None)
+                .execute(&ctx, json!({ "query": "(" }))
+                .await
+                .is_err()
+        );
         assert!(Glob.execute(&ctx, json!({ "pattern": "[" })).await.is_err());
         assert!(
             Glob.execute(&ctx, json!({ "pattern": "*", "path": "../" }))
@@ -663,8 +625,8 @@ mod tests {
         std::fs::write(root.join("a\\b.txt"), "backslash\n").unwrap();
         std::fs::write(root.join("a/b.txt"), "slash nested\n").unwrap();
 
-        let files = Grep
-            .execute(&ctx, json!({ "pattern": "slash", "mode": "files" }))
+        let files = ExploreContext(None)
+            .execute(&ctx, json!({ "query": "slash", "mode": "files" }))
             .await
             .unwrap();
         assert!(files.text.contains("a\\b.txt"));

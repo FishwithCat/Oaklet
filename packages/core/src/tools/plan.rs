@@ -52,7 +52,7 @@ impl Tool for AssessChange {
     }
 
     fn guidance(&self) -> &'static str {
-        "Call assess_change once at the start of an architecture planning turn. It records the intent and impact for the review card, and planning stays read-only either way. Use intent=evaluate for a change under consideration, revise when updating a plan already under review, and question when you only need to answer. Investigate with read_file, list_dir, glob, grep, and likec4_mcp, then validate the draft and present the plan. If the request is ambiguous, use intent=question and ask one short clarifying question. After the user confirms a plan, a new architectural change revealed during implementation must stop writes and open a new review."
+        "Call assess_change once at the start of an architecture planning turn. It records the intent and impact for the review card, and planning stays read-only either way. Use intent=evaluate for a change under consideration, revise when updating a plan already under review, and question when you only need to answer. Investigate with read_file, list_dir, glob, explore_context, and likec4_mcp, then validate the draft and present the plan. If the request is ambiguous, use intent=question and ask one short clarifying question. After the user confirms a plan, a new architectural change revealed during implementation must stop writes and open a new review."
     }
 
     fn access(&self) -> ToolAccess {
@@ -107,7 +107,7 @@ impl Tool for AssessChange {
                     .to_string()
             } else {
                 "Classification recorded. This turn stays read-only: investigate with read_file, \
-                 list_dir, glob, grep, and likec4_mcp, then reply with an ordered implementation \
+                 list_dir, glob, explore_context, and likec4_mcp, then reply with an ordered implementation \
                  plan naming the affected files and views. Do not claim any change was made; \
                  wait for the user to review."
                     .to_string()

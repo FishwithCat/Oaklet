@@ -4,7 +4,10 @@
 //! server and apply the returned `WorkspaceEdit` through the file tools'
 //! diff and atomic-write path.
 
+mod explore;
 mod extract;
+
+pub(super) use explore::ExploreContext;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -18,7 +21,7 @@ use serde_json::{Value, json};
 
 use super::tool::parse_args;
 use super::{Tool, ToolAccess, ToolContext, ToolError, ToolOutput, ToolRegistry};
-use crate::lsp::{Data, Lsp, LspError, Query, QueryResult, RenameTarget, Symbol};
+use crate::lsp::{Lsp, LspError, RenameTarget};
 
 pub(crate) fn register(registry: &mut ToolRegistry, lsp: Arc<Lsp>) {
     register_matching(registry, lsp, |_| true);
@@ -36,13 +39,7 @@ pub(crate) fn register_matching(
     if include(extract.name()) {
         registry.push(Box::new(extract));
     }
-    for name in [
-        "code_symbols",
-        "code_definition",
-        "code_references",
-        "code_rename",
-        "code_action",
-    ] {
+    for name in ["code_rename", "code_action"] {
         if include(name) {
             registry.push(Box::new(CodeTool {
                 name,
@@ -69,7 +66,6 @@ struct Args {
     new_name: Option<String>,
     kind: Option<String>,
     title: Option<String>,
-    limit: Option<usize>,
 }
 
 impl Tool for CodeTool {
@@ -79,15 +75,6 @@ impl Tool for CodeTool {
 
     fn description(&self) -> &'static str {
         match self.name {
-            "code_symbols" => {
-                "List a file's symbols and declaration positions. Use this when you know the file and need the position for a semantic edit. Positions are 1-based lines and 1-based Unicode character columns."
-            }
-            "code_definition" => {
-                "Resolve a name to its declaration through the language server. Use it when imports, re-exports, traits or shadowing make a text match ambiguous; external declarations are reported without reading them."
-            }
-            "code_references" => {
-                "Inspect the usages bound to a symbol when you need to report its impact or understand how it is used. Results can be incomplete while the server is indexing."
-            }
             "code_rename" => {
                 "Rename a symbol and its bound references across the workspace. Pass the declaration file and new_name with either its symbol name or its line and column. Supply both the symbol and its position to check the name and disambiguate repeated declarations."
             }
@@ -102,27 +89,15 @@ impl Tool for CodeTool {
             "path": {"type": "string", "minLength": 1, "description": "Source file, relative to the workspace."}
         });
         let mut required = vec!["path"];
-        if self.name != "code_symbols" {
-            properties["line"] = json!({
-                "type": "integer", "minimum": 1,
-                "description": "1-based line of the symbol, as returned by code_symbols or code_references."
-            });
-            properties["column"] = json!({
-                "type": "integer", "minimum": 1,
-                "description": "1-based Unicode character column of the symbol."
-            });
-            if self.name != "code_rename" {
-                required.push("line");
-                required.push("column");
-            }
-        }
+        properties["line"] = json!({
+            "type": "integer", "minimum": 1,
+            "description": "1-based line, as returned by explore_context."
+        });
+        properties["column"] = json!({
+            "type": "integer", "minimum": 1,
+            "description": "1-based Unicode character column of the symbol."
+        });
         match self.name {
-            "code_definition" | "code_references" => {
-                properties["limit"] = json!({
-                    "type": "integer", "minimum": 1, "maximum": 500, "default": 100,
-                    "description": "Maximum entries to print."
-                });
-            }
             "code_rename" => {
                 properties["symbol"] = json!({
                     "type": "string", "minLength": 1,
@@ -134,7 +109,8 @@ impl Tool for CodeTool {
                 });
                 required.push("new_name");
             }
-            "code_action" => {
+            _ => {
+                required.extend(["line", "column"]);
                 properties["end_line"] = json!({
                     "type": "integer", "minimum": 1,
                     "description": "Optional last line of the selection; defaults to line."
@@ -152,7 +128,6 @@ impl Tool for CodeTool {
                     "description": "Exact title to apply. Omit to list the actions available at this position."
                 });
             }
-            _ => {}
         }
         json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false})
     }
@@ -160,7 +135,7 @@ impl Tool for CodeTool {
     fn guidance(&self) -> &'static str {
         match self.name {
             "code_rename" => {
-                "Prefer code_rename for renaming a symbol and its bound references. If the name is ambiguous, use code_symbols to find the intended declaration and retry with its position. If semantic tooling is unavailable, locate the affected declarations and users with source tools and edit the verified references."
+                "Prefer code_rename for renaming a symbol and its bound references. If the name is ambiguous, use explore_context with the declaration file path to find the intended declaration and retry with its position. If semantic tooling is unavailable, locate the affected declarations and users with source tools and edit the verified references."
             }
             "code_action" => {
                 "Discover refactors with code_action at the relevant declaration, call site, or source selection. Choose an action that matches the requested scope and apply its exact title using the same range and kind filter. Available actions vary by server. If the server has no suitable action, inspect the source and use file edits."
@@ -181,14 +156,7 @@ impl Tool for CodeTool {
     }
 
     fn access(&self) -> ToolAccess {
-        match self.name {
-            "code_symbols" | "code_definition" | "code_references" => ToolAccess::ReadOnly,
-            _ => ToolAccess::Execute,
-        }
-    }
-
-    fn is_concurrency_safe(&self) -> bool {
-        self.access() == ToolAccess::ReadOnly
+        ToolAccess::Execute
     }
 
     fn timeout(&self) -> Option<Duration> {
@@ -215,35 +183,6 @@ impl CodeTool {
             return Err(ToolError::Failed(format!("Not a file: {}", args.path)));
         }
         match self.name {
-            "code_symbols" => {
-                let result = self
-                    .lsp
-                    .query(&ctx.workspace, &path, Query::Symbols, 500, &ctx.cancel)
-                    .await
-                    .map_err(failure)?;
-                Ok(ToolOutput::text(
-                    self.render_symbols(ctx.workspace.root(), result),
-                ))
-            }
-            "code_definition" | "code_references" => {
-                let (line, column) = position(&args)?;
-                let query = if self.name == "code_definition" {
-                    Query::Definition { line, column }
-                } else {
-                    Query::References { line, column }
-                };
-                let limit = args.limit.unwrap_or(100).clamp(1, 500);
-                let result = self
-                    .lsp
-                    .query(&ctx.workspace, &path, query, limit, &ctx.cancel)
-                    .await
-                    .map_err(failure)?;
-                Ok(ToolOutput::text(self.render_locations(
-                    ctx.workspace.root(),
-                    result,
-                    limit,
-                )))
-            }
             "code_rename" => {
                 let new_name = args.new_name.as_deref().unwrap_or_default().trim();
                 if new_name.is_empty() {
@@ -330,59 +269,6 @@ impl CodeTool {
             }
         }
     }
-
-    fn render_symbols(&self, workspace: &Path, result: QueryResult) -> String {
-        let Data::Symbols(symbols) = result.data else {
-            return "No symbols returned.".into();
-        };
-        if symbols.is_empty() {
-            return "No symbols were returned for this file.".into();
-        }
-        let mut output = String::new();
-        render_symbols(&mut output, &symbols, workspace, 0);
-        if result.truncated {
-            output.push_str("… more symbols not shown.\n");
-        }
-        output
-    }
-
-    fn render_locations(&self, workspace: &Path, result: QueryResult, limit: usize) -> String {
-        let Data::Locations(locations) = result.data else {
-            return "No locations returned.".into();
-        };
-        if locations.is_empty() {
-            return format!(
-                "No {} found. The server may still be indexing; check with the declaration first.",
-                if self.name == "code_definition" {
-                    "definition"
-                } else {
-                    "references"
-                }
-            );
-        }
-        let mut output = String::new();
-        for location in locations.iter().take(limit) {
-            let path = crate::paths::strip_workspace(workspace, &location.path)
-                .unwrap_or_else(|| location.path.clone());
-            let suffix = if location.external {
-                " (external; UTF-16 columns)"
-            } else {
-                ""
-            };
-            let _ = writeln!(
-                output,
-                "{}:{}:{}{}",
-                path.display(),
-                location.line,
-                location.column,
-                suffix
-            );
-        }
-        if locations.len() > limit {
-            let _ = writeln!(output, "… {} more not shown.", locations.len() - limit);
-        }
-        output
-    }
 }
 
 fn rename_target(args: &Args) -> Result<RenameTarget<'_>, ToolError> {
@@ -465,25 +351,6 @@ fn failure(error: LspError) -> ToolError {
     }
 }
 
-fn render_symbols(output: &mut String, symbols: &[Symbol], workspace: &Path, depth: usize) {
-    for symbol in symbols {
-        let path = crate::paths::strip_workspace(workspace, &symbol.location.path)
-            .unwrap_or_else(|| symbol.location.path.clone());
-        let _ = writeln!(
-            output,
-            "{:indent$}{} [{}] {}:{}:{}",
-            "",
-            symbol.name,
-            kind_name(symbol.kind),
-            path.display(),
-            symbol.location.line,
-            symbol.location.column,
-            indent = depth * 2
-        );
-        render_symbols(output, &symbol.children, workspace, depth + 1);
-    }
-}
-
 fn render_actions(path: &str, line: u32, column: u32, actions: &[crate::lsp::Action]) -> String {
     if actions.is_empty() {
         return format!(
@@ -505,25 +372,6 @@ fn render_actions(path: &str, line: u32, column: u32, actions: &[crate::lsp::Act
         "To apply an action, pass its title with the same position, selection and kind filter.\n",
     );
     output
-}
-
-fn kind_name(kind: u32) -> &'static str {
-    match kind {
-        2 => "module",
-        5 => "class",
-        6 => "method",
-        8 => "field",
-        9 => "constructor",
-        10 => "enum",
-        11 => "trait",
-        12 => "function",
-        13 => "variable",
-        14 => "constant",
-        22 => "enum member",
-        23 => "struct",
-        24 => "event",
-        _ => "symbol",
-    }
 }
 
 #[cfg(test)]
@@ -678,10 +526,7 @@ mod tests {
         let Some((lsp, ctx, root, _owner)) = fixture("code-symbol-tool") else {
             return;
         };
-        let symbols = CodeTool {
-            name: "code_symbols",
-            lsp: lsp.clone(),
-        };
+        let symbols = ExploreContext(Some(lsp.clone()));
         let output = symbols
             .execute(&ctx, json!({"path": "src/lib.rs"}))
             .await
@@ -726,6 +571,78 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn explore_prefers_lsp_for_names_and_positions() {
+        let Some((lsp, ctx, root, _owner)) = fixture("explore-context") else {
+            return;
+        };
+        std::fs::write(root.join("src/call.rs"), "fn run() { old_name(); }\n").unwrap();
+        let registry = ToolRegistry::new_with_lsp(Some(lsp));
+        for name in ["grep", "code_symbols", "code_definition", "code_references"] {
+            assert!(registry.get(name).is_none(), "{name}");
+        }
+        let query = json!({"query": "old_name", "path": "src/call.rs"});
+        let definition = registry
+            .execute(&ctx, &Allow, "explore_context", "definition", query.clone())
+            .await;
+        assert!(definition.ok, "{}", definition.output);
+        assert!(definition.output.contains("LSP definitions:\nsrc/lib.rs:"));
+        assert!(definition.output.contains("Resolved from src/call.rs:1:12"));
+
+        let references = registry
+            .execute(
+                &ctx,
+                &Allow,
+                "explore_context",
+                "references",
+                json!({"path": "src/lib.rs", "line": 1, "column": 4, "references": true}),
+            )
+            .await;
+        assert!(references.ok, "{}", references.output);
+        assert!(references.output.contains("LSP references:"));
+        assert!(references.output.contains("src/call.rs:1:12"));
+
+        let mut text_query = query;
+        text_query["mode"] = json!("files");
+        let matches = registry
+            .execute(&ctx, &Allow, "explore_context", "text", text_query)
+            .await;
+        assert!(matches.ok, "{}", matches.output);
+        assert_eq!(matches.output, "1 file(s) match:\nsrc/call.rs");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn explore_labels_text_fallback_without_lsp() {
+        let (ctx, root, _owner) = context("explore-fallback");
+        std::fs::write(
+            root.join("source.ts"),
+            "// 😀 old_name\nconst old_name = 1;\nconst old_name_backup = 2;\n",
+        )
+        .unwrap();
+        let tool = ExploreContext(None);
+        for args in [
+            json!({"query": "old_name"}),
+            json!({"path": "source.ts", "line": 1, "column": 6, "references": true}),
+        ] {
+            let output = tool.execute(&ctx, args).await.unwrap().text;
+            assert!(output.contains("unverified symbol bindings"));
+            assert!(output.contains("const old_name = 1"));
+            assert!(!output.contains("old_name_backup"));
+        }
+        let outline = tool
+            .execute(&ctx, json!({"path": "source.ts"}))
+            .await
+            .unwrap();
+        assert!(outline.text.contains("Outline of source.ts"));
+        assert!(
+            tool.execute(&ctx, json!({"path": "source.ts", "line": 1, "column": 500}))
+                .await
+                .is_err()
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
     async fn go_code_actions_apply_with_the_same_filter_and_keep_file_tools_available() {
         let Some(lsp) = fake_lsp(Language::Go) else {
             return;
@@ -735,13 +652,13 @@ mod tests {
         let source = "package example\n\nfunc value() int { return 1 }\n";
         std::fs::write(root.join("go.mod"), "module example\n").unwrap();
         std::fs::write(&file, source).unwrap();
-        let mut registry = ToolRegistry::new();
+        let mut registry = ToolRegistry::new_with_lsp(Some(lsp.clone()));
         register(&mut registry, lsp);
 
         let schemas = registry.schemas();
         for name in [
             "code_action",
-            "code_references",
+            "explore_context",
             "apply_patch",
             "run_command",
         ] {

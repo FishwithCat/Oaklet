@@ -25,14 +25,13 @@ impl Approver for Allow {
 #[tokio::test]
 #[ignore = "tool worker for the offline benchmark container"]
 async fn refactor_worker() {
-    let mut registry = ToolRegistry::new();
     let semantic_tool = std::env::var("OAKLET_BENCH_LSP").ok();
-    if let Some(tool) = semantic_tool.as_deref() {
-        crate::tools::code::register_matching(
-            &mut registry,
-            std::sync::Arc::new(crate::lsp::Lsp::new()),
-            |name| name == tool || (tool == "code_rename" && name == "code_symbols"),
-        );
+    let lsp = semantic_tool
+        .as_ref()
+        .map(|_| std::sync::Arc::new(crate::lsp::Lsp::new()));
+    let mut registry = ToolRegistry::new_with_lsp(lsp.clone());
+    if let (Some(tool), Some(lsp)) = (semantic_tool.as_deref(), lsp) {
+        crate::tools::code::register_matching(&mut registry, lsp, |name| name == tool);
         assert!(
             registry.get(tool).is_some(),
             "benchmark code tool {tool} is unavailable"

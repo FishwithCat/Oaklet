@@ -103,7 +103,7 @@ def converse(spec, api_key, worker):
         if semantic_tool not in names:
             raise ValueError(f"benchmark worker did not register {semantic_tool}")
         if semantic_tool == "code_rename":
-            symbol_tools = [tool for tool in tools if tool["function"]["name"] == "code_symbols"]
+            symbol_tools = [tool for tool in tools if tool["function"]["name"] == "explore_context"]
         first_tools = [tool for tool in tools if tool["function"]["name"] in (semantic_tool, "read_file")] + symbol_tools
         edit_tools = [tool for tool in first_tools if tool["function"]["name"] == semantic_tool]
         verify_tools = [tool for tool in tools if tool["function"]["name"] == "run_command"]
@@ -146,7 +146,7 @@ def converse(spec, api_key, worker):
             if turns == rename_retry_turn:
                 instruction += " The declaration was already located. The previous turn requested unavailable tools."
             if location_tools:
-                instruction += " If you need the exact declaration position, call code_symbols on its file."
+                instruction += " If you need the exact declaration position, call explore_context on its file."
         verify_next = False
         turn_messages = messages
         if summarize_next:
@@ -215,7 +215,7 @@ def converse(spec, api_key, worker):
             if name == semantic_tool and (not ok or changed):
                 attempted_edit = True
                 verify_next = verify_next or (ok and changed)
-            if name == "code_symbols" and ok:
+            if name == "explore_context" and ok:
                 lookup_turn = turns
             steps.append({"step": turns - 1, "tool": name, "args": raw, "ok": ok,
                           "ms": int((time.monotonic() - call_started) * 1000),
