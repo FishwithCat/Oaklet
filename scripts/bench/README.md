@@ -98,12 +98,12 @@ turn spent locating a declaration leaves the following turn scoped to code_renam
 Other operations narrow to the semantic tool after a first turn without an edit.
 After the tool applies edits, the runner executes the exact Cargo
 check explicitly requested by the scenario when it matches the fixture command.
-The check is logged as a tool call and does not spend a model turn. On success,
-the worker uses benchmark completion guidance to encourage a final
-reply if the edit and check satisfy the request. The probe restores the normal
-tools for any remaining work and
-rejects calls outside the offered set during the focused turns. Scenarios with
-an explicit turn limit reserve their last request for the final text reply.
+The check is logged as a tool call and does not spend a model turn. A successful
+Cargo test returns the test summaries. The probe uses the recorded edit and
+check to guide the next model reply and restores the normal tools for any
+remaining work. It rejects calls outside the offered set during focused turns.
+Scenarios with an explicit turn limit reserve their last request for the final
+text reply.
 After a successful automatic check, their final request summarizes the edit and
 check results from an execution record without replaying the tool-call protocol.
 Scenarios with no matching semantic

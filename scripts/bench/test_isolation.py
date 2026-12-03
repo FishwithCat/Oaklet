@@ -247,6 +247,7 @@ class ProbeTests(unittest.TestCase):
             result = probe.converse(spec, "", worker)
         messages, tools = model.call_args.args[2:4]
         self.assertEqual(len(tools), 2)
+        self.assertIn("The semantic edit and the requested Cargo check succeeded", messages[0]["content"])
         assistant = [m for m in messages if m["role"] == "assistant"]
         self.assertEqual([m["reasoning_content"] for m in assistant], ["reasoning to replay", ""])
         self.assertNotIn("reasoning to replay", json.dumps(result))

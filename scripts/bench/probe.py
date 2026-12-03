@@ -120,6 +120,7 @@ def converse(spec, api_key, worker):
     turns = 0
     verify_next = False
     summarize_next = False
+    verification_succeeded = False
     verification_args = spec.get("verificationArgs")
     attempted_edit = False
     lookup_turn = 0
@@ -135,6 +136,12 @@ def converse(spec, api_key, worker):
         elif verify_next and verify_tools:
             next_tools = verify_tools
             instruction = "The semantic edit was applied. Run the requested test in the foreground with run_command."
+        elif verification_succeeded:
+            instruction = (
+                "The semantic edit and the requested Cargo check succeeded. "
+                "Use the recorded changed files and check result to finish. "
+                "Call a tool only for a specific requirement they leave unresolved."
+            )
         elif semantic_tool and turns == 1:
             next_tools = first_tools
             names = ", ".join(tool["function"]["name"] for tool in next_tools)
@@ -148,6 +155,7 @@ def converse(spec, api_key, worker):
             if location_tools:
                 instruction += " If you need the exact declaration position, call explore_context on its file."
         verify_next = False
+        verification_succeeded = False
         turn_messages = messages
         if summarize_next:
             turn_messages = [
@@ -241,6 +249,7 @@ def converse(spec, api_key, worker):
             messages.append({"role": "tool", "tool_call_id": call_id, "content": output})
             verify_next = False
             evidence.append({"tool": "run_command", "arguments": raw, "ok": ok, "output": output})
+            verification_succeeded = ok
             summarize_next = ok and bool(spec.get("reserveFinalTurn"))
 
     return {

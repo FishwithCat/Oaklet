@@ -80,24 +80,35 @@ fn format_verification(outcome: &mut ToolOutcome) {
     if !outcome.ok || outcome.outcome != Some(ProcessOutcome::Succeeded) {
         return;
     }
-    if outcome
+    let test_results = outcome
         .output
         .lines()
-        .any(|line| line.starts_with("test result: ok."))
-    {
-        outcome.output = outcome
-            .output
-            .lines()
-            .filter(|line| {
-                !line.is_empty() && !(line.starts_with("test ") && line.ends_with(" ... ok"))
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        .filter(|line| line.starts_with("test result: "))
+        .collect::<Vec<_>>();
+    if !test_results.is_empty() {
+        outcome.output = test_results.join("\n");
     }
-    outcome.output.insert_str(
-        0,
-        "The requested Cargo command succeeded. Summarize using the edit's reported paths and this check. For an outstanding requirement, check only the relevant symbol or file. Skip optional style cleanup. Verify any further edit.\n\n",
+    outcome
+        .output
+        .insert_str(0, "The requested Cargo command succeeded.\n");
+}
+
+#[test]
+fn successful_verification_keeps_test_summaries_without_build_output() {
+    let mut outcome = ToolOutcome {
+        ok: true,
+        output: "Command succeeded.\nrunning 1 test\ntest behavior ... ok\ntest result: ok. 1 passed; 0 failed\n   Compiling fixture\n     Running tests/behavior.rs".into(),
+        outcome: Some(ProcessOutcome::Succeeded),
+        ..ToolOutcome::failure(String::new())
+    };
+    format_verification(&mut outcome);
+    assert!(
+        outcome
+            .output
+            .contains("test result: ok. 1 passed; 0 failed")
     );
+    assert!(!outcome.output.contains("Compiling fixture"));
+    assert!(!outcome.output.contains("test behavior ... ok"));
 }
 
 fn write_frame(value: &Value) {
