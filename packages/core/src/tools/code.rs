@@ -76,11 +76,9 @@ impl Tool for CodeTool {
     fn description(&self) -> &'static str {
         match self.name {
             "code_rename" => {
-                "Rename a symbol and its bound references across the workspace. Pass the declaration file and new_name with either its symbol name or its line and column. Supply both the symbol and its position to check the name and disambiguate repeated declarations."
+                "Rename a symbol and its bound references. Supply the declaration file and either symbol or line and column."
             }
-            _ => {
-                "List or apply language-server code actions at a position: extract function, inline, add import, quick fixes and other refactors the server implements. Without title it lists actions; with title it applies exactly that action and returns the edited files."
-            }
+            _ => "List or apply LSP code actions at a position or selection.",
         }
     }
 
@@ -101,7 +99,7 @@ impl Tool for CodeTool {
             "code_rename" => {
                 properties["symbol"] = json!({
                     "type": "string", "minLength": 1,
-                    "description": "Exact current declaration name. Optional when line and column are supplied. If supplied with a position, that position must start on this name."
+                    "description": "Current declaration name. If given with a position, that position must start on this name."
                 });
                 properties["new_name"] = json!({
                     "type": "string", "minLength": 1, "maxLength": 256,
@@ -121,11 +119,11 @@ impl Tool for CodeTool {
                 });
                 properties["kind"] = json!({
                     "type": "string",
-                    "description": "Optional action kind filter, such as refactor.extract or refactor.inline. Reuse the listing filter when applying an action."
+                    "description": "Action kind filter (e.g. refactor.inline)."
                 });
                 properties["title"] = json!({
                     "type": "string",
-                    "description": "Exact title to apply. Omit to list the actions available at this position."
+                    "description": "Exact title to apply. Omit to list actions."
                 });
             }
         }
@@ -135,10 +133,10 @@ impl Tool for CodeTool {
     fn guidance(&self) -> &'static str {
         match self.name {
             "code_rename" => {
-                "Prefer code_rename for renaming a symbol and its bound references. If the name is ambiguous, use explore_context with the symbol name and declaration file path to find the intended declaration and retry with its position. If semantic tooling is unavailable, locate the affected declarations and users with source tools and edit the verified references."
+                "Prefer code_rename for symbol renames. Resolve ambiguity with explore_context. If unavailable, verify affected uses before manual edits."
             }
             "code_action" => {
-                "Discover refactors with code_action at the relevant declaration, call site, or source selection. Choose an action that matches the requested scope and apply its exact title using the same range and kind filter. Available actions vary by server. If the server has no suitable action, inspect the source and use file edits."
+                "Apply a matching code_action using its listed title, range and kind filter. Use source edits if no action fits."
             }
             _ => "",
         }

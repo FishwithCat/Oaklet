@@ -571,10 +571,6 @@ impl Tool for JobList {
         })
     }
 
-    fn guidance(&self) -> &'static str {
-        "Use job_list to find background jobs started by run_command, job_output to read one, and job_kill to stop one."
-    }
-
     fn is_concurrency_safe(&self) -> bool {
         true
     }
@@ -605,7 +601,7 @@ impl Tool for JobOutput {
     }
 
     fn description(&self) -> &'static str {
-        "Read output from a background job. By default returns output since the previous read. Set wait to block until new output arrives or the job finishes."
+        "Read new output from a background job."
     }
 
     fn parameters(&self) -> Value {
@@ -613,8 +609,8 @@ impl Tool for JobOutput {
             "type": "object",
             "properties": {
                 "job_id": { "type": "string", "description": "Job id returned by run_command with run_in_background." },
-                "wait": { "type": "boolean", "description": "Block until new output or the job finishes. Defaults to false." },
-                "timeout_ms": { "type": "integer", "description": "Maximum wait in milliseconds; capped at 30000. Defaults to 10000." }
+                "wait": { "type": "boolean", "description": "Wait for output or completion (default false)." },
+                "timeout_ms": { "type": "integer", "description": "Wait budget in ms (default 10000, max 30000)." }
             },
             "required": ["job_id"],
             "additionalProperties": false

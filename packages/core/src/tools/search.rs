@@ -91,23 +91,19 @@ impl Tool for Glob {
     }
 
     fn description(&self) -> &'static str {
-        "Find files in the workspace whose paths match a glob pattern, honoring .gitignore and .ignore. Returns up to 100 workspace-relative paths, newest first."
+        "Find up to 100 file paths by glob, newest first. Honors .gitignore and .ignore."
     }
 
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "pattern": { "type": "string", "description": "Glob pattern such as \"**/*.rs\" or \"src/**/*.test.ts\". A pattern without a slash also matches basenames at any depth." },
-                "path": { "type": "string", "description": "Directory to search under. Defaults to the workspace root." }
+                "pattern": { "type": "string", "description": "Glob pattern such as \"**/*.rs\" or \"src/**/*.test.ts\". Basename patterns match at any depth." },
+                "path": { "type": "string", "description": "Directory (default workspace root)." }
             },
             "required": ["pattern"],
             "additionalProperties": false
         })
-    }
-
-    fn guidance(&self) -> &'static str {
-        "Use glob to find files by name before falling back to list_dir; it honors .gitignore and searches recursively."
     }
 
     fn summary(&self, args: &Value) -> String {

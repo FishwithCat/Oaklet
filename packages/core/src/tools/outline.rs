@@ -36,14 +36,14 @@ impl Tool for FileOutline {
     }
 
     fn description(&self) -> &'static str {
-        "List declarations and their inclusive line ranges in a saved Rust, JavaScript (including JSX), TypeScript (including TSX), Python, or Java workspace file."
+        "List declarations and inclusive line ranges in Rust, JS/JSX, TS/TSX, Python, or Java."
     }
 
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "Path to a saved source file in the workspace." }
+                "path": { "type": "string", "description": "Saved source file." }
             },
             "required": ["path"],
             "additionalProperties": false
@@ -51,7 +51,7 @@ impl Tool for FileOutline {
     }
 
     fn guidance(&self) -> &'static str {
-        "Use file_outline when you know a source file but need to locate its implementation. Pass the symbol's start line as read_file offset and its inclusive line count as limit."
+        "Use a file_outline range as read_file offset and line count to inspect a specific declaration."
     }
 
     fn summary(&self, args: &Value) -> String {

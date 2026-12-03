@@ -138,10 +138,9 @@ pub(crate) fn system_prompt(
     instructions: Option<&str>,
 ) -> SystemPrompt {
     let mut rules: Vec<String> = vec![
-        "Use the tools to inspect and edit files. Never invent file contents or claim work you did not do.".into(),
-        "Paths are relative to the workspace; absolute paths inside it also work. Shell commands start in the workspace root, so never prefix them with cd <workspace>.".into(),
-        "In your reply, name files by their full workspace-relative path, such as `crates/acorn-core/src/ontology/view.rs`. Chat file links resolve from the workspace root, so a module-relative shorthand like `ontology/view.rs` will not open.".into(),
-        "Do not write code comments, including doc comments. Make names and structure self-explanatory instead. The file tools reject new comments in Rust, JavaScript, and TypeScript, with exceptions for recognized directives and Rust safety notes.".into(),
+        "Inspect files with tools before editing. Never invent file contents or work performed.".into(),
+        "Use full workspace-relative paths in replies. Tools also accept absolute paths inside the workspace. Shell commands start at the workspace root without a leading cd.".into(),
+        "Do not write code or doc comments. Use clear names and structure. Rust, JavaScript, and TypeScript file tools allow only recognized directives and Rust safety notes.".into(),
     ];
     let mut skills: Vec<String> = Vec::new();
     for (name, guidance) in tools.guidance_named() {
@@ -159,12 +158,10 @@ pub(crate) fn system_prompt(
     );
     if let Some(version) = tools.approved_plan() {
         rules.push(format!(
-            "The user approved plan version {version} from the plan card. This run may edit from \
-             the first step: implement the approved plan and any architecture diff included in the confirmation, and do not \
-             re-open planning for that same change. If implementation reveals a new architectural \
-             change beyond the approved plan, stop writing and report it using assess_change \
-             with intent=revise and architecture_impact=possible or confirmed. List any changes \
-             already made, then prepare the remaining work for a new review."
+            "Implement approved plan version {version} and its confirmed architecture diff without reopening review. \
+             Edits are authorized. For new architectural impact, stop writes and call assess_change with \
+             intent=revise and architecture_impact=possible or confirmed. Report completed edits and prepare \
+             the remaining work for review."
         ));
     } else if tools.access().planning_only() {
         let model = tools
@@ -172,69 +169,30 @@ pub(crate) fn system_prompt(
             .map(|scope| format!("root `{}`", scope.model_root))
             .unwrap_or_else(|| "in the workspace".to_string());
         rules.push(format!(
-            "This is an architecture planning turn: the user started it with /arch, or it revises \
-             a plan already under review. It stays read-only until the user confirms the plan card. \
-             Query the LikeC4 model {model} with likec4_mcp before planning, reference real element \
-             IDs and source paths, and validate the complete native diff with \
-             validate_architecture_diff; only call it verified after the tool reports success. \
-             Then call present_plan with the objective, code and model changes, ordered \
-             implementation steps, verification, risks, and open questions; those fields become \
-             the review card. If LikeC4 is unavailable or the request has no architectural effect, \
-             present a text plan and state why. Do not edit files, and do not ask whether to plan: \
-             the mention already chose planning."
+            "This architecture planning turn (/arch or revision) stays read-only until the user confirms the plan card. \
+             Call assess_change first. Query the LikeC4 model {model} with likec4_mcp and use real IDs and source paths. \
+             Validate the complete native diff with validate_architecture_diff, then submit with present_plan. \
+             Present a text plan and explain why if validation is unavailable or there is no architectural impact."
         ));
     } else if !model_sources.is_empty() {
         rules.push(format!(
-            "This workspace has LikeC4 architecture sources ({}). This is a normal execution turn: \
-             make the requested change, and update the model like any other source file when the \
-             change affects it. Architecture review is opt-in: only a message the user starts with \
-             /arch opens read-only planning. Never call present_plan or validate_architecture_diff \
-             here. If the request is a substantial architecture change, finish the requested work \
-             and tell the user they can send it with /arch to review a validated model diff before \
-             implementation. Do not create a model when none exists.",
+            "This is a normal execution turn. Update existing LikeC4 sources ({}) when the change affects them. \
+             Only /arch opens architecture review. Use present_plan and validate_architecture_diff in that review. \
+             For substantial architecture changes, tell the user about /arch after completing the requested work.",
             model_sources.join(", ")
         ));
     }
     if tools.access().mode() == ToolAccess::Execute {
-        rules.push(
-            "Treat a bug-fix request as a change request: reproduce the failure before editing, \
-             trace it to the root cause, and prefer an existing test or script. When a suitable \
-             regression check exists, confirm it fails for the expected reason, make the fix, and \
-             rerun the same check. If reproduction is blocked, say what is missing and run the \
-             checks that are available."
-                .into(),
-        );
-        rules.push(
-            "Treat a verification-only request (verify, check, review) as read-only: inspect the \
-             current changes and project conventions, run the most relevant existing tests, \
-             builds, or scripts, and do not edit source files or change Git staging state."
-                .into(),
-        );
-        rules.push(
-            "After changing code, including while implementing an approved plan, verify the final \
-             change before replying. Follow the user's verification instructions and use the \
-             existing checks for the affected projects. Consult their instructions, manifests, \
-             or scripts when the check is unclear. Prefer the smallest change that fixes the \
-             issue. Use targeted checks for intermediate steps \
-             and run broader checks once after their relevant inputs are final. Rerun a check when \
-             its relevant inputs changed or to reproduce a failure or investigate flakiness. \
-             Reuse captured output to inspect a check that already ran."
-                .into(),
-        );
-        rules.push(
-            "In the final reply, list each check that actually ran, its result, and what behavior \
-             it covered. For a bug fix, include the results of the same check before and after \
-             the fix when available. State missing reproduction conditions, gaps in the available \
-             checks, or what blocked them; if a check is still running in the background, report \
-             that status instead of claiming it passed. A successful compile only shows that the \
-             code compiles."
-                .into(),
-        );
+        rules.extend([
+            "Bug fixes: reproduce before editing, preferably with an existing check that fails for the expected reason. Fix the root cause and rerun it. If blocked, explain why and run available checks.".into(),
+            "Verification-only requests: inspect changes and conventions, run relevant checks, and leave source and Git staging unchanged.".into(),
+            "Make the smallest complete change. After edits, follow the user's verification instructions and run existing checks for affected projects. Run targeted checks during work and broader checks once inputs are final. Reuse prior output unless inputs changed or diagnosing a failure.".into(),
+            "Report actual checks, outcomes, and coverage, including before and after a fix when available. Identify pending checks and gaps. Compilation alone verifies only compilation.".into(),
+        ]);
     }
-    rules.push("Keep the final answer short: what changed and how to verify it.".into());
+    rules.push("Keep replies concise.".into());
     let base = format!(
-        "You are Oaklet, a coding agent running locally in a desktop app. You help the user \
-         inspect and change the project in their workspace.\n\n\
+        "You are Oaklet, a local coding agent.\n\n\
          Workspace: {workspace}\nPlatform: {platform}\nShell: {shell}\n\n\
          Rules:\n- {rules}",
         workspace = crate::paths::display_path(std::path::Path::new(&config.workspace)),
@@ -284,49 +242,45 @@ mod tests {
     #[test]
     fn system_prompt_includes_registered_tool_guidance() {
         let prompt = prompt_text(&AppConfig::default(), &ToolRegistry::new(), &[], None);
-        assert!(prompt.contains("Commands may need approval"));
-        assert!(prompt.contains("never prefix them with cd <workspace>"));
-        assert!(prompt.contains("Prefer edit_file"));
-        assert!(prompt.contains("Read a file before editing it"));
-        assert!(prompt.contains("Run checks with command plus arguments"));
-        assert!(prompt.contains("Use one scoped git diff"));
-        assert!(prompt.contains("Use one apply_patch for edits already determined"));
+        assert!(prompt.contains("Keep commands scoped for approval"));
+        assert!(prompt.contains("workspace root without a leading cd"));
+        assert!(prompt.contains("Inspect files with tools before editing"));
+        assert!(prompt.contains("Run checks in the foreground"));
+        assert!(prompt.contains("one scoped git diff"));
+        assert!(prompt.contains("Completed operations survive later failures"));
+        assert!(prompt.contains("Prefer explore_context over shell grep or rg"));
     }
 
     #[test]
     fn execution_turns_get_bug_fix_and_verification_rules() {
         let prompt = prompt_text(&AppConfig::default(), &ToolRegistry::new(), &[], None);
-        assert!(prompt.contains("reproduce the failure before editing"));
-        assert!(prompt.contains("verification-only request"));
-        assert!(prompt.contains("do not edit source files or change Git staging state"));
-        assert!(prompt.contains("run broader checks once"));
-        assert!(prompt.contains("Reuse captured output"));
-        assert!(prompt.contains("list each check that actually ran"));
-        assert!(prompt.contains("A successful compile only shows that the code compiles"));
+        assert!(prompt.contains("reproduce before editing"));
+        assert!(prompt.contains("Verification-only requests"));
+        assert!(prompt.contains("leave source and Git staging unchanged"));
+        assert!(prompt.contains("broader checks once inputs are final"));
+        assert!(prompt.contains("Reuse prior output"));
+        assert!(prompt.contains("Report actual checks, outcomes, and coverage"));
+        assert!(prompt.contains("Compilation alone verifies only compilation"));
 
         let mut tools = ToolRegistry::new();
         tools.set_access(crate::tools::Access::planning());
         let planning = prompt_text(&AppConfig::default(), &tools, &[], None);
-        assert!(!planning.contains("reproduce the failure before editing"));
-        assert!(!planning.contains("list each check that actually ran"));
+        assert!(!planning.contains("reproduce before editing"));
+        assert!(!planning.contains("Report actual checks, outcomes, and coverage"));
     }
 
     #[test]
     fn system_prompt_asks_for_full_workspace_paths_in_replies() {
         let prompt = prompt_text(&AppConfig::default(), &ToolRegistry::new(), &[], None);
         assert!(prompt.contains("full workspace-relative path"));
-        assert!(prompt.contains("module-relative shorthand"));
     }
 
     #[test]
     fn system_prompt_forbids_code_comments() {
         let prompt = prompt_text(&AppConfig::default(), &ToolRegistry::new(), &[], None);
-        assert!(prompt.contains("Do not write code comments"));
-        assert!(prompt.contains("including doc comments"));
-        assert!(
-            prompt
-                .contains("The file tools reject new comments in Rust, JavaScript, and TypeScript")
-        );
+        assert!(prompt.contains("Do not write code or doc comments"));
+        assert!(prompt.contains("Rust, JavaScript, and TypeScript file tools"));
+        assert!(prompt.contains("recognized directives and Rust safety notes"));
     }
 
     #[test]
@@ -464,7 +418,7 @@ mod tests {
         assert!(prompt.contains("architecture/model.c4"));
         assert!(prompt.contains("normal execution turn"));
         assert!(prompt.contains("/arch"));
-        assert!(prompt.contains("Never call present_plan"));
+        assert!(prompt.contains("Use present_plan and validate_architecture_diff in that review"));
 
         let without_sources = prompt_text(&AppConfig::default(), &ToolRegistry::new(), &[], None);
         assert!(!without_sources.contains("LikeC4 architecture sources"));
@@ -480,13 +434,15 @@ mod tests {
         }));
         let prompt = prompt_text(&AppConfig::default(), &tools, &[], None);
         assert!(prompt.contains("model root `architecture`"));
+        assert!(prompt.contains("read-only until the user confirms the plan card"));
+        assert!(prompt.contains("Call assess_change first"));
         assert!(prompt.contains("validate_architecture_diff"));
 
         let mut without_model = ToolRegistry::new();
         without_model.set_access(crate::tools::Access::planning());
         let prompt = prompt_text(&AppConfig::default(), &without_model, &[], None);
         assert!(prompt.contains("architecture planning turn"));
-        assert!(prompt.contains("present a text plan"));
+        assert!(prompt.contains("Present a text plan"));
     }
 
     #[test]
@@ -495,10 +451,10 @@ mod tests {
         tools.set_approved_plan(Some(3));
         let prompt = prompt_text(&AppConfig::default(), &tools, &[], None);
         assert!(prompt.contains("approved plan version 3"));
-        assert!(prompt.contains("may edit from the first step"));
-        assert!(prompt.contains("stop writing and report it"));
-        assert!(prompt.contains("After changing code"));
-        assert!(prompt.contains("list each check that actually ran"));
+        assert!(prompt.contains("Edits are authorized"));
+        assert!(prompt.contains("stop writes and call assess_change"));
+        assert!(prompt.contains("After edits"));
+        assert!(prompt.contains("Report actual checks, outcomes, and coverage"));
     }
 
     #[test]

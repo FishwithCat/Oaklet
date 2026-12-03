@@ -45,7 +45,7 @@ impl Tool for ExtractFunction {
     }
 
     fn description(&self) -> &str {
-        "Extract a Rust free function's let initializer or contiguous tail into a sibling helper with the requested signature. Moves the selected code and replaces captured paths with the corresponding parameters."
+        "Extract a let initializer or contiguous tail from a Rust free function into a sibling helper."
     }
 
     fn parameters(&self) -> Value {
@@ -53,10 +53,10 @@ impl Tool for ExtractFunction {
             "type": "object",
             "properties": {
                 "path": {"type": "string", "description": "Saved Rust source file."},
-                "line": {"type": "integer", "minimum": 1, "description": "First line to move into the helper, 1-based. Leave statements used by caller outside the selection."},
+                "line": {"type": "integer", "minimum": 1, "description": "1-based first moved line. Leave caller dependencies outside."},
                 "column": {"type": "integer", "minimum": 1, "description": "First selected Unicode character column, 1-based."},
-                "end_line": {"type": "integer", "minimum": 1, "description": "Explicit end line, 1-based. Omit both end coordinates to select through the enclosing function's tail expression."},
-                "end_column": {"type": "integer", "minimum": 1, "description": "Exclusive end Unicode character column, 1-based. Supply together with end_line for a let initializer."},
+                "end_line": {"type": "integer", "minimum": 1, "description": "1-based end line. Omit both end coordinates to include the function tail."},
+                "end_column": {"type": "integer", "minimum": 1, "description": "1-based exclusive Unicode column. Pair with end_line for an initializer."},
                 "name": {"type": "string", "description": "Name of the new free function."},
                 "parameters": {
                     "type": "array",
@@ -72,8 +72,8 @@ impl Tool for ExtractFunction {
                     }
                 },
                 "return_type": {"type": "string", "description": "Rust return type of the helper."},
-                "return_expression": {"type": "string", "description": "Optional expression evaluated inside the new helper. Use helper parameters and moved locals. The $call placeholder belongs in caller."},
-                "caller": {"type": "string", "description": "Optional Rust expression that embeds the generated call exactly once using $call. For example, format!(\"{label}: {}\", $call). Defaults to $call."}
+                "return_expression": {"type": "string", "description": "Expression in helper scope using its parameters and moved locals."},
+                "caller": {"type": "string", "description": "Rust expression embedding $call exactly once. Defaults to $call."}
             },
             "required": ["path", "line", "column", "name", "parameters", "return_type"],
             "additionalProperties": false
@@ -81,7 +81,7 @@ impl Tool for ExtractFunction {
     }
 
     fn guidance(&self) -> &str {
-        "For Rust free functions, code_extract_function supports extracting a tail or let initializer into a helper with an explicit signature. Use a language-server action or inspect and edit the source for other extraction shapes."
+        "For other extraction shapes, use an LSP code action or edit the source."
     }
 
     fn summary(&self, args: &Value) -> String {

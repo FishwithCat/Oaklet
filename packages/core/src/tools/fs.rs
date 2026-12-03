@@ -133,24 +133,20 @@ impl Tool for ReadFile {
     }
 
     fn description(&self) -> &'static str {
-        "Read a UTF-8 text file from the workspace or an Oaklet spill file. Large files can be paged with offset and limit."
+        "Read UTF-8 text by line from a workspace file or spill file."
     }
 
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "File path, relative to the workspace, or the absolute spill path from a tool result." },
-                "offset": { "type": "integer", "description": "First line to read, 1-based. Defaults to 1." },
-                "limit": { "type": "integer", "description": "Maximum number of lines to read. Defaults to 400." }
+                "path": { "type": "string", "description": "Workspace file or absolute spill path from a tool result." },
+                "offset": { "type": "integer", "description": "1-based first line (default 1)." },
+                "limit": { "type": "integer", "description": "Maximum lines (default 400)." }
             },
             "required": ["path"],
             "additionalProperties": false
         })
-    }
-
-    fn guidance(&self) -> &'static str {
-        "Read a file before editing it. Use offset and limit to page through large files."
     }
 
     fn summary(&self, args: &Value) -> String {
@@ -249,7 +245,7 @@ impl Tool for WriteFile {
     }
 
     fn description(&self) -> &'static str {
-        "Create or replace a file in the workspace. Parent directories are created automatically. The file is replaced as a whole, so include the complete contents."
+        "Create or replace an entire file, creating parent directories as needed."
     }
 
     fn parameters(&self) -> Value {
@@ -262,10 +258,6 @@ impl Tool for WriteFile {
             "required": ["path", "content"],
             "additionalProperties": false
         })
-    }
-
-    fn guidance(&self) -> &'static str {
-        "write_file replaces the whole file; include its complete contents."
     }
 
     fn summary(&self, args: &Value) -> String {
@@ -361,7 +353,7 @@ impl Tool for EditFile {
     }
 
     fn description(&self) -> &'static str {
-        "Replace an exact string in a text file. Prefer this over write_file for small changes. Fails if old_string is missing or appears more than once unless replace_all is true."
+        "Make small text edits. Requires one exact match for old_string unless replace_all is true."
     }
 
     fn parameters(&self) -> Value {
@@ -376,10 +368,6 @@ impl Tool for EditFile {
             "required": ["path", "old_string", "new_string"],
             "additionalProperties": false
         })
-    }
-
-    fn guidance(&self) -> &'static str {
-        "Prefer edit_file for small changes; old_string must match the file exactly."
     }
 
     fn summary(&self, args: &Value) -> String {
@@ -492,21 +480,17 @@ impl Tool for ListDir {
     }
 
     fn description(&self) -> &'static str {
-        "List entries in a workspace directory. Directories end with a slash."
+        "List directory entries. A trailing slash marks a subdirectory."
     }
 
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "Directory path, relative to the workspace. Defaults to the workspace root." }
+                "path": { "type": "string", "description": "Directory (default workspace root)." }
             },
             "additionalProperties": false
         })
-    }
-
-    fn guidance(&self) -> &'static str {
-        "Use list_dir to inspect a directory before reading paths."
     }
 
     fn summary(&self, args: &Value) -> String {

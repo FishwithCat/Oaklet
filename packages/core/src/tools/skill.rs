@@ -207,11 +207,9 @@ impl SkillCatalog {
         }
 
         format!(
-            "Available skills (reusable instructions for specific tasks):\n{}\n\
-When the user names a skill, or the task clearly matches one, call the `skill` \
-tool with the exact name before acting. Load every applicable skill, then follow \
-its full instructions; this list is summaries only. If a <skill_content> block \
-for a skill is already in the conversation, follow it and do not load it again.",
+            "Available skills:\n{}\n\
+Load named or clearly applicable skills with `skill` before acting. \
+Follow the full instructions and reuse any <skill_content> already in context.",
             lines.join("\n")
         )
     }
@@ -298,7 +296,7 @@ impl Tool for LoadSkill {
     }
 
     fn description(&self) -> &str {
-        "Load the full instructions for a skill or built-in principle. Call it before acting when a task names or clearly matches one."
+        "Load a skill or built-in principle by name."
     }
 
     fn parameters(&self) -> Value {

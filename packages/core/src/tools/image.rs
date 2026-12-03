@@ -62,7 +62,7 @@ impl Tool for ReadImage {
     }
 
     fn description(&self) -> &'static str {
-        "Read a PNG, JPEG, WebP, or GIF image from the workspace and attach it to the conversation. Use this instead of read_file for images."
+        "Attach a workspace PNG, JPEG, WebP, or GIF."
     }
 
     fn parameters(&self) -> Value {
@@ -74,10 +74,6 @@ impl Tool for ReadImage {
             "required": ["path"],
             "additionalProperties": false
         })
-    }
-
-    fn guidance(&self) -> &'static str {
-        "Use read_image for PNG, JPEG, WebP, or GIF files; read_file only reads UTF-8 text."
     }
 
     fn summary(&self, args: &Value) -> String {

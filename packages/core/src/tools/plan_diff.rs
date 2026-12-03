@@ -101,7 +101,7 @@ impl Tool for ValidateDiff {
     }
 
     fn description(&self) -> &'static str {
-        "Validate a complete native LikeC4 `diff` DSL draft against the selected architecture model. The backend adds it as a virtual source file and returns the model root, baseline sourceDigest, diff ID and summary, affected views, diagnostics, and overlap warnings. No workspace file is changed."
+        "Validate a native LikeC4 diff against the selected model without editing files."
     }
 
     fn parameters(&self) -> Value {
@@ -111,7 +111,7 @@ impl Tool for ValidateDiff {
                 "dsl": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "The complete draft, including one top-level `diff <id> '<title>' { ... }` declaration."
+                    "description": "Complete draft with one top-level diff declaration: diff <id> '<title>' { ... }."
                 }
             },
             "required": ["dsl"],
@@ -120,7 +120,7 @@ impl Tool for ValidateDiff {
     }
 
     fn guidance(&self) -> &'static str {
-        "Before presenting an architectural plan, validate its complete native diff with validate_architecture_diff. Query the selected model first, reference real element IDs and source paths, and only call a diff verified after `status` is \"verified\". If multiple models exist and none is selected, ask the user to choose one in the Architecture panel. Fix diagnostics and validate again; overlap warnings do not block review. When `status` is \"unavailable\", keep a text plan and state the reason. When `baselineChanged` is true, explain that a new planning turn is needed."
+        "Require status=verified before claiming validation. Fix diagnostics and retry. Overlap warnings allow review. If several models exist and none is selected, ask the user to choose in Architecture. baselineChanged requires a new planning turn."
     }
 
     fn summary(&self, _args: &Value) -> String {

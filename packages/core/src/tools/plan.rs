@@ -28,7 +28,7 @@ impl Tool for AssessChange {
     }
 
     fn description(&self) -> &'static str {
-        "Classify this turn before acting. Returns whether edit, patch, shell, and background-job tools are open. Call it once at the start of a turn, and again if implementation reveals an architectural impact."
+        "Classify intent and architectural impact. Returns whether writes and execution are allowed."
     }
 
     fn parameters(&self) -> Value {
@@ -38,12 +38,12 @@ impl Tool for AssessChange {
                 "intent": {
                     "type": "string",
                     "enum": ["implement", "evaluate", "revise", "question"],
-                    "description": "implement: change the code now. evaluate: assess a possible change and stop at a plan. revise: update a plan already under review. question: answer without changing anything."
+                    "description": "implement: edit now. evaluate: prepare a plan. revise: update the plan under review. question: answer without edits."
                 },
                 "architecture_impact": {
                     "type": "string",
                     "enum": ["none", "possible", "confirmed"],
-                    "description": "none: confined to existing components. possible or confirmed: adds or removes architecture elements, changes a component's responsibilities, or changes dependencies."
+                    "description": "none: stays within existing component boundaries. possible or confirmed: changes elements, responsibilities, or dependencies."
                 }
             },
             "required": ["intent", "architecture_impact"],
@@ -52,7 +52,7 @@ impl Tool for AssessChange {
     }
 
     fn guidance(&self) -> &'static str {
-        "Call assess_change once at the start of an architecture planning turn. It records the intent and impact for the review card, and planning stays read-only either way. Use intent=evaluate for a change under consideration, revise when updating a plan already under review, and question when you only need to answer. Investigate with read_file, list_dir, glob, explore_context, and likec4_mcp, then validate the draft and present the plan. If the request is ambiguous, use intent=question and ask one short clarifying question. After the user confirms a plan, a new architectural change revealed during implementation must stop writes and open a new review."
+        "For ambiguous architecture requests, record intent=question with assess_change and ask one short clarification."
     }
 
     fn access(&self) -> ToolAccess {

@@ -95,7 +95,7 @@ impl Tool for ApplyPatch {
     }
 
     fn description(&self) -> &'static str {
-        "Create, update, delete, or move UTF-8 text files with one patch; prefer it over multiple edit_file calls when a change spans several files or separated regions."
+        "Apply one patch across UTF-8 files or separated hunks."
     }
 
     fn parameters(&self) -> Value {
@@ -104,7 +104,7 @@ impl Tool for ApplyPatch {
             "properties": {
                 "input": {
                     "type": "string",
-                    "description": "Patch text: start with *** Begin Patch and end with *** End Patch. Use *** Add File: path with + lines; *** Update File: path, optionally followed by *** Move to: path, with @@ or @@ context and space-prefixed context, + added, or - removed lines; *** End of File anchors the last hunk to the file end. Use *** Delete File: path to delete. Paths are relative to the workspace."
+                    "description": "Enclose in *** Begin Patch and *** End Patch. Headers: *** Add File: path (+ lines), *** Update File: path (optional *** Move to: path), *** Delete File: path. Update hunks use @@ or @@ context, then space, +, or - prefixed lines. *** End of File anchors the final hunk. Use workspace-relative paths."
                 }
             },
             "required": ["input"],
@@ -113,7 +113,7 @@ impl Tool for ApplyPatch {
     }
 
     fn guidance(&self) -> &'static str {
-        "Use one apply_patch for edits already determined for the same independently verifiable change, including multiple hunks in a file or edits across related files. Give each hunk enough context to match one place in the current file. The whole patch is checked before writing. Operations run in order and stop at the first failure. Re-read affected files before retrying when needed because completed operations are kept."
+        "Batch determined edits for one checkable change in apply_patch. Use unique hunk context. Validation precedes writes. Completed operations survive later failures. Re-read affected files before retrying."
     }
 
     fn summary(&self, args: &Value) -> String {

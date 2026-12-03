@@ -25,20 +25,16 @@ impl Tool for RunCommand {
     }
 
     fn description(&self) -> &'static str {
-        if cfg!(windows) {
-            "Run an executable or a cmd.exe command from the workspace root. Returns stdout, stderr, and exit status. Use run_in_background for long builds or servers."
-        } else {
-            "Run an executable or a sh command from the workspace root. Returns stdout, stderr, and exit status. Use run_in_background for long builds or servers."
-        }
+        "Run an executable or shell command. Returns output and exit status."
     }
 
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "command": { "type": "string", "description": "Executable name or path alone when arguments is present. Omit arguments to provide a complete shell command here." },
-                "arguments": { "type": "array", "items": { "type": "string" }, "description": "Subcommands, flags and operands, each in its own string. Use an empty array to run an executable without arguments." },
-                "run_in_background": { "type": "boolean", "description": "Run in the background and return a job id immediately. Collect output with job_output and stop it with job_kill." }
+                "command": { "type": "string", "description": "Executable only when arguments is set (e.g. cargo). Otherwise a full shell command." },
+                "arguments": { "type": "array", "items": { "type": "string" }, "description": "Argument vector (e.g. [\"test\", \"--workspace\"]). Empty means no arguments." },
+                "run_in_background": { "type": "boolean", "description": "Return a job ID for job_output or job_kill." }
             },
             "required": ["command"],
             "additionalProperties": false
@@ -46,7 +42,7 @@ impl Tool for RunCommand {
     }
 
     fn guidance(&self) -> &'static str {
-        "run_command starts in the workspace root, so never prefix commands with cd <workspace>. Commands may need approval, so keep them focused. Run checks with command plus arguments. Keep a test or build in the foreground when you need its exit status before the next step. Use run_in_background for servers or work that can overlap other tasks. job_output with wait can return as soon as new output appears. Prefer native project-directory and quiet flags that preserve failure details. Use the captured exit status and output or read the saved log if it spills. Shell filters such as head, tail, and grep can hide failures. Use one scoped git diff for related paths or request separate diffs in one tool-call batch if the combined output would be large."
+        "Keep commands scoped for approval. Run checks in the foreground with native quiet and project flags. Read exit status and captured or spilled output. Shell filters can hide failures. Group related paths in one scoped git diff, or batch large diffs. Background servers or independent work."
     }
 
     fn summary(&self, args: &Value) -> String {

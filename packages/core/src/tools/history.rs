@@ -145,7 +145,7 @@ impl Tool for HistoryRead {
     }
 
     fn description(&self) -> &str {
-        "Read the original messages that compaction replaced in this chat. Use it when a checkpoint may have hidden an exact earlier command, error, or file snippet. Pages are archived messages, 1-based. To inspect an original image, use offset and image from its locator."
+        "Read original messages or images replaced by chat compaction."
     }
 
     fn parameters(&self) -> Value {
@@ -154,14 +154,14 @@ impl Tool for HistoryRead {
             "properties": {
                 "offset": { "type": "integer", "description": "First archived message to read, 1-based. Defaults to 1." },
                 "limit": { "type": "integer", "description": "Maximum number of messages. Defaults to 8." },
-                "image": { "type": "integer", "minimum": 1, "description": "Attach this 1-based original image from the message at offset. Omit to read text." }
+                "image": { "type": "integer", "minimum": 1, "description": "1-based image within the message at offset. See its locator." }
             },
             "additionalProperties": false
         })
     }
 
     fn guidance(&self) -> &str {
-        "After compaction, exact earlier commands, errors, and file contents remain available through history_read; use it instead of guessing."
+        "Use history_read for exact details from compacted messages."
     }
 
     fn summary(&self, args: &Value) -> String {

@@ -47,28 +47,28 @@ impl Tool for ExploreContext {
     }
 
     fn description(&self) -> &'static str {
-        "Explore workspace code. Pass an exact symbol name as query and optionally a file or directory as path. Set references=true to find bound usages of a unique definition. Pass path, line and column to select a specific symbol and optionally query to verify its name at that position. A path alone lists file symbols. Results group locations by file and include short source excerpts. Set mode explicitly for text or regular expressions."
+        "Navigate code with LSP. A file alone lists symbols. Locations include short excerpts. Set mode for explicit text search."
     }
 
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "query": {"type": "string", "minLength": 1, "description": "Exact symbol name. With a source position, verifies which identifier is selected. With an explicit mode, a Rust regular expression."},
-                "path": {"type": "string", "description": "Workspace file or directory to scope symbol candidates or text matches. References can span the workspace. Use a file for positions and symbol lists."},
-                "include": {"type": "string", "description": "Optional glob to filter query candidates, such as *.rs or *.{ts,tsx}."},
-                "mode": {"type": "string", "enum": ["content", "files", "count"], "description": "Explicit text search. Return matching lines, unique files, or match counts per file. Omit for automatic symbol navigation."},
+                "query": {"type": "string", "minLength": 1, "description": "Exact symbol, checked against any supplied position. Rust regex with mode."},
+                "path": {"type": "string", "description": "File or directory scope. Use a file for line and column."},
+                "include": {"type": "string", "description": "Filter candidate paths by glob (e.g. *.rs)."},
+                "mode": {"type": "string", "enum": ["content", "files", "count"], "description": "Text results: matching lines, unique files, or counts per file. Omit for LSP."},
                 "line": {"type": "integer", "minimum": 1, "description": "1-based symbol line."},
                 "column": {"type": "integer", "minimum": 1, "description": "1-based Unicode character column."},
-                "references": {"type": "boolean", "description": "Find bound references. Supply the exact name with an optional path, or a position using path, line and column."},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Maximum preview locations, default 12 for symbol navigation and its fallback. Explicit text search uses its normal caps."}
+                "references": {"type": "boolean", "description": "Find bound references across the workspace by name or position."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Maximum preview locations (default 12 for symbol queries and fallback)."}
             },
             "additionalProperties": false
         })
     }
 
     fn guidance(&self) -> &'static str {
-        "Start with explore_context and an exact symbol name. For impact, send query, references=true, and the declaration path if known. If several definitions match, pass the intended path, line and column from the result. Use explicit mode for text and regular expressions. Prefer explore_context over shell grep or rg."
+        "Prefer explore_context over shell grep or rg. Scope symbol names by declaration path when known. Resolve ambiguity with path, line and column."
     }
 
     fn summary(&self, args: &Value) -> String {

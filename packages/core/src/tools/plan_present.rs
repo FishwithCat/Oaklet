@@ -59,7 +59,7 @@ impl Tool for PresentPlan {
     }
 
     fn description(&self) -> &'static str {
-        "Submit the implementation plan for the review card: the objective, the natural-language code and model changes, ordered steps with expected results and verification, risks, and open questions. Call it once after validating the architecture draft, then reply briefly."
+        "Submit the complete plan to the review card once, then reply briefly."
     }
 
     fn parameters(&self) -> Value {
@@ -69,12 +69,12 @@ impl Tool for PresentPlan {
                 "objective": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "Why this change is needed and what it should achieve."
+                    "description": "Motivation and intended outcome."
                 },
                 "changes": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "The code and architecture changes in natural language. Mention affected components or files and the overall approach."
+                    "description": "Natural-language approach and affected code and components."
                 },
                 "steps": {
                     "type": "array",
@@ -98,7 +98,7 @@ impl Tool for PresentPlan {
                             "components": {
                                 "type": "array",
                                 "items": { "type": "string" },
-                                "description": "Architecture element and relation IDs this step implements, so impact items can point back to it."
+                                "description": "Architecture element and relation IDs for this step."
                             },
                             "dependsOn": {
                                 "type": "array",
@@ -108,7 +108,7 @@ impl Tool for PresentPlan {
                             "verification": {
                                 "type": "string",
                                 "minLength": 1,
-                                "description": "How to verify this step, such as a test command or a manual check."
+                                "description": "Specific verification command or manual check."
                             }
                         },
                         "required": ["title", "outcome", "verification"],
@@ -129,10 +129,6 @@ impl Tool for PresentPlan {
             "required": ["objective", "changes", "steps"],
             "additionalProperties": false
         })
-    }
-
-    fn guidance(&self) -> &'static str {
-        "After investigating and validating the architecture draft, call present_plan once with the complete review content. Keep the objective and changes in natural language, order the steps as they will be implemented, and put the actual verification command or check on each step. List the architecture element or relation IDs in a step's components so the review view can link impact items to that step. Put decision-changing risks and open questions on the plan, not only in the final reply. Then reply briefly that the plan is ready for review."
     }
 
     fn summary(&self, _args: &Value) -> String {
