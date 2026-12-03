@@ -200,6 +200,9 @@ def main():
         elif method == "textDocument/codeAction":
             global LAST_URI
             uri = params["textDocument"]["uri"]
+            if uri.endswith(".go") and params["context"].get("only") != ["refactor.rewrite"]:
+                reply(message, [])
+                continue
             LAST_URI = uri
             zero = {"line": 0, "character": 0}
             reply(

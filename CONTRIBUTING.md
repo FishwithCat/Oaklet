@@ -398,8 +398,10 @@ With `rust-analyzer`, `typescript-language-server`, `pyright-langserver`,
 `code_definition`, `code_references`, `code_rename`, and `code_action`. Read
 tools resolve symbols through the language server. Rename and code actions
 apply workspace edits through the same atomic writer and diff cards as
-`edit_file`. Run the project's checks after a semantic edit to verify the
-result. Set `OAKLET_LSP=0` to disable the tools.
+`edit_file`. Code actions depend on the server and source selection. Oaklet can
+use its regular inspection and editing tools when a server lacks a suitable
+action, and verify the result with the affected projects' checks. Set
+`OAKLET_LSP=0` to disable the semantic tools.
 
 JavaScript and TypeScript share `typescript-language-server`, which needs a
 TypeScript installation that provides `tsserver.js` (such as TypeScript 6).

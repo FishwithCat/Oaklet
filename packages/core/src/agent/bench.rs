@@ -7,7 +7,10 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use crate::AppConfig;
-use crate::tools::{ApprovalDecision, ApprovalRequest, Approver, ToolRegistry, Workspace};
+use crate::tools::{
+    ApprovalDecision, ApprovalRequest, Approver, ProcessOutcome, ToolOutcome, ToolRegistry,
+    Workspace,
+};
 
 const FRAME: &[u8] = b"OAKLET_BENCH ";
 
@@ -65,16 +68,37 @@ async fn refactor_worker() {
                 request["args"].clone(),
             )
             .await;
-        if name == "run_command"
-            && request["verification"] == true
-            && let Some(guidance) = super::refactor::verified_edit(&mut outcome)
-        {
-            outcome.output = format!("{guidance}\n\n{}", outcome.output);
+        if name == "run_command" && request["verification"] == true {
+            format_verification(&mut outcome);
         }
         write_frame(&json!({
             "ok": outcome.ok, "output": outcome.output, "changed": !outcome.diffs.is_empty()
         }));
     }
+}
+
+fn format_verification(outcome: &mut ToolOutcome) {
+    if !outcome.ok || outcome.outcome != Some(ProcessOutcome::Succeeded) {
+        return;
+    }
+    if outcome
+        .output
+        .lines()
+        .any(|line| line.starts_with("test result: ok."))
+    {
+        outcome.output = outcome
+            .output
+            .lines()
+            .filter(|line| {
+                !line.is_empty() && !(line.starts_with("test ") && line.ends_with(" ... ok"))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    outcome.output.insert_str(
+        0,
+        "The requested Cargo command succeeded. Summarize using the edit's reported paths and this check. For an outstanding requirement, check only the relevant symbol or file. Skip optional style cleanup. Verify any further edit.\n\n",
+    );
 }
 
 fn write_frame(value: &Value) {

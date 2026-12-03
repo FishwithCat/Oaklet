@@ -4,7 +4,6 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use tauri::Manager;
 
-use super::code::RefactorFocus;
 use super::output::bound_output;
 use super::{
     Access, ApprovalDecision, Approver, Cancel, FileDiff, ProcessOutcome, Tool, ToolContext,
@@ -19,7 +18,6 @@ pub struct ToolRegistry {
     access: Arc<Access>,
     planning: Option<crate::architecture::PlanningScope>,
     approved_plan: Option<u64>,
-    refactor_focus: Option<RefactorFocus>,
 }
 
 impl ToolRegistry {
@@ -115,7 +113,6 @@ impl ToolRegistry {
             access: Access::execute(),
             planning: None,
             approved_plan: None,
-            refactor_focus: None,
         }
     }
 
@@ -150,17 +147,6 @@ impl ToolRegistry {
             .iter()
             .find(|tool| tool.name() == name)
             .map(Box::as_ref)
-    }
-
-    pub(crate) fn refactor_focus(&self) -> Option<RefactorFocus> {
-        self.refactor_focus
-    }
-
-    pub(crate) fn set_refactor_focus(&mut self, focus: Option<RefactorFocus>) -> bool {
-        let focus = focus.filter(|focus| {
-            self.access.mode() == super::ToolAccess::Execute && self.get(focus.primary()).is_some()
-        });
-        std::mem::replace(&mut self.refactor_focus, focus) != focus
     }
 
     pub fn push(&mut self, tool: Box<dyn Tool>) {
@@ -234,11 +220,7 @@ impl ToolRegistry {
     /// Whether a tool is callable in this run: read-only runs hide writing
     /// tools, and plan tools only appear for planning or confirmed plan runs.
     fn visible(&self, tool: &dyn Tool) -> bool {
-        self.access.mode().allows(tool.access())
-            && (!tool.plan_only() || self.plan_tools_active())
-            && self
-                .refactor_focus
-                .is_none_or(|focus| focus.allows(tool.name()))
+        self.access.mode().allows(tool.access()) && (!tool.plan_only() || self.plan_tools_active())
     }
 
     /// Plan tools stay hidden in normal execution turns. The scope is absent
@@ -277,15 +259,6 @@ impl ToolRegistry {
                  Only a direct implementation with no architectural impact opens \
                  write, patch, shell, and background-job tools."
             });
-        }
-
-        if let Some(focus) = self.refactor_focus
-            && !focus.allows(name)
-        {
-            return ToolOutcome::failure(format!(
-                "Tool {name:?} is unavailable this turn. {}",
-                focus.guidance()
-            ));
         }
 
         if let Some(request) = tool.approval(&args) {

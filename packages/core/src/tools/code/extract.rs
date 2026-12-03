@@ -81,7 +81,7 @@ impl Tool for ExtractFunction {
     }
 
     fn guidance(&self) -> &str {
-        "Use code_extract_function when a Rust task specifies a helper signature. For a free function's tail, provide the start and omit both end coordinates. For a let initializer, provide the exact start and end. Use return_expression and caller when part of the original expression stays in the caller. Verify with the relevant Cargo test."
+        "For Rust free functions, code_extract_function supports extracting a tail or let initializer into a helper with an explicit signature. Use a language-server action or inspect and edit the source for other extraction shapes."
     }
 
     fn summary(&self, args: &Value) -> String {

@@ -203,7 +203,7 @@ impl Lsp {
         workspace: &Workspace,
         path: &Path,
         range: (u32, u32, u32, u32),
-        only: Option<String>,
+        only: Option<&str>,
         cancel: &Cancel,
     ) -> Result<Vec<super::client::Action>> {
         let session = self.session(workspace, path, cancel).await?;
@@ -216,12 +216,15 @@ impl Lsp {
         workspace: &Workspace,
         path: &Path,
         range: (u32, u32, u32, u32),
+        only: Option<&str>,
         title: &str,
         cancel: &Cancel,
     ) -> Result<Applied> {
         let session = self.session(workspace, path, cancel).await?;
         let mut session = session.lock().await;
-        let edits = session.apply_action(path, range, title, cancel).await?;
+        let edits = session
+            .apply_action(path, range, only, title, cancel)
+            .await?;
         let mut applied = Applied::default();
         for edit in edits {
             let next = super::edits::apply(
@@ -633,7 +636,14 @@ mod tests {
         );
 
         let applied = lsp
-            .apply_action(&workspace, &file, (1, 1, 1, 3), "Insert marker", &cancel)
+            .apply_action(
+                &workspace,
+                &file,
+                (1, 1, 1, 3),
+                None,
+                "Insert marker",
+                &cancel,
+            )
             .await
             .unwrap();
         assert_eq!(applied.edits, 1);
@@ -644,7 +654,14 @@ mod tests {
         );
 
         let applied = lsp
-            .apply_action(&workspace, &file, (1, 1, 1, 3), "Run fake command", &cancel)
+            .apply_action(
+                &workspace,
+                &file,
+                (1, 1, 1, 3),
+                None,
+                "Run fake command",
+                &cancel,
+            )
             .await
             .unwrap();
         assert_eq!(applied.edits, 1);

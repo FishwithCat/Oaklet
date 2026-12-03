@@ -18,8 +18,7 @@ use std::{
 
 use async_lsp::{MainLoop, ResponseError, ServerSocket, router::Router};
 use lsp_types::{
-    CodeAction, CodeActionKind, CodeActionTriggerKind, Position, Range, Url, WorkspaceEdit,
-    notification, request,
+    CodeAction, CodeActionTriggerKind, Position, Range, Url, WorkspaceEdit, notification, request,
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -701,7 +700,7 @@ impl Session {
         &mut self,
         path: &Path,
         range: (u32, u32, u32, u32),
-        only: Option<String>,
+        only: Option<&str>,
         cancel: &Cancel,
     ) -> Result<Vec<Action>> {
         Ok(self
@@ -720,10 +719,11 @@ impl Session {
         &mut self,
         path: &Path,
         range: (u32, u32, u32, u32),
+        only: Option<&str>,
         title: &str,
         cancel: &Cancel,
     ) -> Result<Vec<WorkspaceEdit>> {
-        let actions = self.code_actions(path, range, None, cancel).await?;
+        let actions = self.code_actions(path, range, only, cancel).await?;
         let matches: Vec<_> = actions
             .into_iter()
             .filter(|action| action.title == title)
@@ -776,7 +776,7 @@ impl Session {
         &mut self,
         path: &Path,
         range: (u32, u32, u32, u32),
-        only: Option<String>,
+        only: Option<&str>,
         cancel: &Cancel,
     ) -> Result<Vec<CodeAction>> {
         if !self.supports("codeActionProvider") {
@@ -794,14 +794,17 @@ impl Session {
                 "The action range ends before it starts.".into(),
             ));
         }
+        let mut context = json!({
+            "diagnostics": [],
+            "triggerKind": CodeActionTriggerKind::INVOKED,
+        });
+        if let Some(kind) = only {
+            context["only"] = json!([kind]);
+        }
         let params = json!({
             "textDocument": {"uri": Self::uri(path)?},
             "range": Range::new(start, end),
-            "context": {
-                "diagnostics": [],
-                "only": only.map(|kind| vec![CodeActionKind::from(kind)]),
-                "triggerKind": CodeActionTriggerKind::INVOKED,
-            },
+            "context": context,
         });
         let value = self
             .request_semantic::<request::CodeActionRequest>(params, cancel)

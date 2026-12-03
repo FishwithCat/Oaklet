@@ -211,13 +211,14 @@ pub(crate) fn system_prompt(
                 .into(),
         );
         rules.push(
-            "After changing code, including while implementing an approved plan, run the checks \
-             relevant to the change before replying. Reuse existing tests and scripts and prefer \
-             the smallest change that fixes the issue. Use targeted checks for intermediate \
-             steps and run broader checks once after their \
-             relevant inputs are final. Rerun a check when its relevant inputs changed or to \
-             reproduce a failure or investigate flakiness. Reuse captured output to inspect \
-             a check that already ran."
+            "After changing code, including while implementing an approved plan, verify the final \
+             change before replying. Follow the user's verification instructions and use the \
+             existing checks for the affected projects. Consult their instructions, manifests, \
+             or scripts when the check is unclear. Prefer the smallest change that fixes the \
+             issue. Use targeted checks for intermediate steps \
+             and run broader checks once after their relevant inputs are final. Rerun a check when \
+             its relevant inputs changed or to reproduce a failure or investigate flakiness. \
+             Reuse captured output to inspect a check that already ran."
                 .into(),
         );
         rules.push(
@@ -229,9 +230,6 @@ pub(crate) fn system_prompt(
              code compiles."
                 .into(),
         );
-    }
-    if let Some(focus) = tools.refactor_focus() {
-        rules.push(focus.guidance());
     }
     rules.push("Keep the final answer short: what changed and how to verify it.".into());
     let base = format!(

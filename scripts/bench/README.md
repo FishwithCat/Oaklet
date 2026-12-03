@@ -95,7 +95,7 @@ Other operations narrow to the semantic tool after a first turn without an edit.
 After the tool applies edits, the runner executes the exact Cargo
 check explicitly requested by the scenario when it matches the fixture command.
 The check is logged as a tool call and does not spend a model turn. On success,
-the worker uses the production agent's completion guidance to encourage a final
+the worker uses benchmark completion guidance to encourage a final
 reply if the edit and check satisfy the request. The probe restores the normal
 tools for any remaining work and
 rejects calls outside the offered set during the focused turns. Scenarios with
@@ -104,8 +104,9 @@ After a successful automatic check, their final request summarizes the edit and
 check results from an execution record without replaying the tool-call protocol.
 Scenarios with no matching semantic
 operation or extra work such as protocol strings use the normal tools throughout.
-This measures operation-based routing
-with an intent supplied by the scenario, independent of desktop intent detection.
+This measures operation-based routing with an intent supplied by the scenario.
+The desktop agent chooses from its regular tools and verifies changes using the
+affected projects' checks.
 The worker runs offline with only that scenario's
 copy of the project mounted. The host checkout, scoring files, and model
 configuration are outside the worker. The worker tells the model when the

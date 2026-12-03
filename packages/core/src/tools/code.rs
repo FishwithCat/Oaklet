@@ -20,49 +20,6 @@ use super::tool::parse_args;
 use super::{Tool, ToolAccess, ToolContext, ToolError, ToolOutput, ToolRegistry};
 use crate::lsp::{Data, Lsp, LspError, Query, QueryResult, RenameTarget, Symbol};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RefactorFocus {
-    ReadOrEdit(&'static str),
-    RenameOrLocate,
-    RetryRename,
-    Edit(&'static str),
-    Verify(&'static [&'static str]),
-}
-
-impl RefactorFocus {
-    pub(crate) fn primary(self) -> &'static str {
-        match self {
-            Self::ReadOrEdit(tool) | Self::Edit(tool) => tool,
-            Self::RenameOrLocate | Self::RetryRename => "code_rename",
-            Self::Verify(_) => "run_command",
-        }
-    }
-
-    pub(crate) fn allows(self, name: &str) -> bool {
-        name == self.primary()
-            || matches!(self, Self::ReadOrEdit(_)) && name == "read_file"
-            || matches!(self, Self::ReadOrEdit("code_rename") | Self::RenameOrLocate)
-                && name == "code_symbols"
-    }
-
-    pub(crate) fn guidance(self) -> String {
-        match self {
-            Self::ReadOrEdit("code_rename") | Self::RenameOrLocate => {
-                "Use code_rename with the declaration path, symbol, and new name. If you need to distinguish declarations, use code_symbols on that file and pass the intended position to code_rename.".into()
-            }
-            Self::ReadOrEdit(tool) => format!(
-                "For this request, start with {tool}. If you need the declaration or source selection, use read_file on the named file."
-            ),
-            Self::RetryRename => "The previous turn requested unavailable tools. Use code_rename with the declaration already located.".into(),
-            Self::Edit(tool) => format!("Use {tool} for the requested semantic edit on this turn."),
-            Self::Verify(args) => format!(
-                "The semantic edit was applied. Run cargo {} in the foreground.",
-                args.join(" ")
-            ),
-        }
-    }
-}
-
 pub(crate) fn register(registry: &mut ToolRegistry, lsp: Arc<Lsp>) {
     register_matching(registry, lsp, |_| true);
 }
@@ -188,7 +145,7 @@ impl Tool for CodeTool {
                 });
                 properties["kind"] = json!({
                     "type": "string",
-                    "description": "Optional action kind filter, such as refactor.extract or quickfix."
+                    "description": "Optional action kind filter, such as refactor.extract or refactor.inline. Reuse the listing filter when applying an action."
                 });
                 properties["title"] = json!({
                     "type": "string",
@@ -203,10 +160,10 @@ impl Tool for CodeTool {
     fn guidance(&self) -> &'static str {
         match self.name {
             "code_rename" => {
-                "For a workspace-wide rename with a known declaration file and symbol name, call code_rename with path, symbol, and new_name first. The tool locates the declaration and updates its bound references. If the name is ambiguous, use code_symbols and retry at the intended position. Verify with one focused check."
+                "Prefer code_rename for renaming a symbol and its bound references. If the name is ambiguous, use code_symbols to find the intended declaration and retry with its position. If semantic tooling is unavailable, locate the affected declarations and users with source tools and edit the verified references."
             }
             "code_action" => {
-                "To inline a Rust function everywhere, apply 'Inline into all callers' at the function declaration. If unavailable, list refactor.inline actions there. Use a call-site action for a single caller. After a successful inline, keep generated temporary bindings unless the task requires changing them and verify with one focused check. For other extractions, list code actions on the source selection."
+                "Discover refactors with code_action at the relevant declaration, call site, or source selection. Choose an action that matches the requested scope and apply its exact title using the same range and kind filter. Available actions vary by server. If the server has no suitable action, inspect the source and use file edits."
             }
             _ => "",
         }
@@ -335,7 +292,13 @@ impl CodeTool {
                     None => {
                         let actions = self
                             .lsp
-                            .actions(&ctx.workspace, &path, range, args.kind, &ctx.cancel)
+                            .actions(
+                                &ctx.workspace,
+                                &path,
+                                range,
+                                args.kind.as_deref(),
+                                &ctx.cancel,
+                            )
                             .await
                             .map_err(failure)?;
                         Ok(ToolOutput::text(render_actions(
@@ -345,7 +308,14 @@ impl CodeTool {
                     Some(title) => {
                         let applied = self
                             .lsp
-                            .apply_action(&ctx.workspace, &path, range, title, &ctx.cancel)
+                            .apply_action(
+                                &ctx.workspace,
+                                &path,
+                                range,
+                                args.kind.as_deref(),
+                                title,
+                                &ctx.cancel,
+                            )
                             .await
                             .map_err(failure)?;
                         let output = format!(
@@ -531,7 +501,9 @@ fn render_actions(path: &str, line: u32, column: u32, actions: &[crate::lsp::Act
         }
         output.push('\n');
     }
-    output.push_str("To apply an action, pass its title value to code_action.\n");
+    output.push_str(
+        "To apply an action, pass its title with the same position, selection and kind filter.\n",
+    );
     output
 }
 
@@ -563,7 +535,19 @@ mod tests {
 
     use super::*;
     use crate::lsp::{Language, ServerCommand};
-    use crate::tools::test_support::context;
+    use crate::tools::test_support::{Allow, context};
+
+    fn fake_lsp(language: Language) -> Option<Arc<Lsp>> {
+        let python = crate::lsp::server::find_program("python3")?;
+        let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/lsp/fake_server.py");
+        Some(Arc::new(Lsp::with_commands(HashMap::from([(
+            language,
+            ServerCommand {
+                program: python,
+                args: vec![script.to_string_lossy().into_owned()],
+            },
+        )]))))
+    }
 
     fn fixture(
         tag: &str,
@@ -573,15 +557,7 @@ mod tests {
         PathBuf,
         crate::tools::CancelHandle,
     )> {
-        let python = crate::lsp::server::find_program("python3")?;
-        let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/lsp/fake_server.py");
-        let lsp = Arc::new(Lsp::with_commands(HashMap::from([(
-            Language::Rust,
-            ServerCommand {
-                program: python,
-                args: vec![script.to_string_lossy().into_owned()],
-            },
-        )])));
+        let lsp = fake_lsp(Language::Rust)?;
         let (ctx, root, owner) = context(tag);
         std::fs::write(
             root.join("Cargo.toml"),
@@ -745,6 +721,61 @@ mod tests {
             std::fs::read_to_string(root.join("src/lib.rs"))
                 .unwrap()
                 .starts_with("// marker\n")
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn go_code_actions_apply_with_the_same_filter_and_keep_file_tools_available() {
+        let Some(lsp) = fake_lsp(Language::Go) else {
+            return;
+        };
+        let (ctx, root, _owner) = context("go-code-action");
+        let file = root.join("main.go");
+        let source = "package example\n\nfunc value() int { return 1 }\n";
+        std::fs::write(root.join("go.mod"), "module example\n").unwrap();
+        std::fs::write(&file, source).unwrap();
+        let mut registry = ToolRegistry::new();
+        register(&mut registry, lsp);
+
+        let schemas = registry.schemas();
+        for name in [
+            "code_action",
+            "code_references",
+            "apply_patch",
+            "run_command",
+        ] {
+            assert!(
+                schemas
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|schema| { schema["function"]["name"] == name })
+            );
+        }
+
+        let mut args = json!({
+            "path": "main.go",
+            "line": 3, "column": 20,
+            "end_line": 3, "end_column": 28,
+            "kind": "refactor.rewrite"
+        });
+        let listed = registry
+            .execute(&ctx, &Allow, "code_action", "list", args.clone())
+            .await;
+        assert!(listed.ok, "{}", listed.output);
+        assert!(listed.output.contains("Insert marker"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), source);
+
+        args["title"] = json!("Insert marker");
+        let applied = registry
+            .execute(&ctx, &Allow, "code_action", "apply", args)
+            .await;
+        assert!(applied.ok, "{}", applied.output);
+        assert_eq!(applied.diffs[0].path, "main.go");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            format!("// marker\n{source}")
         );
         std::fs::remove_dir_all(root).unwrap();
     }
