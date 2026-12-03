@@ -95,6 +95,8 @@ to select one semantic tool for rename, inline, or supported function extraction
 The first model request for these scenarios offers that tool and read_file.
 Rename also offers explore_context until the first successful lookup, and a second
 turn spent locating a declaration leaves the following turn scoped to code_rename.
+Text mode returns ranked file cards: the defining file first, a few preview
+lines, and the counts for what it did not show, instead of every matching line.
 Other operations narrow to the semantic tool after a first turn without an edit.
 After the tool applies edits, the runner executes the exact Cargo
 check explicitly requested by the scenario when it matches the fixture command.

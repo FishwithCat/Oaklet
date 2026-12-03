@@ -47,7 +47,7 @@ impl Tool for ExploreContext {
     }
 
     fn description(&self) -> &'static str {
-        "Navigate code with LSP. A file alone lists symbols. Locations include short excerpts. Set mode for explicit text search."
+        "Navigate code with LSP. A file alone lists symbols. Locations include short excerpts. Text mode ranks files and previews the defining lines first."
     }
 
     fn parameters(&self) -> Value {
@@ -57,7 +57,7 @@ impl Tool for ExploreContext {
                 "query": {"type": "string", "minLength": 1, "description": "Exact symbol, checked against any supplied position. Rust regex with mode."},
                 "path": {"type": "string", "description": "File or directory scope. Use a file for line and column."},
                 "include": {"type": "string", "description": "Filter candidate paths by glob (e.g. *.rs)."},
-                "mode": {"type": "string", "enum": ["content", "files", "count"], "description": "Text results: matching lines, unique files, or counts per file. Omit for LSP."},
+                "mode": {"type": "string", "enum": ["content", "files", "count"], "description": "Text results: ranked file cards with defining lines first, unique files, or counts per file. Omit for LSP."},
                 "line": {"type": "integer", "minimum": 1, "description": "1-based symbol line."},
                 "column": {"type": "integer", "minimum": 1, "description": "1-based Unicode character column."},
                 "references": {"type": "boolean", "description": "Find bound references across the workspace by name or position."},

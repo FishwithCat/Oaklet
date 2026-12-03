@@ -25,6 +25,9 @@ const MAX_GREP_PER_FILE: usize = 20;
 const MAX_GREP_FILES: usize = 100;
 const MAX_GREP_FILE_BYTES: u64 = 2_000_000;
 const MAX_LINE_CHARS: usize = 2_000;
+/// A card is one file summary plus a few preview lines, not a match dump.
+const MAX_CARD_FILES: usize = 8;
+const MAX_CARD_LINES: usize = 3;
 pub(super) const SEARCH_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(crate) fn walker(root: &Path, include_hidden: bool) -> WalkBuilder {
@@ -230,8 +233,71 @@ pub(super) async fn grep(ctx: &ToolContext, args: GrepArgs) -> Result<String, To
 
 struct FileHits {
     path: String,
-    lines: Vec<(usize, String)>,
+    lines: Vec<MatchedLine>,
     total: usize,
+}
+
+struct MatchedLine {
+    number: usize,
+    text: String,
+    declares: bool,
+}
+
+impl FileHits {
+    fn declarations(&self) -> usize {
+        self.lines.iter().filter(|line| line.declares).count()
+    }
+
+    /// The lines worth previewing: declarations first, then the earliest uses.
+    fn preview(&self, limit: usize) -> Vec<&MatchedLine> {
+        let mut chosen: Vec<&MatchedLine> = self
+            .lines
+            .iter()
+            .filter(|line| line.declares)
+            .take(limit)
+            .collect();
+        for line in self.lines.iter().filter(|line| !line.declares) {
+            if chosen.len() == limit {
+                break;
+            }
+            chosen.push(line);
+        }
+        chosen
+    }
+}
+
+/// Whether the match at `at` is the declared name rather than a use.
+///
+/// This only decides preview order; it never hides a match. A missed
+/// declaration costs a little ranking, not correctness.
+fn declaration_line(line: &str, at: usize) -> bool {
+    let head = line[..at].trim_end();
+    let head =
+        head.trim_end_matches(|character: char| !character.is_alphanumeric() && character != '_');
+    let last = head
+        .rsplit(|character: char| !character.is_alphanumeric() && character != '_')
+        .find(|word| !word.is_empty());
+    matches!(
+        last,
+        Some(
+            "struct"
+                | "enum"
+                | "trait"
+                | "type"
+                | "fn"
+                | "impl"
+                | "class"
+                | "interface"
+                | "function"
+                | "def"
+                | "const"
+                | "static"
+                | "mod"
+                | "union"
+                | "let"
+                | "var"
+        )
+    )
 }
 
 fn grep_blocking(
@@ -292,13 +358,16 @@ fn grep_blocking(
                 total: 0,
             };
             for (index, line) in text.lines().enumerate() {
-                if !pattern.is_match(line) {
+                let Some(found) = pattern.find(line) else {
                     continue;
-                }
+                };
                 hits.total += 1;
                 if hits.lines.len() < budget {
-                    hits.lines
-                        .push((index + 1, line.chars().take(MAX_LINE_CHARS).collect()));
+                    hits.lines.push(MatchedLine {
+                        number: index + 1,
+                        text: line.chars().take(MAX_LINE_CHARS).collect(),
+                        declares: declaration_line(line, found.start()),
+                    });
                 }
             }
             if hits.total == 0 {
@@ -335,26 +404,59 @@ fn grep_blocking(
 
     match mode {
         GrepMode::Content => {
+            let total: usize = files.iter().map(|file| file.total).sum();
             let mut lines = vec![format!(
-                "{} match(es){}:",
-                shown,
+                "{} match(es) in {} file(s){}:",
+                total,
+                files.len(),
                 if truncated {
                     "; stopped at the match limit, narrow the search"
                 } else {
                     ""
                 }
             )];
-            for file in &files {
-                lines.push(file.path.clone());
-                for (line, text) in &file.lines {
-                    lines.push(format!("  {line}: {text}"));
+            let mut ranked: Vec<&FileHits> = files.iter().collect();
+            ranked.sort_by(|left, right| {
+                right
+                    .declarations()
+                    .cmp(&left.declarations())
+                    .then(right.total.cmp(&left.total))
+                    .then(left.path.cmp(&right.path))
+            });
+            for file in ranked.iter().take(MAX_CARD_FILES) {
+                let declarations = file.declarations();
+                lines.push(if declarations > 0 {
+                    format!(
+                        "{} — {} match(es), {declarations} declaration(s)",
+                        file.path, file.total
+                    )
+                } else {
+                    format!("{} — {} match(es)", file.path, file.total)
+                });
+                let preview = file.preview(MAX_CARD_LINES);
+                for line in &preview {
+                    lines.push(format!("  L{}: {}", line.number, line.text));
                 }
-                let hidden = file.total - file.lines.len();
+                let hidden = file.total.saturating_sub(preview.len());
                 if hidden > 0 {
-                    lines.push(format!(
-                        "[... {hidden} more matches in this file; narrow with include/path]"
-                    ));
+                    lines.push(format!("  [+{hidden} more match(es)]"));
                 }
+            }
+            if ranked.len() > MAX_CARD_FILES {
+                let rest = &ranked[MAX_CARD_FILES..];
+                let mut preview: Vec<String> = rest
+                    .iter()
+                    .take(6)
+                    .map(|file| format!("{} ({})", file.path, file.total))
+                    .collect();
+                if rest.len() > preview.len() {
+                    preview.push("…".into());
+                }
+                lines.push(format!(
+                    "[+{} more file(s): {}]",
+                    rest.len(),
+                    preview.join(", ")
+                ));
             }
             Ok(lines.join("\n"))
         }
@@ -492,7 +594,7 @@ mod tests {
             .await
             .unwrap();
         assert!(output.text.contains("src/a.rs"));
-        assert!(output.text.contains("1: fn alpha() {}"));
+        assert!(output.text.contains("L1: fn alpha() {}"));
         assert!(!output.text.contains("src/b.ts"));
         assert!(!output.text.contains("ignored/c.rs"));
         assert!(!output.text.contains("binary.bin"));
@@ -558,13 +660,52 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(output.text.starts_with("20 match(es):"));
-        assert_eq!(output.text.matches(": alpha").count(), 20);
+        assert!(output.text.starts_with("25 match(es) in 1 file(s):"));
+        assert_eq!(output.text.matches(": alpha").count(), 3);
+        assert!(output.text.contains("[+22 more match(es)]"));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[tokio::test]
+    async fn grep_content_puts_definition_files_first() {
+        let (ctx, root, _handle) = context("grep-cards");
+        seed(&root);
+        std::fs::write(
+            root.join("src/uses.rs"),
+            "let first = alpha();\nlet second = alpha();\nlet third = alpha();\n",
+        )
+        .unwrap();
+        let output = ExploreContext(None)
+            .execute(&ctx, json!({ "query": "alpha", "mode": "content" }))
+            .await
+            .unwrap();
+        let definition = output.text.find("src/a.rs — 1 match(es), 1 declaration(s)");
+        let uses = output.text.find("src/uses.rs — 3 match(es)");
+        assert!(definition.is_some(), "{}", output.text);
+        assert!(uses.is_some(), "{}", output.text);
+        assert!(definition < uses);
+        assert!(output.text.contains("L1: fn alpha() {}"));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[tokio::test]
+    async fn grep_content_caps_file_cards_and_lists_the_remainder() {
+        let (ctx, root, _handle) = context("grep-card-files");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        for index in 0..12 {
+            std::fs::write(root.join(format!("src/f{index:02}.rs")), "alpha\n").unwrap();
+        }
+        let output = ExploreContext(None)
+            .execute(&ctx, json!({ "query": "alpha", "mode": "content" }))
+            .await
+            .unwrap();
         assert!(
-            output
-                .text
-                .contains("[... 5 more matches in this file; narrow with include/path]")
+            output.text.starts_with("12 match(es) in 12 file(s):"),
+            "{}",
+            output.text
         );
+        assert_eq!(output.text.matches(" — 1 match(es)").count(), 8);
+        assert!(output.text.contains("[+4 more file(s): src/f08.rs (1)"));
         std::fs::remove_dir_all(&root).ok();
     }
 
