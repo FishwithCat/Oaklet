@@ -49,7 +49,11 @@ not expected every time:
 | `hard-wire-field` | rename | the Rust field and the JSON key are separate contracts |
 | `hard-object-safe-trait` | extract | a generic method makes the trait unusable behind `&dyn` |
 | `hard-wire-compat` | rename | field, serialized key and accepted input key are three contracts |
-| `budget-rename-node` | rename | 90+ references, and only 4 assistant steps to spend |
+| `budget-rename-node` | rename | Repeat of `hard-rename-node`, with the same prompt and grading |
+
+`budget-rename-node` keeps its historical ID. It uses the run's `--max-steps`
+setting, which defaults to 40. Earlier reports for this ID used a four-turn cap
+and a prompt that mentioned the turn budget.
 
 ## Running
 

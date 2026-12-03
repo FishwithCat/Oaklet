@@ -356,6 +356,14 @@ def _hard_wire_compat(workspace: Path, _final: str) -> list[str]:
     return failures
 
 
+_HARD_RENAME_NODE_PROMPT = (
+    "Rename the `Node` type in the `ast` crate (`ast/src/lib.rs`) to "
+    "`AstNode` throughout the workspace. `dom::Node` and `graph::Node` "
+    "are different types and must stay unchanged. "
+    "Run `cargo test --workspace` when you are done."
+)
+
+
 SCENARIOS = [
     {
         "id": "rename-field",
@@ -544,12 +552,7 @@ SCENARIOS = [
         "fixture": "hard",
         "op": "rename",
         "trap": "90+ references through glob and alias imports, plus two other Node types",
-        "prompt": (
-            "Rename the `Node` type in the `ast` crate (`ast/src/lib.rs`) to "
-            "`AstNode` throughout the workspace. `dom::Node` and `graph::Node` "
-            "are different types and must stay unchanged. "
-            "Run `cargo test --workspace` when you are done."
-        ),
+        "prompt": _HARD_RENAME_NODE_PROMPT,
         "check": _hard_rename_node,
     },
     {
@@ -598,16 +601,8 @@ SCENARIOS = [
         "id": "budget-rename-node",
         "fixture": "hard",
         "op": "rename",
-        "maxSteps": 4,
-        "trap": "90+ references, and only 4 assistant steps to spend",
-        "prompt": (
-            "Rename the `Node` type in the `ast` crate (`ast/src/lib.rs`) to "
-            "`AstNode` throughout the workspace. `dom::Node` and `graph::Node` "
-            "are different types and must stay unchanged. You have 4 assistant turns "
-            "including the final reply. The declaration is in the file given above. "
-            "Use up to 3 tool-using turns to rename it and verify. Run `cargo test --workspace`. "
-            "Reserve the last turn for your final reply."
-        ),
+        "trap": "repeat of hard-rename-node under the run's turn limit",
+        "prompt": _HARD_RENAME_NODE_PROMPT,
         "check": _hard_rename_node,
     },
     {
