@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -18,6 +19,8 @@ pub struct ToolRegistry {
     access: Arc<Access>,
     planning: Option<crate::workspace::architecture::PlanningScope>,
     approved_plan: Option<u64>,
+    /// Tools hidden for this session by the economizer's deny list.
+    pruned: HashSet<String>,
 }
 
 impl ToolRegistry {
@@ -112,6 +115,7 @@ impl ToolRegistry {
             access: Access::execute(),
             planning: None,
             approved_plan: None,
+            pruned: HashSet::new(),
         }
     }
 
@@ -153,6 +157,32 @@ impl ToolRegistry {
 
     pub fn push(&mut self, tool: Box<dyn Tool>) {
         self.tools.push(tool);
+    }
+
+    /// Apply the session's frozen deny list. Call once, before the prompt is
+    /// built; changing it mid-session would invalidate the cached prefix.
+    pub fn set_pruned(&mut self, pruned: impl IntoIterator<Item = String>) {
+        self.pruned = pruned.into_iter().collect();
+    }
+
+    /// All registered tool names, including hidden ones.
+    pub fn names(&self) -> Vec<String> {
+        self.tools
+            .iter()
+            .map(|tool| tool.name().to_string())
+            .collect()
+    }
+
+    /// Tool names the model can currently see, sorted for a stable snapshot.
+    pub fn visible_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .tools
+            .iter()
+            .filter(|tool| self.visible(tool.as_ref()))
+            .map(|tool| tool.name().to_string())
+            .collect();
+        names.sort();
+        names
     }
 
     #[cfg(test)]
@@ -222,7 +252,9 @@ impl ToolRegistry {
     /// Whether a tool is callable in this run: read-only runs hide writing
     /// tools, and plan tools only appear for planning or confirmed plan runs.
     fn visible(&self, tool: &dyn Tool) -> bool {
-        self.access.mode().allows(tool.access()) && (!tool.plan_only() || self.plan_tools_active())
+        !self.pruned.contains(tool.name())
+            && self.access.mode().allows(tool.access())
+            && (!tool.plan_only() || self.plan_tools_active())
     }
 
     /// Plan tools stay hidden in normal execution turns. The scope is absent
@@ -243,6 +275,12 @@ impl ToolRegistry {
         let Some(tool) = self.get(name) else {
             return ToolOutcome::failure(ToolError::Unknown(name.to_string()).to_string());
         };
+        if self.pruned.contains(name) {
+            return ToolOutcome::failure(format!(
+                "Tool `{name}` was pruned for this workspace because earlier sessions never used it. \
+                 Ask the user to restore it in Settings > Agent before calling it again."
+            ));
+        }
         if tool.plan_only() && !self.plan_tools_active() {
             return ToolOutcome::failure(
                 "Architecture planning is not active. Start the message with /arch to plan a change."

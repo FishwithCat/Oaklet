@@ -128,6 +128,7 @@ fn wordy(name: &'static str, output: String) -> ToolRegistry {
         access: Access::execute(),
         planning: None,
         approved_plan: None,
+        pruned: Default::default(),
     }
 }
 
@@ -516,6 +517,7 @@ async fn denied_approval_skips_execution() {
         access: Access::execute(),
         planning: None,
         approved_plan: None,
+        pruned: Default::default(),
     };
     let (ctx, root, _handle) = context("denied");
     let outcome = registry
@@ -537,6 +539,7 @@ async fn cancelled_approval_skips_execution() {
         access: Access::execute(),
         planning: None,
         approved_plan: None,
+        pruned: Default::default(),
     };
     let (ctx, root, _handle) = context("stopped");
     let outcome = registry
@@ -557,6 +560,7 @@ async fn timeout_is_a_failed_outcome() {
         access: Access::execute(),
         planning: None,
         approved_plan: None,
+        pruned: Default::default(),
     };
     let (ctx, root, _handle) = context("timeout");
     let outcome = registry
@@ -606,4 +610,59 @@ async fn a_successful_process_keeps_the_tool_result_ok() {
     assert_eq!(outcome.outcome, Some(ProcessOutcome::Succeeded));
     assert!(outcome.output.contains("done"));
     std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn pruned_tools_disappear_from_schemas_and_guidance_but_stay_resolvable() {
+    let mut registry = ToolRegistry::new();
+    registry.set_pruned(["file_outline".to_string()]);
+
+    let schemas = registry.schemas();
+    let names: Vec<&str> = schemas
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|schema| schema.pointer("/function/name").and_then(Value::as_str))
+        .collect();
+    assert!(!names.contains(&"file_outline"));
+    assert!(names.contains(&"read_file"));
+    assert!(
+        registry
+            .guidance_named()
+            .iter()
+            .all(|(name, _)| *name != "file_outline")
+    );
+    // `get` must stay unfiltered for ensure_history_tool and execute checks.
+    assert!(registry.get("file_outline").is_some());
+}
+
+#[tokio::test]
+async fn a_pruned_tool_rejects_calls_from_old_history_without_running() {
+    let mut registry = ToolRegistry::new();
+    registry.set_pruned(["file_outline".to_string()]);
+    let (ctx, root, _handle) = context("pruned");
+    let outcome = registry
+        .execute(
+            &ctx,
+            &Allow,
+            "file_outline",
+            "call-old",
+            json!({ "path": "src/main.rs" }),
+        )
+        .await;
+    assert!(!outcome.ok);
+    assert!(outcome.output.contains("pruned"));
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn the_same_registry_builds_identical_schemas_twice() {
+    let registry = ToolRegistry::new();
+    let first = serde_json::to_string(&registry.schemas()).unwrap();
+    let second = serde_json::to_string(&registry.schemas()).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(
+        serde_json::to_string(&registry.guidance_named()).unwrap(),
+        serde_json::to_string(&registry.guidance_named()).unwrap()
+    );
 }
