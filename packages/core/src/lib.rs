@@ -22,7 +22,6 @@ mod storage;
 mod store;
 mod syntax;
 mod terminal;
-mod text;
 mod tools;
 mod update;
 mod windows;

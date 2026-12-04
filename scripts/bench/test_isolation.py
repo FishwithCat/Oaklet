@@ -18,10 +18,10 @@ import scenarios
 
 class ProbeTests(unittest.TestCase):
     def test_every_model_turn_uses_the_worker_tools_without_forcing_edits(self):
-        names = ["read_file", "explore_context", "code_extract_function", "apply_patch", "run_command"]
+        names = ["read_file", "grep", "apply_patch", "run_command"]
         schemas = [{"function": {"name": name}} for name in names]
         ready = {"system": "Production guidance", "tools": schemas}
-        calls = ["explore_context", "read_file", "apply_patch", "read_file"]
+        calls = ["grep", "read_file", "apply_patch", "read_file"]
         tool_replies = [
             {"ok": True, "output": name, "changed": name == "apply_patch"}
             for name in calls
@@ -154,7 +154,7 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual([json.loads(line)["name"] for line in worker.stdin.getvalue().splitlines()], ["apply_patch"])
 
     def test_tool_usage_distinguishes_dispatch_from_an_applied_edit(self):
-        tool = "code_extract_function"
+        tool = "grep"
         rejected = {"tool": tool, "dispatched": False, "ok": False, "changed": False}
         failed = {**rejected, "dispatched": True}
         unchanged = {**failed, "ok": True}

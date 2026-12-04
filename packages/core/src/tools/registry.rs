@@ -7,7 +7,7 @@ use tauri::Manager;
 use super::output::bound_output;
 use super::{
     Access, ApprovalDecision, Approver, Cancel, FileDiff, ProcessOutcome, Tool, ToolContext,
-    ToolError, ToolOutcome, code, fs, image, jobs, likec4, mcp, outline, patch, plan, plan_diff,
+    ToolError, ToolOutcome, fs, image, jobs, likec4, mcp, outline, patch, plan, plan_diff,
     plan_present, search, shell, skill, structure, web, web_fetch,
 };
 
@@ -101,9 +101,8 @@ impl ToolRegistry {
                 Box::new(patch::ApplyPatch),
                 Box::new(fs::ListDir),
                 Box::new(search::Glob),
-                Box::new(code::ExploreContext),
+                Box::new(search::Grep),
                 Box::new(structure::StructuralSearch),
-                Box::new(code::extract::ExtractFunction),
                 Box::new(shell::RunCommand),
                 Box::new(jobs::JobList),
                 Box::new(jobs::JobOutput),

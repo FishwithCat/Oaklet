@@ -382,7 +382,7 @@ Adding a tool does not touch the agent loop or the chat UI.
 ### Built-in tools
 
 The registry includes `read_file`, `file_outline`, `read_image`, `write_file`,
-`edit_file`, `apply_patch`, `list_dir`, `glob`, `explore_context`, `structural_search`,
+`edit_file`, `apply_patch`, `list_dir`, `glob`, `grep`, `structural_search`,
 `run_command`, `job_list`, `job_output`, `job_kill`, `web_fetch`, and
 `likec4_mcp`. Depending on configuration and session state, it also exposes
 `skill`, external MCP tools, `web_search`, and `history_read`.
@@ -393,17 +393,10 @@ suspected syntax errors in those languages after writing. `structural_search`
 finds `invoke(...)` calls in JavaScript or TypeScript and functions marked
 with `#[tauri::command]` or `#[test]` in Rust.
 
-`explore_context` searches saved source text. Pass `query` for a plain
-substring or regular expression, `path` and `include` to scope it, and `mode`
-(`content`, `files`, or `count`) to choose the result shape. A file path alone
-lists its declarations. Describe behavior instead of a symbol with
-`intent: "candidates"`: it returns ranked candidates with locations, matching
-terms, and excerpts, uses vocabulary shared with identifiers or comments,
-honors repository ignore rules, and reports an incomplete scan. It reads saved
-Rust, JavaScript, JSX, TypeScript, TSX, Python and Java source.
-
-`code_extract_function` uses the Rust syntax tree to extract an initializer or
-function tail.
+`grep` searches saved text files with a Rust regular expression. Pass
+`pattern`, plus `path` and `include` to scope it, and `mode` (`content`,
+`files`, or `count`) to choose the result shape. It honors repository ignore
+rules and skips binary files.
 
 ### Tool execution and approvals
 
@@ -634,7 +627,7 @@ user text that quotes a checkpoint marker.
 
 A run has no fixed step limit. Three cheaper controls bound the cost: every
 potentially slow tool call has its own timeout (`run_command` 120 seconds, MCP
-60, `web_search` 20, `web_fetch` and `glob` 30, `explore_context` 125), repeating one identical
+60, `web_search` 20, `web_fetch`, `glob`, and `grep` 30), repeating one identical
 call earns an advisory reminder at the third, fifth, and eighth try, and
 **Stop** cancels the model request, a foreground command, a pending approval,
 or a wait on a background job. The background job itself keeps running. A job

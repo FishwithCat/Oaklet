@@ -107,7 +107,7 @@ impl Tool for AssessChange {
                     .to_string()
             } else {
                 "Classification recorded. This turn stays read-only: investigate with read_file, \
-                 list_dir, glob, explore_context, and likec4_mcp, then reply with an ordered implementation \
+                 list_dir, glob, grep, and likec4_mcp, then reply with an ordered implementation \
                  plan naming the affected files and views. Do not claim any change was made; \
                  wait for the user to review."
                     .to_string()

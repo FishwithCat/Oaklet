@@ -247,7 +247,7 @@ mod tests {
         assert!(prompt.contains("Run checks in the foreground"));
         assert!(prompt.contains("one scoped git diff"));
         assert!(prompt.contains("Completed operations survive later failures"));
-        assert!(prompt.contains("Prefer explore_context over shell grep or rg"));
+        assert!(prompt.contains("Use grep to locate symbols, call sites, and error text"));
     }
 
     #[test]

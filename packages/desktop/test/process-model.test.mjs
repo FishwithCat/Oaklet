@@ -96,8 +96,7 @@ test("labels MCP tools with their server and tool names", () => {
   assert.equal(toolTitle("read_file"), "Read file");
   assert.equal(toolTitle("read_image"), "Read image");
   assert.equal(toolTitle("grep"), "Search contents");
-  assert.equal(toolTitle("explore_context"), "Explore code");
-  assert.equal(toolCategory("explore_context"), "read");
+  assert.equal(toolCategory("grep"), "read");
   assert.equal(toolTitle("glob"), "Find files");
   assert.equal(toolTitle("web_fetch"), "Fetch page");
   assert.equal(toolTitle("apply_patch"), "Apply patch");

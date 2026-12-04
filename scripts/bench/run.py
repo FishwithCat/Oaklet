@@ -463,24 +463,19 @@ def write_report(out: Path, meta: dict, reports: list[dict]) -> None:
         )
     lines += [
         "",
-        "| scenario | attempt | result | patch | refactor tools (edits/calls) | agent s | model ms | tools ms | grading ms | tokens | turns | calls | changed |",
-        "| --- | ---: | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| scenario | attempt | result | patch | agent s | model ms | tools ms | grading ms | tokens | turns | calls | changed |",
+        "| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for report in reports:
         status = "infra error" if report["infrastructureError"] else "pass" if report["pass"] else "FAIL"
         patch_status = "—" if report["infrastructureError"] else "pass" if report["gradingPass"] else "FAIL"
-        refactors = ", ".join(
-            f"{name} {counts['edits']}/{counts['calls']}"
-            for name, counts in report["toolUsage"].items()
-            if name in ("code_extract_function",)
-        ) or "—"
         details = " | ".join(
             str(report[key]) if report[key] is not None else "—"
             for key in ("seconds", "modelMs", "toolMs", "gradingMs", "tokens", "modelTurns")
         )
         lines.append(
             f"| {report['id']} | {report['attempt']} | {status} | {patch_status} "
-            f"| {refactors} | {details} "
+            f"| {details} "
             f"| {report['toolCalls']} | {len(report['changed'])} |"
         )
     for report in reports:

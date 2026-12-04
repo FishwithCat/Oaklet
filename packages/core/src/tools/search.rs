@@ -1,4 +1,4 @@
-//! Workspace discovery by file path and file contents.
+//! Workspace discovery: `glob` for file paths and `grep` for file contents.
 //!
 //! Both walk with the `ignore` crate, so the same `.gitignore`/`.ignore` rules
 //! that hide files from the user also hide them from the model. Results are
@@ -25,9 +25,6 @@ const MAX_GREP_PER_FILE: usize = 20;
 const MAX_GREP_FILES: usize = 100;
 const MAX_GREP_FILE_BYTES: u64 = 2_000_000;
 const MAX_LINE_CHARS: usize = 2_000;
-/// A card is one file summary plus a few preview lines, not a match dump.
-const MAX_CARD_FILES: usize = 8;
-const MAX_CARD_LINES: usize = 3;
 pub(super) const SEARCH_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(crate) fn walker(root: &Path, include_hidden: bool) -> WalkBuilder {
@@ -205,120 +202,107 @@ fn glob(workspace: &Workspace, cancel: &super::Cancel, args: Value) -> Result<St
     Ok(lines.join("\n"))
 }
 
+pub struct Grep;
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum GrepMode {
+enum GrepMode {
     #[default]
     Content,
     Files,
     Count,
 }
 
-pub(super) struct GrepArgs {
-    pub pattern: String,
-    pub path: Option<String>,
-    pub include: Option<String>,
-    pub mode: GrepMode,
-    pub whole_identifier: bool,
-    pub limit: Option<usize>,
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GrepArgs {
+    pattern: String,
+    path: Option<String>,
+    include: Option<String>,
+    #[serde(default)]
+    mode: GrepMode,
 }
 
-pub(super) async fn grep(ctx: &ToolContext, args: GrepArgs) -> Result<String, ToolError> {
-    let workspace = ctx.workspace.clone();
-    let cancel = ctx.cancel.clone();
-    tokio::task::spawn_blocking(move || grep_blocking(&workspace, &cancel, args))
-        .await
-        .map_err(|error| ToolError::Failed(format!("Text search task failed: {error}")))?
+impl Tool for Grep {
+    fn name(&self) -> &str {
+        "grep"
+    }
+
+    fn access(&self) -> ToolAccess {
+        ToolAccess::ReadOnly
+    }
+
+    fn description(&self) -> &'static str {
+        "Search file contents with a Rust regular expression, honoring .gitignore and .ignore. Modes: \"content\" returns matching lines (up to 250, at most 20 per file), \"files\" returns matching file paths (up to 100), and \"count\" returns the match count per file (up to 100 files)."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "pattern": { "type": "string", "description": "Regular expression to search for." },
+                "path": { "type": "string", "description": "File or directory to search. Defaults to the workspace root." },
+                "include": { "type": "string", "description": "One glob filter for which files to search, such as \"*.rs\" or \"*.{ts,tsx}\"." },
+                "mode": {
+                    "type": "string",
+                    "enum": ["content", "files", "count"],
+                    "description": "Output mode: \"content\" (matching lines, default), \"files\" (unique matching paths), or \"count\" (matching lines per file)."
+                }
+            },
+            "required": ["pattern"],
+            "additionalProperties": false
+        })
+    }
+
+    fn guidance(&self) -> &'static str {
+        "Use grep to locate symbols, call sites, and error text; it searches recursively and respects .gitignore. Prefer it over run_command with rg/grep. For a broad search where you only need to know which files are involved, pass mode: \"files\" (e.g. {\"pattern\": \"fn main\", \"mode\": \"files\"}); use mode: \"count\" to see where matches cluster, then narrow with include or path."
+    }
+
+    fn summary(&self, args: &Value) -> String {
+        args.get("pattern")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    fn is_concurrency_safe(&self) -> bool {
+        true
+    }
+
+    fn timeout(&self) -> Option<Duration> {
+        Some(SEARCH_TIMEOUT)
+    }
+
+    fn execute<'a>(
+        &'a self,
+        ctx: &'a ToolContext,
+        args: Value,
+    ) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        let workspace = ctx.workspace.clone();
+        let cancel = ctx.cancel.clone();
+        Box::pin(async move {
+            match tokio::task::spawn_blocking(move || grep(&workspace, &cancel, args)).await {
+                Ok(result) => result.map(ToolOutput::text),
+                Err(error) => Err(ToolError::Failed(format!("Grep task failed: {error}"))),
+            }
+        })
+    }
 }
 
 struct FileHits {
     path: String,
-    lines: Vec<MatchedLine>,
+    lines: Vec<(usize, String)>,
     total: usize,
 }
 
-struct MatchedLine {
-    number: usize,
-    text: String,
-    declares: bool,
-}
-
-impl FileHits {
-    fn declarations(&self) -> usize {
-        self.lines.iter().filter(|line| line.declares).count()
-    }
-
-    /// The lines worth previewing: declarations first, then the earliest uses.
-    fn preview(&self, limit: usize) -> Vec<&MatchedLine> {
-        let mut chosen: Vec<&MatchedLine> = self
-            .lines
-            .iter()
-            .filter(|line| line.declares)
-            .take(limit)
-            .collect();
-        for line in self.lines.iter().filter(|line| !line.declares) {
-            if chosen.len() == limit {
-                break;
-            }
-            chosen.push(line);
-        }
-        chosen
-    }
-}
-
-/// Whether the match at `at` is the declared name rather than a use.
-///
-/// This only decides preview order; it never hides a match. A missed
-/// declaration costs a little ranking, not correctness.
-fn declaration_line(line: &str, at: usize) -> bool {
-    let head = line[..at].trim_end();
-    let head =
-        head.trim_end_matches(|character: char| !character.is_alphanumeric() && character != '_');
-    let last = head
-        .rsplit(|character: char| !character.is_alphanumeric() && character != '_')
-        .find(|word| !word.is_empty());
-    matches!(
-        last,
-        Some(
-            "struct"
-                | "enum"
-                | "trait"
-                | "type"
-                | "fn"
-                | "impl"
-                | "class"
-                | "interface"
-                | "function"
-                | "def"
-                | "const"
-                | "static"
-                | "mod"
-                | "union"
-                | "let"
-                | "var"
-        )
-    )
-}
-
-fn grep_blocking(
-    workspace: &Workspace,
-    cancel: &super::Cancel,
-    args: GrepArgs,
-) -> Result<String, ToolError> {
+fn grep(workspace: &Workspace, cancel: &super::Cancel, args: Value) -> Result<String, ToolError> {
+    let args: GrepArgs = parse_args(args)?;
     if args.pattern.is_empty() {
         return Err(ToolError::InvalidArguments(
             "pattern must not be empty.".into(),
         ));
     }
-    let expression = if args.whole_identifier {
-        format!(
-            r"(?:^|[^\p{{XID_Continue}}$]){}(?:$|[^\p{{XID_Continue}}$])",
-            regex::escape(&args.pattern),
-        )
-    } else {
-        args.pattern.clone()
-    };
-    let pattern = Regex::new(&expression)
+    let pattern = Regex::new(&args.pattern)
         .map_err(|error| ToolError::InvalidArguments(format!("invalid regex: {error}")))?;
     let include = args
         .include
@@ -329,14 +313,6 @@ fn grep_blocking(
         .transpose()?;
     let root = workspace.resolve(args.path.as_deref().unwrap_or("."))?;
     let mode = args.mode;
-    let match_limit = args
-        .limit
-        .unwrap_or(MAX_GREP_MATCHES)
-        .clamp(1, MAX_GREP_MATCHES);
-    let file_limit = args
-        .limit
-        .unwrap_or(MAX_GREP_FILES)
-        .clamp(1, MAX_GREP_FILES);
 
     let mut files: Vec<FileHits> = Vec::new();
     let mut shown = 0usize;
@@ -348,7 +324,7 @@ fn grep_blocking(
         |relative| include.as_ref().is_none_or(|glob| matches(glob, relative)),
         |relative, text| {
             let budget = if mode == GrepMode::Content {
-                MAX_GREP_PER_FILE.min(match_limit.saturating_sub(shown))
+                MAX_GREP_PER_FILE.min(MAX_GREP_MATCHES.saturating_sub(shown))
             } else {
                 0
             };
@@ -358,35 +334,21 @@ fn grep_blocking(
                 total: 0,
             };
             for (index, line) in text.lines().enumerate() {
-                let Some(found) = pattern.find(line) else {
+                if !pattern.is_match(line) {
                     continue;
-                };
+                }
                 hits.total += 1;
-                if budget == 0 {
-                    continue;
+                if hits.lines.len() < budget {
+                    hits.lines
+                        .push((index + 1, line.chars().take(MAX_LINE_CHARS).collect()));
                 }
-                let declares = declaration_line(line, found.start());
-                if hits.lines.len() == budget {
-                    let Some(ordinary) = declares
-                        .then(|| hits.lines.iter().rposition(|hit| !hit.declares))
-                        .flatten()
-                    else {
-                        continue;
-                    };
-                    hits.lines.remove(ordinary);
-                }
-                hits.lines.push(MatchedLine {
-                    number: index + 1,
-                    text: line.chars().take(MAX_LINE_CHARS).collect(),
-                    declares,
-                });
             }
             if hits.total == 0 {
                 return true;
             }
             match mode {
                 GrepMode::Content => {
-                    if shown >= match_limit {
+                    if shown >= MAX_GREP_MATCHES {
                         truncated = true;
                         return false;
                     }
@@ -394,7 +356,7 @@ fn grep_blocking(
                     files.push(hits);
                 }
                 GrepMode::Files | GrepMode::Count => {
-                    if files.len() >= file_limit {
+                    if files.len() >= MAX_GREP_FILES {
                         truncated = true;
                         return false;
                     }
@@ -415,59 +377,26 @@ fn grep_blocking(
 
     match mode {
         GrepMode::Content => {
-            let total: usize = files.iter().map(|file| file.total).sum();
             let mut lines = vec![format!(
-                "{} match(es) in {} file(s){}:",
-                total,
-                files.len(),
+                "{} match(es){}:",
+                shown,
                 if truncated {
                     "; stopped at the match limit, narrow the search"
                 } else {
                     ""
                 }
             )];
-            let mut ranked: Vec<&FileHits> = files.iter().collect();
-            ranked.sort_by(|left, right| {
-                right
-                    .declarations()
-                    .cmp(&left.declarations())
-                    .then(right.total.cmp(&left.total))
-                    .then(left.path.cmp(&right.path))
-            });
-            for file in ranked.iter().take(MAX_CARD_FILES) {
-                let declarations = file.declarations();
-                lines.push(if declarations > 0 {
-                    format!(
-                        "{} — {} match(es), {declarations} declaration(s)",
-                        file.path, file.total
-                    )
-                } else {
-                    format!("{} — {} match(es)", file.path, file.total)
-                });
-                let preview = file.preview(MAX_CARD_LINES);
-                for line in &preview {
-                    lines.push(format!("  L{}: {}", line.number, line.text));
+            for file in &files {
+                lines.push(file.path.clone());
+                for (line, text) in &file.lines {
+                    lines.push(format!("  {line}: {text}"));
                 }
-                let hidden = file.total.saturating_sub(preview.len());
+                let hidden = file.total - file.lines.len();
                 if hidden > 0 {
-                    lines.push(format!("  [+{hidden} more match(es)]"));
+                    lines.push(format!(
+                        "[... {hidden} more matches in this file; narrow with include/path]"
+                    ));
                 }
-            }
-            if ranked.len() > MAX_CARD_FILES {
-                let rest = &ranked[MAX_CARD_FILES..];
-                let mut preview: Vec<String> = rest
-                    .iter()
-                    .take(6)
-                    .map(|file| format!("{} ({})", file.path, file.total))
-                    .collect();
-                if rest.len() > preview.len() {
-                    preview.push("…".into());
-                }
-                lines.push(format!(
-                    "[+{} more file(s): {}]",
-                    rest.len(),
-                    preview.join(", ")
-                ));
             }
             Ok(lines.join("\n"))
         }
@@ -479,7 +408,7 @@ fn grep_blocking(
             lines.extend(paths.iter().map(|path| (*path).to_string()));
             if truncated {
                 lines.push(format!(
-                    "[... more files omitted; showing at most {file_limit}]"
+                    "[... more files omitted; showing at most {MAX_GREP_FILES}]"
                 ));
             }
             Ok(lines.join("\n"))
@@ -498,7 +427,7 @@ fn grep_blocking(
             );
             if truncated {
                 lines.push(format!(
-                    "[... more files omitted; showing at most {file_limit}]"
+                    "[... more files omitted; showing at most {MAX_GREP_FILES}]"
                 ));
             }
             Ok(lines.join("\n"))
@@ -558,8 +487,7 @@ pub(super) fn scan_text_files(
 mod tests {
     use serde_json::json;
 
-    use super::{Glob, Tool};
-    use crate::tools::code::ExploreContext;
+    use super::{Glob, Grep, Tool};
     use crate::tools::test_support::context;
 
     fn seed(root: &std::path::Path) {
@@ -597,15 +525,12 @@ mod tests {
     async fn grep_reports_lines_and_filters_by_include() {
         let (ctx, root, _handle) = context("grep");
         seed(&root);
-        let output = ExploreContext
-            .execute(
-                &ctx,
-                json!({ "query": "alpha", "include": "*.rs", "mode": "content" }),
-            )
+        let output = Grep
+            .execute(&ctx, json!({ "pattern": "alpha", "include": "*.rs" }))
             .await
             .unwrap();
         assert!(output.text.contains("src/a.rs"));
-        assert!(output.text.contains("L1: fn alpha() {}"));
+        assert!(output.text.contains("1: fn alpha() {}"));
         assert!(!output.text.contains("src/b.ts"));
         assert!(!output.text.contains("ignored/c.rs"));
         assert!(!output.text.contains("binary.bin"));
@@ -617,8 +542,8 @@ mod tests {
         let (ctx, root, _handle) = context("grep-files");
         seed(&root);
         std::fs::write(root.join("src/many.rs"), "alpha\nalpha\nalpha\n").unwrap();
-        let output = ExploreContext
-            .execute(&ctx, json!({ "query": "alpha", "mode": "files" }))
+        let output = Grep
+            .execute(&ctx, json!({ "pattern": "alpha", "mode": "files" }))
             .await
             .unwrap();
         assert!(output.text.starts_with("3 file(s) match:"));
@@ -627,10 +552,10 @@ mod tests {
         assert!(output.text.contains("src/b.ts"));
         assert!(!output.text.contains("ignored/c.rs"));
 
-        let scoped = ExploreContext
+        let scoped = Grep
             .execute(
                 &ctx,
-                json!({ "query": "alpha", "mode": "files", "path": "src/a.rs" }),
+                json!({ "pattern": "alpha", "mode": "files", "path": "src/a.rs" }),
             )
             .await
             .unwrap();
@@ -644,8 +569,8 @@ mod tests {
         let (ctx, root, _handle) = context("grep-count");
         seed(&root);
         std::fs::write(root.join("src/many.rs"), "alpha\nalpha\nalpha\n").unwrap();
-        let output = ExploreContext
-            .execute(&ctx, json!({ "query": "alpha", "mode": "count" }))
+        let output = Grep
+            .execute(&ctx, json!({ "pattern": "alpha", "mode": "count" }))
             .await
             .unwrap();
         assert!(output.text.starts_with("3 file(s) with matches:"));
@@ -663,65 +588,18 @@ mod tests {
     async fn grep_content_mode_caps_matches_per_file() {
         let (ctx, root, _handle) = context("grep-per-file");
         seed(&root);
-        std::fs::write(
-            root.join("many.rs"),
-            format!("{}fn alpha() {{}}\n", "alpha\n".repeat(24)),
-        )
-        .unwrap();
-        let output = ExploreContext
-            .execute(
-                &ctx,
-                json!({ "query": "alpha", "mode": "content", "path": "many.rs" }),
-            )
+        std::fs::write(root.join("many.rs"), "alpha\n".repeat(25)).unwrap();
+        let output = Grep
+            .execute(&ctx, json!({ "pattern": "alpha", "path": "many.rs" }))
             .await
             .unwrap();
-        assert!(output.text.starts_with("25 match(es) in 1 file(s):"));
-        assert!(output.text.contains("L25: fn alpha() {}"));
-        assert_eq!(output.text.matches(": alpha").count(), 2);
-        assert!(output.text.contains("[+22 more match(es)]"));
-        std::fs::remove_dir_all(&root).ok();
-    }
-
-    #[tokio::test]
-    async fn grep_content_puts_definition_files_first() {
-        let (ctx, root, _handle) = context("grep-cards");
-        seed(&root);
-        std::fs::write(
-            root.join("src/uses.rs"),
-            "let first = alpha();\nlet second = alpha();\nlet third = alpha();\n",
-        )
-        .unwrap();
-        let output = ExploreContext
-            .execute(&ctx, json!({ "query": "alpha", "mode": "content" }))
-            .await
-            .unwrap();
-        let definition = output.text.find("src/a.rs — 1 match(es), 1 declaration(s)");
-        let uses = output.text.find("src/uses.rs — 3 match(es)");
-        assert!(definition.is_some(), "{}", output.text);
-        assert!(uses.is_some(), "{}", output.text);
-        assert!(definition < uses);
-        assert!(output.text.contains("L1: fn alpha() {}"));
-        std::fs::remove_dir_all(&root).ok();
-    }
-
-    #[tokio::test]
-    async fn grep_content_caps_file_cards_and_lists_the_remainder() {
-        let (ctx, root, _handle) = context("grep-card-files");
-        std::fs::create_dir_all(root.join("src")).unwrap();
-        for index in 0..12 {
-            std::fs::write(root.join(format!("src/f{index:02}.rs")), "alpha\n").unwrap();
-        }
-        let output = ExploreContext
-            .execute(&ctx, json!({ "query": "alpha", "mode": "content" }))
-            .await
-            .unwrap();
+        assert!(output.text.starts_with("20 match(es):"));
+        assert_eq!(output.text.matches(": alpha").count(), 20);
         assert!(
-            output.text.starts_with("12 match(es) in 12 file(s):"),
-            "{}",
-            output.text
+            output
+                .text
+                .contains("[... 5 more matches in this file; narrow with include/path]")
         );
-        assert_eq!(output.text.matches(" — 1 match(es)").count(), 8);
-        assert!(output.text.contains("[+4 more file(s): src/f08.rs (1)"));
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -729,16 +607,16 @@ mod tests {
     async fn grep_modes_have_distinct_empty_results() {
         let (ctx, root, _handle) = context("grep-empty");
         seed(&root);
-        let content = ExploreContext
-            .execute(&ctx, json!({ "query": "zzz", "mode": "content" }))
+        let content = Grep
+            .execute(&ctx, json!({ "pattern": "zzz" }))
             .await
             .unwrap();
-        let files = ExploreContext
-            .execute(&ctx, json!({ "query": "zzz", "mode": "files" }))
+        let files = Grep
+            .execute(&ctx, json!({ "pattern": "zzz", "mode": "files" }))
             .await
             .unwrap();
-        let count = ExploreContext
-            .execute(&ctx, json!({ "query": "zzz", "mode": "count" }))
+        let count = Grep
+            .execute(&ctx, json!({ "pattern": "zzz", "mode": "count" }))
             .await
             .unwrap();
         assert_eq!(content.text, "No matches for zzz.");
@@ -752,8 +630,7 @@ mod tests {
         let (ctx, root, _handle) = context("grep-mode-error");
         seed(&root);
         assert!(
-            ExploreContext
-                .execute(&ctx, json!({ "query": "alpha", "mode": "bogus" }))
+            Grep.execute(&ctx, json!({ "pattern": "alpha", "mode": "bogus" }))
                 .await
                 .is_err()
         );
@@ -764,12 +641,7 @@ mod tests {
     async fn invalid_patterns_and_outside_paths_are_rejected() {
         let (ctx, root, _handle) = context("search-errors");
         seed(&root);
-        assert!(
-            ExploreContext
-                .execute(&ctx, json!({ "query": "(", "mode": "content" }))
-                .await
-                .is_err()
-        );
+        assert!(Grep.execute(&ctx, json!({ "pattern": "(" })).await.is_err());
         assert!(Glob.execute(&ctx, json!({ "pattern": "[" })).await.is_err());
         assert!(
             Glob.execute(&ctx, json!({ "pattern": "*", "path": "../" }))
@@ -787,8 +659,8 @@ mod tests {
         std::fs::write(root.join("a\\b.txt"), "backslash\n").unwrap();
         std::fs::write(root.join("a/b.txt"), "slash nested\n").unwrap();
 
-        let files = ExploreContext
-            .execute(&ctx, json!({ "query": "slash", "mode": "files" }))
+        let files = Grep
+            .execute(&ctx, json!({ "pattern": "slash", "mode": "files" }))
             .await
             .unwrap();
         assert!(files.text.contains("a\\b.txt"));
