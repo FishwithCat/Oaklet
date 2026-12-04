@@ -12,6 +12,23 @@ add a hidden test for each task.
 | `regex-reorder-printer-args` | reorder the HIR printer's arguments | HIR display, AST printer argument order, and round trips |
 | `regex-extract-unicode-bytes` | extract symbolic-name buffer preparation to a sibling function | checked UTF-8 conversion and Unicode property aliases |
 
+### Read-only localization
+
+Build the core library test executable with `cargo test --lib --no-run` in
+`packages/core`. Pass the executable path printed by Cargo to this command
+from the repository root.
+
+```sh
+python3 scripts/bench/localization.py --worker /absolute/path/to/oaklet_lib-test-executable
+```
+
+The check uses the pinned regex-syntax fixture and rust-analyzer on PATH. It
+runs a text search and a grouped semantic query in fresh workers, then repeats
+the semantic query in the same worker. It uses no model API. The JSON reports
+definitions, reference bindings, enclosing functions, output size, per-query
+time and LSP startup time. Both semantic queries must find both definitions
+and all four expected references in the right groups.
+
 ## Small regression fixtures
 
 Use `--regression` to run the original suite. Its scenarios exercise targeted

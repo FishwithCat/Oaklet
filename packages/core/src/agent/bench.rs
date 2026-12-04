@@ -1,6 +1,7 @@
 //! Production tool worker for the offline refactor benchmark container.
 
 use std::io::Write;
+use std::time::Instant;
 
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
@@ -58,6 +59,8 @@ async fn refactor_worker() {
             break;
         }
         let name = request["name"].as_str().unwrap();
+        let started = Instant::now();
+        let startup_before = lsp.as_ref().map_or(0, |lsp| lsp.startup_ms());
         let mut outcome = registry
             .execute(
                 &ctx,
@@ -72,6 +75,8 @@ async fn refactor_worker() {
         }
         write_frame(&json!({
             "ok": outcome.ok, "output": outcome.output, "changed": !outcome.diffs.is_empty(),
+            "toolMs": started.elapsed().as_millis(),
+            "lspStartupDeltaMs": lsp.as_ref().map_or(0, |lsp| lsp.startup_ms()) - startup_before,
             "lspStartupMs": lsp.as_ref().map_or(0, |lsp| lsp.startup_ms()),
         }));
     }
