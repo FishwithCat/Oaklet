@@ -430,6 +430,8 @@ and diff cards as `edit_file`. Code actions depend on the server and
 source selection. Oaklet can use its regular inspection and editing tools
 when a server lacks a suitable action, and verify the result with the
 affected projects' checks. Set `OAKLET_LSP=0` to disable language servers.
+`code_extract_function` uses the Rust syntax tree to extract an initializer or
+function tail and is available without a language server.
 
 JavaScript and TypeScript share `typescript-language-server`, which needs a
 TypeScript installation that provides `tsserver.js` (such as TypeScript 6).

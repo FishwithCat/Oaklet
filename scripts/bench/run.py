@@ -166,7 +166,7 @@ def build_image(image: str | None) -> str:
 
 
 @contextmanager
-def container(image: str, work: Path, command: list[str], *, writable=False, semantic_tool=None):
+def container(image: str, work: Path, command: list[str], *, writable=False, lsp=False):
     host_uid = getattr(os, "getuid", lambda: 1000)()
     uid = host_uid or 65534
     gid = getattr(os, "getgid", lambda: 1000)() or 65534
@@ -185,7 +185,7 @@ def container(image: str, work: Path, command: list[str], *, writable=False, sem
         "--user", f"{uid}:{gid}", "--workdir", "/workspace",
         "--mount", mount, *proxy_args,
         *(["--interactive"] if writable else []),
-        *(["--env", f"OAKLET_BENCH_LSP={semantic_tool}"] if semantic_tool else []),
+        *(["--env", "OAKLET_BENCH_LSP=1"] if lsp else []),
         image, *command,
     )
     try:
@@ -270,35 +270,13 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
     if fixture["behaviors"]:
         behavior_files = ", ".join(f"`{name}`" for name in fixture["behaviors"])
         prompt += f"\n\nRun the existing behavior tests as written. Preserve {behavior_files}."
-    semantic_tool = None
-    if lsp:
-        defaults = {"rename": "code_rename", "inline": "code_action"}
-        semantic_tool = scenario.get("semanticTool", defaults.get(scenario["op"]))
-    verify_after_edit = scenario.get("verifyAfterEdit", True)
-    verification_args = fixture["cargo"]
-    if (
-        not semantic_tool
-        or not verify_after_edit
-        or verification_args not in (
-            ["test"], ["test", "--workspace"], ["test", "--locked"], ["check"], ["check", "--workspace"]
-        )
-        or not re.search(
-            rf"(?:^|[.\n])\s*Run `cargo {re.escape(' '.join(verification_args))}`(?: when you are done)?(?:[.\n]|$)",
-            scenario["prompt"],
-            re.IGNORECASE,
-        )
-    ):
-        verification_args = None
     spec = {
         "prompt": prompt,
-        "semanticTool": semantic_tool,
-        "verifyAfterEdit": verify_after_edit,
-        "verificationArgs": verification_args,
+        "lsp": lsp,
         "out": str((out / "results" / f"{scenario_id}.json").resolve()),
         "baseUrl": config["base_url"],
         "model": config["model"],
         "maxSteps": scenario.get("maxSteps", args.max_steps),
-        "reserveFinalTurn": "maxSteps" in scenario,
     }
     (out / "results").mkdir(parents=True, exist_ok=True)
     (out / "specs").mkdir(parents=True, exist_ok=True)
@@ -313,7 +291,7 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
     infrastructure_error = None
     result = {}
     try:
-        with container(image, work, WORKER, writable=True, semantic_tool=semantic_tool) as worker:
+        with container(image, work, WORKER, writable=True, lsp=lsp) as worker:
             spec_path.write_text(json.dumps({**spec, "container": worker}, indent=2), encoding="utf-8")
             agent_run = subprocess.run(command, env=env, capture_output=True, text=True, timeout=args.timeout)
             if agent_run.returncode != 0 or not result_path.is_file():
@@ -369,7 +347,6 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
     steps = result.get("steps", [])
     startup = [step["lspStartupMs"] for step in steps if "lspStartupMs" in step]
     grading_pass = cargo_ok and not failures and infrastructure_error is None
-    semantic_outcome = semantic_edit_outcome(semantic_tool, steps, grading_pass and bool(changes))
     responses = [request for request in requests if "httpStatus" not in request and "transportError" not in request]
     tokens = result.get("usage", {}).get("total")
     if not responses or not all(request.get("usageReported") for request in responses):
@@ -377,8 +354,9 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
     report = {
         "id": scenario_id,
         "op": scenario["op"],
-        "semanticTool": semantic_tool,
-        "semanticOutcome": semantic_outcome,
+        "availableTools": result.get("availableTools", []),
+        "toolUsage": tool_usage(steps),
+        "lspQueries": sum(step.get("lspQueries", 0) for step in steps),
         "trap": scenario["trap"],
         "pass": bool(
             grading_pass
@@ -413,15 +391,15 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
     return report
 
 
-def semantic_edit_outcome(tool: str | None, steps: list[dict], graded_edit: bool) -> str | None:
-    if tool is None:
-        return None
-    calls = [step for step in steps if step["tool"] == tool and step.get("dispatched")]
-    if any(step["ok"] and step.get("changed") for step in calls):
-        return "applied"
-    if not calls:
-        return "not called"
-    return "fallback" if graded_edit else "no edit"
+def tool_usage(steps: list[dict]) -> dict:
+    usage = {}
+    for step in steps:
+        counts = usage.setdefault(step["tool"], {"calls": 0, "dispatched": 0, "ok": 0, "edits": 0})
+        counts["calls"] += 1
+        counts["dispatched"] += bool(step["dispatched"])
+        counts["ok"] += bool(step["ok"])
+        counts["edits"] += bool(step["ok"] and step["changed"])
+    return usage
 
 
 def self_check(suite, offline: bool) -> int:
@@ -502,20 +480,26 @@ def write_report(out: Path, meta: dict, reports: list[dict]) -> None:
                 lines.append(f"| {pair['id']} | {pair['attempt']} | {modes['text']} | {modes['lsp']} |")
     lines += [
         "",
-        "| scenario | mode | attempt | result | patch | semantic edit | agent s | model ms | tools ms | LSP startup ms | grading ms | tokens | turns | calls | changed |",
-        "| --- | --- | ---: | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| scenario | mode | attempt | result | patch | LSP lookups | refactor tools (edits/calls) | agent s | model ms | tools ms | LSP startup ms | grading ms | tokens | turns | calls | changed |",
+        "| --- | --- | ---: | --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for report in reports:
         status = "infra error" if report["infrastructureError"] else "pass" if report["pass"] else "FAIL"
         patch_status = "—" if report["infrastructureError"] else "pass" if report["gradingPass"] else "FAIL"
+        refactors = ", ".join(
+            f"{name} {counts['edits']}/{counts['calls']}"
+            for name, counts in report["toolUsage"].items()
+            if name in ("code_rename", "code_action", "code_extract_function")
+        ) or "—"
         details = " | ".join(
             str(report[key]) if report[key] is not None else "—"
             for key in (
-                "semanticOutcome", "seconds", "modelMs", "toolMs", "lspStartupMs", "gradingMs", "tokens", "modelTurns"
+                "seconds", "modelMs", "toolMs", "lspStartupMs", "gradingMs", "tokens", "modelTurns"
             )
         )
         lines.append(
             f"| {report['id']} | {report['mode']} | {report['attempt']} | {status} | {patch_status} "
+            f"| {report['lspQueries']} | {refactors} "
             f"| {details} | {report['toolCalls']} | {len(report['changed'])} |"
         )
     for report in reports:
@@ -647,7 +631,7 @@ def run_benchmark(suite, selected, label, args) -> int:
         "suite": label,
         "image": image,
         "lsp": None if args.compare_lsp else args.lsp,
-        "lspPolicy": "paired text and operation-scoped" if args.compare_lsp else "operation-scoped" if args.lsp else "off",
+        "lspPolicy": "paired off/on, normal tool sets" if args.compare_lsp else "on, normal tool set" if args.lsp else "off",
         "repeat": args.repeat,
         "maxSteps": args.max_steps,
         "timeout": args.timeout,
@@ -692,7 +676,7 @@ def main() -> int:
     parser.add_argument("--keep", action="store_true", help="keep each scenario workspace")
     parser.add_argument("--repeat", type=int, default=1, help="number of fresh runs per scenario and mode")
     modes = parser.add_mutually_exclusive_group()
-    modes.add_argument("--lsp", action="store_true", help="give supported tasks an operation-specific semantic tool")
+    modes.add_argument("--lsp", action="store_true", help="enable LSP with the normal tool set")
     modes.add_argument("--compare-lsp", action="store_true", help="run paired text and LSP attempts in alternating order")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--self-check", action="store_true", help="verify fixture and checks only")

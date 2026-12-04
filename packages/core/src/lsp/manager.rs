@@ -27,6 +27,8 @@ pub(crate) struct Lsp {
     disabled: bool,
     #[cfg(test)]
     startup_ms: AtomicU64,
+    #[cfg(test)]
+    completed_queries: AtomicU64,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -62,6 +64,8 @@ impl Lsp {
             disabled,
             #[cfg(test)]
             startup_ms: AtomicU64::default(),
+            #[cfg(test)]
+            completed_queries: AtomicU64::default(),
         }
     }
 
@@ -72,12 +76,18 @@ impl Lsp {
             overrides,
             disabled: false,
             startup_ms: AtomicU64::default(),
+            completed_queries: AtomicU64::default(),
         }
     }
 
     #[cfg(test)]
     pub(crate) fn startup_ms(&self) -> u64 {
         self.startup_ms.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn completed_queries(&self) -> u64 {
+        self.completed_queries.load(Ordering::Relaxed)
     }
 
     pub(crate) fn available(&self) -> bool {
@@ -196,7 +206,12 @@ impl Lsp {
     ) -> Result<super::client::QueryResult> {
         let session = self.session(workspace, path, cancel).await?;
         let mut session = session.lock().await;
-        session.query(path, &query, limit, cancel).await
+        let result = session.query(path, &query, limit, cancel).await;
+        #[cfg(test)]
+        if result.is_ok() {
+            self.completed_queries.fetch_add(1, Ordering::Relaxed);
+        }
+        result
     }
 
     pub(crate) async fn rename(

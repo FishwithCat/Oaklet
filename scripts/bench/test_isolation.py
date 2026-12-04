@@ -22,198 +22,76 @@ import scenarios
 
 
 class ProbeTests(unittest.TestCase):
-    def test_scopes_the_initial_read_and_edit_of_supported_tasks(self):
-        schemas = [{"function": {"name": name}} for name in ("read_file", "grep", "code_rename")]
-        for focus, expected in (("code_rename", ["read_file", "code_rename"]), (None, ["read_file", "grep", "code_rename"])):
-            worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
-                probe.FRAME + json.dumps({"system": "", "tools": schemas, "semanticTool": focus}).encode() + b"\n"
-                + probe.FRAME + b'{"ok":true,"output":"location"}\n'
-                + probe.FRAME + b'{"ok":true,"output":"renamed"}\n'
-            ))
-            call = {"id": "1", "function": {"name": "read_file", "arguments": '{"path":"src/lib.rs"}'}}
-            rename = {"id": "2", "function": {"name": "code_rename", "arguments": "{}"}}
-            responses = [
-                {"choices": [{"message": {"tool_calls": [call]}}]},
-                {"choices": [{"message": {"tool_calls": [rename]}}]},
-                {"choices": [{"message": {"content": "Done"}}]},
-            ]
-            with patch.object(probe, "model_turn", side_effect=responses) as model:
-                probe.converse({"model": "scripted", "prompt": "", "maxSteps": 4, "semanticTool": focus}, "", worker)
-            first, second, third = (call.args[3] for call in model.call_args_list)
-            self.assertEqual([item["function"]["name"] for item in first], expected)
-            self.assertEqual([item["function"]["name"] for item in second], [focus] if focus else expected)
-            self.assertEqual(third, schemas)
+    def test_every_model_turn_uses_the_worker_tools_without_forcing_edits(self):
+        common = ["read_file", "explore_context", "code_extract_function", "apply_patch", "run_command"]
+        for lsp in (False, True):
+            with self.subTest(lsp=lsp):
+                names = common + (["code_rename", "code_action"] if lsp else [])
+                schemas = [{"function": {"name": name}} for name in names]
+                ready = {"system": "Production guidance", "tools": schemas, "lspEnabled": lsp}
+                edit = "code_rename" if lsp else "apply_patch"
+                calls = ["explore_context", "read_file", edit, "read_file"]
+                tool_replies = [
+                    {"ok": True, "output": name, "changed": name == edit,
+                     "lspQueries": int(lsp and name == "explore_context")}
+                    for name in calls
+                ]
+                worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(b"".join(
+                    probe.FRAME + json.dumps(frame).encode() + b"\n" for frame in [ready, *tool_replies]
+                )))
 
-    def test_forced_rename_retries_without_choice_on_rejection(self):
-        bodies = []
+                def reply(spec, key, body):
+                    self.assertEqual(body["tools"], schemas)
+                    self.assertNotIn("tool_choice", body)
+                    self.assertEqual(body["messages"][0]["content"], ready["system"])
+                    replies = [message for message in body["messages"] if message["role"] == "tool"]
+                    index = len(replies)
+                    self.assertEqual([message["content"] for message in replies], calls[:index])
+                    reasoning = [message["reasoning_content"] for message in body["messages"]
+                                 if message["role"] == "assistant"]
+                    self.assertEqual(reasoning, ["replay this reasoning"] * index)
+                    if index == len(calls):
+                        return {"choices": [{"message": {"content": "Done."}}]}
+                    name = calls[index]
+                    return {"choices": [{"message": {"tool_calls": [
+                        {"id": str(index), "function": {"name": name, "arguments": "{}"}}
+                    ], "reasoning_content": "replay this reasoning"}}]}
 
-        def post(spec, key, body):
-            bodies.append(dict(body))
-            if len(bodies) == 1:
-                raise probe.HTTPError("", 422, "unsupported tool choice", {}, io.BytesIO())
-            return {"choices": []}
+                with patch.object(probe, "post_turn", side_effect=reply):
+                    result = probe.converse(
+                        {"model": "scripted", "prompt": "", "maxSteps": 5, "lsp": lsp}, "", worker
+                    )
+                requests = [json.loads(line) for line in worker.stdin.getvalue().splitlines()]
+                self.assertEqual([request["name"] for request in requests], calls)
+                self.assertEqual(result["availableTools"], names)
+                self.assertEqual(result["steps"][0]["lspQueries"], int(lsp))
+                self.assertEqual(result["final"], "Done.")
+                self.assertNotIn("replay this reasoning", json.dumps(result))
 
-        tools = [{"function": {"name": "code_rename"}}]
-        with patch.object(probe, "post_turn", side_effect=post):
-            trace = {}
-            probe.model_turn({"model": "scripted"}, "", [], tools, trace)
-        self.assertEqual(trace, {"forcedTool": "code_rename", "forcedToolFallbackStatus": 422})
-        self.assertEqual(bodies[0].pop("tool_choice"), {"type": "function", "function": {"name": "code_rename"}})
-        self.assertEqual(bodies[0], bodies[1])
+    def test_rejects_an_old_worker_image_or_disabled_lsp(self):
+        for ready in ({"system": "", "tools": []}, {"system": "", "tools": [], "lspEnabled": False}):
+            with self.subTest(ready=ready):
+                worker = SimpleNamespace(stdout=io.BytesIO(probe.FRAME + json.dumps(ready).encode() + b"\n"))
+                with self.assertRaisesRegex(ValueError, "rebuild the image"):
+                    probe.converse({"lsp": True}, "", worker)
 
-    def test_scoped_run_rejects_an_old_worker_image(self):
-        ready = {"system": "", "tools": [{"function": {"name": "code_rename"}}]}
-        worker = SimpleNamespace(stdout=io.BytesIO(probe.FRAME + json.dumps(ready).encode() + b"\n"))
-        with self.assertRaisesRegex(ValueError, "rebuild without --image"):
-            probe.converse({"semanticTool": "code_rename"}, "", worker)
-
-    def test_symbol_lookup_keeps_the_next_turn_focused_on_rename(self):
-        names = ("read_file", "code_rename", "explore_context", "run_command")
-        ready = {"system": "", "semanticTool": "code_rename",
-                 "tools": [{"function": {"name": name}} for name in names]}
+    def test_last_budgeted_turn_still_dispatches_tools(self):
+        ready = {"system": "", "tools": [{"function": {"name": "read_file"}}], "lspEnabled": False}
         worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
             probe.FRAME + json.dumps(ready).encode() + b"\n"
-            + probe.FRAME + b'{"ok":true,"output":"source"}\n'
-            + probe.FRAME + b'{"ok":true,"output":"Node [struct] src/lib.rs:2:12"}\n'
-            + probe.FRAME + b'{"ok":true,"output":"renamed","changed":true}\n'
-            + probe.FRAME + b'{"ok":true,"output":"tests passed"}\n'
-        ))
-        responses = [{"choices": [{"message": {"tool_calls": [
-            {"id": name, "function": {"name": name, "arguments": "{}"}}
-        ]}}]} for name in ("read_file", "explore_context", "code_rename")]
-        responses.append({"choices": [{"message": {"content": "Done"}}]})
-        spec = {"model": "scripted", "prompt": "", "maxSteps": 5, "semanticTool": "code_rename",
-                "verificationArgs": ["test"]}
-        with patch.object(probe, "model_turn", side_effect=responses) as model:
-            result = probe.converse(spec, "", worker)
-        offered = [{tool["function"]["name"] for tool in call.args[3]} for call in model.call_args_list]
-        self.assertEqual(offered, [set(names) - {"run_command"}, {"code_rename", "explore_context"},
-                                   {"code_rename"}, set(names)])
-        self.assertEqual([step["tool"] for step in result["steps"]],
-                         ["read_file", "explore_context", "code_rename", "run_command"])
-        self.assertEqual(result["steps"][-1]["source"], "verification")
-        self.assertTrue(all(step["ok"] for step in result["steps"]))
-
-    def test_located_rename_gets_only_one_retry_after_unavailable_calls(self):
-        names = ("explore_context", "read_file", "code_rename", "glob")
-        ready = {"system": "", "semanticTool": "code_rename",
-                 "tools": [{"function": {"name": name}} for name in names]}
-        worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
-            probe.FRAME + json.dumps(ready).encode() + b"\n"
-            + probe.FRAME + b'{"ok":true,"output":"Node src/lib.rs:2:12"}\n'
-        ))
-        responses = [{"choices": [{"message": {"tool_calls": [
-            {"id": name, "function": {"name": name, "arguments": "{}"}} for name in batch
-        ]}}]} for batch in (["explore_context"], ["list_dir", "glob"], ["read_file"])]
-        responses.append({"choices": [{"message": {"content": "Done"}}]})
-        with patch.object(probe, "model_turn", side_effect=responses) as model:
-            result = probe.converse({"model": "scripted", "prompt": "", "maxSteps": 4, "semanticTool": "code_rename"}, "", worker)
-        offered = [{tool["function"]["name"] for tool in call.args[3]} for call in model.call_args_list]
-        self.assertEqual(offered[1:], [{"code_rename"}, {"code_rename"}, set(names)])
-        self.assertEqual([step["ok"] for step in result["steps"]], [True, False, False, False])
-
-    def test_focused_turn_rejects_unadvertised_calls_without_dispatching_them(self):
-        names = ("read_file", "code_rename", "run_command", "grep")
-        ready = {
-            "system": "General workspace guidance",
-            "tools": [{"function": {"name": name}} for name in names],
-            "semanticTool": "code_rename",
-        }
-        worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
-            probe.FRAME + json.dumps(ready).encode() + b"\n"
-            + probe.FRAME + b'{"ok":true,"output":"read"}\n'
-            + probe.FRAME + b'{"ok":true,"output":"renamed","changed":true}\n'
-            + probe.FRAME + b'{"ok":true,"output":"tests passed"}\n'
-        ))
-        batches = iter(enumerate([["run_command", "read_file", "grep"], ["code_rename"], ["run_command"], []]))
-
-        def turn(spec, key, messages, tools, request):
-            index, batch = next(batches)
-            if batch == ["code_rename"]:
-                self.assertIn("Use code_rename for the requested edit", messages[0]["content"])
-                self.assertEqual({item["function"]["name"] for item in tools}, {"code_rename"})
-                self.assertIn("unavailable this turn", messages[-1]["content"])
-            if batch == ["run_command"]:
-                self.assertEqual({item["function"]["name"] for item in tools}, {"run_command"})
-                self.assertIn("Run the requested test in the foreground", messages[0]["content"])
-            if not batch:
-                self.assertEqual(tools, [])
-                self.assertIn("reserved final turn", messages[0]["content"])
-                self.assertEqual(messages[-1]["content"], "tests passed")
-            return {"choices": [{"message": {"content": "Done", "tool_calls": [
-                {"id": f"{index}-{name}", "function": {"name": name, "arguments": "{}"}} for name in batch
-            ]}}]}
-
-        with patch.object(probe, "model_turn", side_effect=turn):
-            result = probe.converse({"model": "scripted", "prompt": "", "maxSteps": 4,
-                "semanticTool": "code_rename", "reserveFinalTurn": True}, "", worker)
-        dispatched = [json.loads(line) for line in worker.stdin.getvalue().splitlines()]
-        self.assertEqual([call["name"] for call in dispatched], ["read_file", "code_rename", "run_command"])
-        self.assertTrue(all("verification" not in call for call in dispatched))
-        self.assertEqual([step["ok"] for step in result["steps"]], [False, True, False, True, True])
-        self.assertFalse(result["stepLimitReached"])
-
-    def test_reserved_final_turn_does_not_dispatch_tool_calls(self):
-        ready = {"system": "", "tools": [{"function": {"name": "run_command"}}]}
-        worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
-            probe.FRAME + json.dumps(ready).encode() + b"\n"
+            + probe.FRAME + b'{"ok":true,"output":"source","changed":false}\n'
         ))
         reply = {"choices": [{"message": {"tool_calls": [
-            {"id": "1", "function": {"name": "run_command", "arguments": "{}"}}
+            {"id": "1", "function": {"name": "read_file", "arguments": "{}"}}
         ]}}]}
         with patch.object(probe, "model_turn", return_value=reply) as model:
-            result = probe.converse({"model": "scripted", "prompt": "", "maxSteps": 1, "reserveFinalTurn": True}, "", worker)
-        self.assertEqual(model.call_args.args[3], [])
-        self.assertEqual(worker.stdin.getvalue(), b"")
+            result = probe.converse({"model": "scripted", "prompt": "", "maxSteps": 1, "lsp": False}, "", worker)
+        self.assertEqual(model.call_args.args[3], ready["tools"])
+        self.assertTrue(result["steps"][0]["dispatched"])
         self.assertTrue(result["stepLimitReached"])
 
-    def test_bench_runs_the_explicit_check_without_model_turn_and_retries_raw_final_markup(self):
-        names = ("read_file", "code_rename", "run_command")
-        ready = {"system": "", "semanticTool": "code_rename",
-                 "tools": [{"function": {"name": name}} for name in names]}
-        worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
-            probe.FRAME + json.dumps(ready).encode() + b"\n"
-            + probe.FRAME + b'{"ok":true,"output":"' + b"x" * 700 + b' last_file.rs","changed":true}\n'
-            + probe.FRAME + b'{"ok":true,"output":"' + b"x" * 700 + b' tests passed"}\n'
-        ))
-        rename = {"id": "1", "function": {"name": "code_rename", "arguments": "{}"}}
-        responses = [
-            {"choices": [{"message": {"tool_calls": [rename], "reasoning_content": "reasoning to replay"}}],
-             "usage": {"prompt_tokens": 7, "completion_tokens": 2}},
-            {"choices": [{"message": {"content": "<｜｜DSML｜｜ calls>"}}]},
-            {"choices": [{"message": {"content": "Renamed and tested."}}],
-             "usage": {"prompt_tokens": 4, "completion_tokens": 1}},
-        ]
-        spec = {"model": "scripted", "prompt": "", "maxSteps": 3, "semanticTool": "code_rename",
-                "reserveFinalTurn": True, "verificationArgs": ["test", "--workspace"]}
-        with patch.object(probe, "model_turn", side_effect=responses) as model:
-            result = probe.converse(spec, "", worker)
-        self.assertEqual([entry.args[3] for entry in model.call_args_list][1:], [[], []])
-        for request in model.call_args_list[1:]:
-            messages = request.args[2]
-            self.assertEqual([message["role"] for message in messages], ["system", "user"])
-            self.assertIn("run_command", messages[1]["content"])
-            self.assertIn("tests passed", messages[1]["content"])
-            self.assertIn("last_file.rs", messages[1]["content"])
-            self.assertNotIn("reasoning to replay", json.dumps(messages))
-        self.assertEqual(result["final"], "Renamed and tested.")
-        self.assertNotIn("reasoning to replay", json.dumps(result))
-        self.assertFalse(result["invalidFinalReply"])
-        self.assertFalse(result["stepLimitReached"])
-        requests = result["modelRequests"]
-        self.assertEqual([request["turn"] for request in requests], [1, 2, 3])
-        self.assertEqual([request["toolCount"] for request in requests], [2, 0, 0])
-        self.assertEqual([request["promptTokens"] for request in requests], [7, 0, 4])
-        self.assertEqual([request["usageReported"] for request in requests], [True, False, True])
-        self.assertEqual([request["completionTokens"] for request in requests], [2, 0, 1])
-        self.assertEqual(result["usage"]["total"], 14)
-        check = result["steps"][1]
-        self.assertEqual((check["source"], check["step"]), ("verification", 0))
-        self.assertEqual(json.loads(check["args"]), {"command": "cargo", "arguments": ["test", "--workspace"]})
-        self.assertTrue(json.loads(worker.stdin.getvalue().splitlines()[1])["verification"])
-
     def test_model_request_timing_excludes_worker_calls(self):
-        ready = probe.FRAME + b'{"system":"","tools":[{"function":{"name":"read_file"}}]}\n'
+        ready = probe.FRAME + b'{"system":"","tools":[{"function":{"name":"read_file"}}],"lspEnabled":false}\n'
         worker = SimpleNamespace(stdout=io.BytesIO(ready))
         clock = iter([0, 0, 1, 1, 4, 4, 6, 6])
         responses = [
@@ -227,43 +105,18 @@ class ProbeTests(unittest.TestCase):
             patch.object(probe, "model_turn", side_effect=responses),
             patch.object(probe, "execute", return_value=(True, "source", False)),
         ):
-            result = probe.converse({"model": "scripted", "prompt": "", "maxSteps": 2}, "", worker)
+            result = probe.converse({"model": "scripted", "prompt": "", "maxSteps": 2, "lsp": False}, "", worker)
         self.assertEqual([request["ms"] for request in result["modelRequests"]], [1000, 2000])
         self.assertEqual(result["steps"][0]["ms"], 3000)
         self.assertEqual(result["durationMs"], 6000)
 
-    def test_tool_enabled_followup_replays_reasoning_after_automatic_verification(self):
-        names = ("code_rename", "run_command")
-        ready = {"system": "", "semanticTool": "code_rename",
-                 "tools": [{"function": {"name": name}} for name in names]}
-        worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
-            probe.FRAME + json.dumps(ready).encode() + b"\n"
-            + probe.FRAME + b'{"ok":true,"output":"renamed","changed":true}\n'
-            + probe.FRAME + b'{"ok":true,"output":"tests passed"}\n'
-        ))
-        rename = {"id": "1", "function": {"name": "code_rename", "arguments": "{}"}}
-        responses = [
-            {"choices": [{"message": {"tool_calls": [rename], "reasoning_content": "reasoning to replay"}}]},
-            {"choices": [{"message": {"content": "Renamed and tested."}}]},
-        ]
-        spec = {"model": "scripted", "prompt": "", "maxSteps": 3, "semanticTool": "code_rename",
-                "verificationArgs": ["test"]}
-        with patch.object(probe, "model_turn", side_effect=responses) as model:
-            result = probe.converse(spec, "", worker)
-        messages, tools = model.call_args.args[2:4]
-        self.assertEqual(len(tools), 2)
-        self.assertIn("The semantic edit and the requested Cargo check succeeded", messages[0]["content"])
-        assistant = [m for m in messages if m["role"] == "assistant"]
-        self.assertEqual([m["reasoning_content"] for m in assistant], ["reasoning to replay", ""])
-        self.assertNotIn("reasoning to replay", json.dumps(result))
-
     def test_raw_markup_on_the_last_turn_is_not_a_final_reply(self):
-        ready = {"system": "", "tools": []}
+        ready = {"system": "", "tools": [], "lspEnabled": False}
         worker = SimpleNamespace(stdout=io.BytesIO(probe.FRAME + json.dumps(ready).encode() + b"\n"))
         reply = {"choices": [{"message": {"content": "<｜｜DSML｜｜ calls>"}}]}
         with patch.object(probe, "model_turn", return_value=reply):
             result = probe.converse({"model": "scripted", "prompt": "", "maxSteps": 1,
-                                     "reserveFinalTurn": True}, "", worker)
+                                     "lsp": False}, "", worker)
         self.assertEqual(result["final"], "")
         self.assertTrue(result["invalidFinalReply"])
 
@@ -273,7 +126,7 @@ class CandidateTests(unittest.TestCase):
         suite = real_suite.suite_at(scenarios.FIXTURES["lab"]["path"])
         scenario = suite.by_id("regex-rename-unicode-range")
         names = ("code_rename", "read_file", "apply_patch", "run_command")
-        ready = {"system": "", "semanticTool": "code_rename",
+        ready = {"system": "", "lspEnabled": True,
                  "tools": [{"function": {"name": name}} for name in names]}
         worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
             probe.FRAME + json.dumps(ready).encode() + b"\n"
@@ -288,7 +141,8 @@ class CandidateTests(unittest.TestCase):
 
         def run_probe(command, **_kwargs):
             spec = json.loads(Path(command[-1]).read_text())
-            self.assertIsNone(spec["verificationArgs"])
+            self.assertTrue(spec["lsp"])
+            self.assertNotIn("verificationArgs", spec)
             result = probe.converse(spec, "", worker)
             Path(spec["out"]).write_text(json.dumps(result))
             return SimpleNamespace(returncode=0, stdout="", stderr="")
@@ -313,24 +167,23 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(result["transportError"]["type"], "SSLEOFError")
         self.assertEqual(result["modelTurns"], 2)
         self.assertEqual(result["tokens"], 15)
-        self.assertEqual(result["semanticOutcome"], "applied")
+        self.assertEqual(result["toolUsage"]["code_rename"], {"calls": 1, "dispatched": 1, "ok": 1, "edits": 1})
         self.assertEqual(result["modelMs"], sum(request["ms"] for request in trace["modelRequests"]))
         self.assertEqual(len(trace["steps"]), 1)
         self.assertEqual(trace["modelRequests"][1]["transportError"], result["transportError"])
         self.assertEqual([tool["function"]["name"] for tool in post.call_args.args[2]["tools"]], list(names))
         self.assertEqual([json.loads(line)["name"] for line in worker.stdin.getvalue().splitlines()], ["code_rename"])
 
-    def test_semantic_outcome_distinguishes_dispatch_from_an_applied_edit(self):
+    def test_tool_usage_distinguishes_dispatch_from_an_applied_edit(self):
         tool = "code_extract_function"
         rejected = {"tool": tool, "dispatched": False, "ok": False, "changed": False}
         failed = {**rejected, "dispatched": True}
         unchanged = {**failed, "ok": True}
         applied = {**unchanged, "changed": True}
-        self.assertIsNone(run.semantic_edit_outcome(None, [], True))
-        self.assertEqual(run.semantic_edit_outcome(tool, [rejected], True), "not called")
-        self.assertEqual(run.semantic_edit_outcome(tool, [failed], True), "fallback")
-        self.assertEqual(run.semantic_edit_outcome(tool, [unchanged], False), "no edit")
-        self.assertEqual(run.semantic_edit_outcome(tool, [failed, applied], False), "applied")
+        self.assertEqual(run.tool_usage([]), {})
+        self.assertEqual(run.tool_usage([rejected, failed, unchanged, applied]), {
+            tool: {"calls": 4, "dispatched": 3, "ok": 2, "edits": 1},
+        })
 
     def test_copies_source_edits_and_rejects_build_changes_and_links(self):
         fixture = scenarios.FIXTURES["lab"]
@@ -407,7 +260,7 @@ class RepeatTests(unittest.TestCase):
                     "id": scenario["id"], "trap": scenario["trap"], "gradingPass": infrastructure_error is None,
                     "pass": lsp, "cargoOk": True, "stepLimitReached": not lsp, "maxSteps": 40,
                     "infrastructureError": infrastructure_error, "agentError": None, "checkFailures": [],
-                    "semanticOutcome": "applied" if lsp else None, "transportError": None,
+                    "toolUsage": {}, "lspQueries": 0, "transportError": None,
                     "cargoTail": "", "changed": ["core/src/ticket.rs"], "final": "",
                     "seconds": float(len(modes)), "tokens": tokens, "toolCalls": 1,
                     "modelTurns": 1, "modelMs": 1, "toolMs": 2, "lspStartupMs": 0, "gradingMs": 3,
@@ -449,17 +302,23 @@ class IsolationTest(unittest.TestCase):
             secret.write_text(marker)
             seen = []
             errors = []
+            initial_tools = set()
 
             def next_call(body):
                 available = {tool["function"]["name"] for tool in body["tools"]}
                 replies = [message["content"] for message in body["messages"] if message["role"] == "tool"]
                 self.assertFalse(any(marker in reply for reply in replies))
+                self.assertNotIn("tool_choice", body)
                 if not replies:
-                    self.assertEqual(available, {"code_rename", "explore_context", "read_file"})
+                    self.assertTrue({"code_rename", "code_action", "code_extract_function", "read_file",
+                                     "explore_context", "apply_patch", "run_command"} <= available)
+                    initial_tools.update(available)
                     return "code_rename", {"path": "core/src/ticket.rs", "symbol": "Ticket", "new_name": "Case"}
-                if seen[-1] == "code_rename":
-                    self.assertIn("run_command", available)
-                    self.assertIn("edit(s)", replies[-2])
+                self.assertEqual(available, initial_tools)
+                if len(replies) == 1:
+                    self.assertIn("edit(s)", replies[-1])
+                    return "run_command", {"command": "cargo", "arguments": ["test", "--workspace"]}
+                if len(replies) == 2:
                     self.assertIn("test result: ok", replies[-1])
                     return "run_command", {"command": "sh", "arguments": [
                         "-c", 'test -z "$OAKLET_BENCH_API_KEY" && test ! -e "$1" && printf isolated',
@@ -523,7 +382,8 @@ class IsolationTest(unittest.TestCase):
             result = json.loads(trace)
             self.assertEqual(result["modelTurns"], len(seen) + 1)
             self.assertEqual(result["usage"]["total"], 4 * result["modelTurns"])
-            self.assertTrue(any(step.get("source") == "verification" and step["ok"] for step in result["steps"]))
+            self.assertEqual([step["tool"] for step in result["steps"]], seen)
+            self.assertTrue(all(step["ok"] for step in result["steps"]))
 
 
 if __name__ == "__main__":

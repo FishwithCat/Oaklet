@@ -13,7 +13,7 @@ use crate::tools::{
     Cancel, Tool, ToolContext, ToolError, ToolOutput, compute_diffs, parse_args, write_atomic,
 };
 
-pub(super) struct ExtractFunction;
+pub(in crate::tools) struct ExtractFunction;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

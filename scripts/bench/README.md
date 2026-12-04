@@ -119,7 +119,7 @@ uses `baseUrl`, `apiKey`, and `model`. The host Python probe owns the API key,
 model connection, and transcript.
 
 ```sh
-# list the default scenarios and run a named case with semantic tools
+# list the default scenarios and run a named case with LSP enabled
 python3 scripts/bench/run.py --list
 python3 scripts/bench/run.py --scenario regex-rename-unicode-range --lsp
 python3 scripts/bench/run.py --regression --list
@@ -134,38 +134,22 @@ OAKLET_BENCH_TEST_DOCKER=1 python3 scripts/bench/test_isolation.py
 
 `--no-offline` only applies to the host `--self-check`.
 
-Use `--compare-lsp --repeat 5` to run paired text and operation-scoped attempts
-against the same model, image, prompt, workspace snapshot, and turn budget. Each
-attempt has fresh worker and grading containers. Pair order alternates between
-scenarios and repeats. The signature case uses the normal tool set in both
-modes because it has no matching semantic tool.
+Use `--compare-lsp --repeat 5` to pair LSP off and LSP on against the same model,
+image, task prompt, workspace snapshot, and turn budget. Pair order alternates
+between scenarios and repeats. Each attempt has fresh worker and grading containers.
 
-The Rust Docker worker reuses the production registry, schemas, guidance and
-system prompt. With --lsp, the benchmark uses the scenario's declared operation
-to select one semantic tool for rename, inline, or supported function extraction.
-The first model request for these scenarios offers that tool and read_file.
-Rename also offers explore_context until the first successful lookup, and a second
-turn spent locating a declaration leaves the following turn scoped to code_rename.
-Text mode returns ranked file cards: the defining file first, a few preview
-lines, and the counts for what it did not show, instead of every matching line.
-Other operations narrow to the semantic tool after a first turn without an edit.
-After the tool applies edits, the runner executes the exact Cargo check
-explicitly requested by the scenario when it matches the fixture command.
-The Unicode range rename defers this check to the agent so it can update the
-Rust references, documentation, and doctests before running Cargo.
-The check is logged as a tool call and does not spend a model turn. A successful
-Cargo test returns the test summaries. The probe uses the recorded edit and
-check to guide the next model reply and restores the normal tools for any
-remaining work. It rejects calls outside the offered set during focused turns.
-Scenarios with an explicit turn limit reserve their last request for the final
-text reply.
-After a successful automatic check, their final request summarizes the edit and
-check results from an execution record without replaying the tool-call protocol.
-Scenarios with no matching semantic
-operation or extra work such as protocol strings use the normal tools throughout.
-This measures operation-based routing with an intent supplied by the scenario.
-The desktop agent chooses from its regular tools and verifies changes using the
-affected projects' checks.
+The worker uses the production workspace tool registry, schemas and guidance.
+Every turn receives the same available tools. With LSP enabled, the model can
+use bound references through `explore_context` and choose `code_rename` or
+`code_action` when they fit. Structural Rust extraction is available in both
+modes. The model chooses inspection, editing and verification calls from the
+registry. The runner grades the resulting patch separately in both modes.
+
+The report lists completed LSP lookups and attempted refactor calls and edits.
+The JSON records the available tools and the number of calls, dispatches,
+successes and edits for each tool. Compare results from this protocol with
+other runs using the same LSP policy.
+
 The worker runs offline with only that scenario's
 copy of the project mounted. The host checkout, scoring files, and model
 configuration are outside the worker. The worker tells the model when the

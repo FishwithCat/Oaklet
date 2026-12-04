@@ -116,7 +116,6 @@ SCENARIOS = [
     {
         "id": "regex-rename-unicode-range",
         "op": "rename",
-        "verifyAfterEdit": False,
         "trap": "a debug label and a separate byte range type must survive",
         "prompt": (
             "Rename regex_syntax::hir::ClassUnicodeRange to UnicodeClassRange. Update all "
@@ -145,7 +144,6 @@ SCENARIOS = [
     {
         "id": "regex-extract-unicode-bytes",
         "op": "extract",
-        "semanticTool": "code_extract_function",
         "trap": "the caller retains checked UTF-8 conversion and Unicode property aliases keep working",
         "prompt": (
             "In src/unicode.rs, extract the buffer allocation, in-place normalization, and truncation "

@@ -48,7 +48,7 @@ def run_tool(worker: Path, workspace: Path, args: dict, *, semantic: bool) -> tu
     env.pop("OAKLET_BENCH_LSP", None)
     env["CARGO_NET_OFFLINE"] = "true"
     if semantic:
-        env["OAKLET_BENCH_LSP"] = "explore_context"
+        env["OAKLET_BENCH_LSP"] = "1"
     requests = [
         {"name": "explore_context", "id": f"localization-{attempt}", "args": args}
         for attempt in range(2 if semantic else 1)
@@ -61,6 +61,8 @@ def run_tool(worker: Path, workspace: Path, args: dict, *, semantic: bool) -> tu
         cwd=workspace, env=env, capture_output=True, check=True, timeout=150,
     )
     frames = [json.loads(line[len(FRAME):]) for line in result.stdout.split(b"\n") if line.startswith(FRAME)]
+    if not frames or frames[0].get("lspEnabled") is not semantic:
+        raise ValueError("worker LSP mode does not match the run; rebuild the worker and check rust-analyzer")
     if len(frames) != len(requests) + 1 or any(
         not frame["ok"] or frame["changed"] for frame in frames[1:]
     ):
@@ -125,6 +127,7 @@ def score_candidates(output: str, expected: set[tuple[str, int]]) -> dict:
 def query_metrics(result: dict) -> dict:
     return {
         "toolMs": result["toolMs"], "lspStartupMs": result["lspStartupDeltaMs"],
+        "lspQueries": result["lspQueries"],
         "outputChars": len(result["output"]), "output": result["output"],
     }
 

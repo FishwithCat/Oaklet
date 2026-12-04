@@ -32,38 +32,22 @@ def send(worker, request):
     worker.stdin.flush()
 
 
-def execute(worker, name, call_id, args, *, verification=False, timings=None):
+def execute(worker, name, call_id, args, *, timings):
     request = {"name": name, "id": call_id, "args": args}
-    if verification:
-        request["verification"] = True
     send(worker, request)
     answer = receive(worker)
     ok, output = answer["ok"], answer["output"]
     if not isinstance(ok, bool) or not isinstance(output, str):
         raise ValueError("invalid benchmark worker tool result")
-    if timings is not None and "lspStartupMs" in answer:
-        timings["lspStartupMs"] = answer["lspStartupMs"]
+    for key in ("lspStartupMs", "lspQueries"):
+        if key in answer:
+            timings[key] = answer[key]
     return ok, output, answer.get("changed") is True
 
 
-def model_turn(spec, api_key, messages, tools, request):
-    body = {"model": spec["model"], "messages": messages, "temperature": 0}
-    if tools:
-        body["tools"] = tools
-    if [tool["function"]["name"] for tool in tools] == ["code_rename"]:
-        request["forcedTool"] = "code_rename"
-        body["tool_choice"] = {"type": "function", "function": {"name": "code_rename"}}
-    while True:
-        try:
-            response = post_turn(spec, api_key, body)
-            if "tool_choice" in body:
-                request["forcedToolAccepted"] = True
-            return response
-        except HTTPError as failure:
-            if failure.code not in (400, 422) or not body.pop("tool_choice", None):
-                raise
-            request["forcedToolFallbackStatus"] = failure.code
-            failure.close()
+def model_turn(spec, api_key, messages, tools):
+    body = {"model": spec["model"], "messages": messages, "temperature": 0, "tools": tools}
+    return post_turn(spec, api_key, body)
 
 
 def post_turn(spec, api_key, body):
@@ -100,23 +84,12 @@ def converse(spec, api_key, worker):
     system, tools = ready["system"], ready["tools"]
     if not isinstance(system, str) or not isinstance(tools, list):
         raise ValueError("invalid benchmark worker initialization")
-    semantic_tool = spec.get("semanticTool")
-    first_tools = edit_tools = symbol_tools = verify_tools = []
-    if semantic_tool:
-        if ready.get("semanticTool") != semantic_tool:
-            raise ValueError("benchmark image does not support scoped semantic tools; rebuild without --image")
-        names = {tool["function"]["name"] for tool in tools}
-        if semantic_tool not in names:
-            raise ValueError(f"benchmark worker did not register {semantic_tool}")
-        if semantic_tool == "code_rename":
-            symbol_tools = [tool for tool in tools if tool["function"]["name"] == "explore_context"]
-        first_tools = [tool for tool in tools if tool["function"]["name"] in (semantic_tool, "read_file")] + symbol_tools
-        edit_tools = [tool for tool in first_tools if tool["function"]["name"] == semantic_tool]
-        verify_tools = [tool for tool in tools if tool["function"]["name"] == "run_command"]
+    if ready.get("lspEnabled") is not spec["lsp"]:
+        raise ValueError("worker LSP mode does not match the run; rebuild the image and check rust-analyzer")
+    available_tools = [tool["function"]["name"] for tool in tools]
     messages = [{"role": "system", "content": system}, {"role": "user", "content": spec["prompt"]}]
     started = time.monotonic()
     steps = []
-    evidence = []
     model_requests = []
     prompt_tokens = completion_tokens = 0
     final = ""
@@ -124,58 +97,12 @@ def converse(spec, api_key, worker):
     invalid_final = False
     error = None
     turns = 0
-    verify_next = False
-    summarize_next = False
-    verification_succeeded = False
-    verification_args = spec.get("verificationArgs")
-    verify_after_edit = spec.get("verifyAfterEdit", True)
-    attempted_edit = False
-    lookup_turn = 0
-    rename_retry_turn = 0
     max_steps = spec["maxSteps"]
     for turns in range(1, max_steps + 1):
-        next_tools = tools
-        instruction = ""
-        final_turn = summarize_next or (spec.get("reserveFinalTurn") and turns == max_steps)
-        if final_turn:
-            next_tools = []
-            instruction = "This is the reserved final turn. Reply in plain text with the result and the checks actually run."
-        elif verify_next and verify_tools:
-            next_tools = verify_tools
-            instruction = "The semantic edit was applied. Run the requested test in the foreground with run_command."
-        elif verification_succeeded:
-            instruction = (
-                "The semantic edit and the requested Cargo check succeeded. "
-                "Use the recorded changed files and check result to finish. "
-                "Call a tool only for a specific requirement they leave unresolved."
-            )
-        elif semantic_tool and turns == 1:
-            next_tools = first_tools
-            names = ", ".join(tool["function"]["name"] for tool in next_tools)
-            instruction = f"Tools available for this turn: {names}."
-        elif semantic_tool and not attempted_edit and (turns == 2 or (turns == 3 and lookup_turn == 2) or turns == rename_retry_turn):
-            location_tools = symbol_tools if not lookup_turn else []
-            next_tools = edit_tools + location_tools
-            instruction = f"Use {semantic_tool} for the requested edit on this turn."
-            if turns == rename_retry_turn:
-                instruction += " The declaration was already located. The previous turn requested unavailable tools."
-            if location_tools:
-                instruction += " If you need the exact declaration position, call explore_context on its file."
-        verify_next = False
-        verification_succeeded = False
-        turn_messages = messages
-        if summarize_next:
-            turn_messages = [
-                {"role": "system", "content": "Write a plain-text final reply from the recorded edit and check results. Report only actions and outcomes supported by the execution record."},
-                {"role": "user", "content": f"Original request:\n{spec['prompt']}\n\nExecution record:\n{json.dumps(evidence)}"},
-            ]
-        elif instruction:
-            turn_messages = [{"role": "system", "content": f"{system}\n\n{instruction}"}, *messages[1:]]
-        offered = {tool["function"]["name"] for tool in next_tools}
-        request = {"turn": turns, "toolCount": len(next_tools)}
+        request = {"turn": turns, "toolCount": len(tools)}
         request_started = time.monotonic()
         try:
-            response = model_turn(spec, api_key, turn_messages, next_tools, request)
+            response = model_turn(spec, api_key, messages, tools)
         except HTTPError as failure:
             request["httpStatus"] = failure.code
             with failure:
@@ -208,8 +135,6 @@ def converse(spec, api_key, worker):
         calls = message.get("tool_calls") or []
         if not calls:
             if not content.strip() or "<｜｜DSML｜｜" in content:
-                if final_turn and turns < max_steps:
-                    continue
                 invalid_final = True
                 break
             final = content
@@ -226,59 +151,25 @@ def converse(spec, api_key, worker):
             timings = {}
             changed = False
             dispatched = False
-            if instruction and name not in offered:
-                choices = ", ".join(sorted(offered))
-                next_step = f"Choose from {choices}." if choices else "Reply with the result."
-                ok, output = False, f"Tool {name!r} is unavailable this turn. {next_step}"
+            try:
+                args = json.loads(raw) if raw.strip() else {}
+            except json.JSONDecodeError as failure:
+                ok, output = False, f"Invalid tool arguments: {failure}"
             else:
-                try:
-                    args = json.loads(raw) if raw.strip() else {}
-                except json.JSONDecodeError as failure:
-                    ok, output = False, f"Invalid tool arguments: {failure}"
-                else:
-                    dispatched = True
-                    ok, output, changed = execute(worker, name, call_id, args, timings=timings)
-            if name == semantic_tool:
-                evidence.append({"tool": name, "arguments": raw, "ok": ok, "output": output})
-            if name == semantic_tool and (not ok or changed):
-                attempted_edit = True
-                verify_next = verify_next or (ok and changed and verify_after_edit)
-            if name == "explore_context" and ok:
-                lookup_turn = turns
+                dispatched = True
+                ok, output, changed = execute(worker, name, call_id, args, timings=timings)
             steps.append({"step": turns - 1, "tool": name, "args": raw, "ok": ok,
                           "dispatched": dispatched, "changed": changed,
                           "ms": int((time.monotonic() - call_started) * 1000),
                           "outputChars": len(output), "outputHead": output[:600], **timings})
             messages.append({"role": "tool", "tool_call_id": call_id, "content": output})
 
-        if (lookup_turn and not rename_retry_turn and offered == {"code_rename"}
-                and all(call.get("function", {}).get("name") not in offered for call in calls)):
-            rename_retry_turn = turns + 1
-
-        if verify_next and verification_args:
-            call_id = f"oaklet-verification-{turns}"
-            args = {"command": "cargo", "arguments": verification_args}
-            raw = json.dumps(args)
-            messages.append({"role": "assistant", "content": "", "reasoning_content": "", "tool_calls": [
-                {"id": call_id, "type": "function", "function": {"name": "run_command", "arguments": raw}}
-            ]})
-            call_started = time.monotonic()
-            timings = {}
-            ok, output, _ = execute(worker, "run_command", call_id, args, verification=True, timings=timings)
-            steps.append({"step": turns - 1, "tool": "run_command", "args": raw, "ok": ok,
-                          "ms": int((time.monotonic() - call_started) * 1000),
-                          "outputChars": len(output), "outputHead": output[:600], "source": "verification", **timings})
-            messages.append({"role": "tool", "tool_call_id": call_id, "content": output})
-            verify_next = False
-            evidence.append({"tool": "run_command", "arguments": raw, "ok": ok, "output": output})
-            verification_succeeded = ok
-            summarize_next = ok and bool(spec.get("reserveFinalTurn"))
-
     return {
         "workspace": "/workspace",
         "model": spec["model"],
         "durationMs": int((time.monotonic() - started) * 1000),
         "modelTurns": turns,
+        "availableTools": available_tools,
         "modelRequests": model_requests,
         "steps": steps,
         "final": final,

@@ -239,6 +239,7 @@ fn projects_every_tool_once() {
             "glob",
             "explore_context",
             "structural_search",
+            "code_extract_function",
             "run_command",
             "job_list",
             "job_output",

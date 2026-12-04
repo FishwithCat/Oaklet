@@ -5,7 +5,7 @@
 //! diff and atomic-write path.
 
 mod explore;
-mod extract;
+pub(super) mod extract;
 
 pub(super) use explore::ExploreContext;
 
@@ -24,28 +24,14 @@ use super::{Tool, ToolAccess, ToolContext, ToolError, ToolOutput, ToolRegistry};
 use crate::lsp::{Lsp, LspError, RenameTarget};
 
 pub(crate) fn register(registry: &mut ToolRegistry, lsp: Arc<Lsp>) {
-    register_matching(registry, lsp, |_| true);
-}
-
-pub(crate) fn register_matching(
-    registry: &mut ToolRegistry,
-    lsp: Arc<Lsp>,
-    include: impl Fn(&str) -> bool,
-) {
     if !lsp.available() {
         return;
     }
-    let extract = extract::ExtractFunction;
-    if include(extract.name()) {
-        registry.push(Box::new(extract));
-    }
     for name in ["code_rename", "code_action"] {
-        if include(name) {
-            registry.push(Box::new(CodeTool {
-                name,
-                lsp: lsp.clone(),
-            }));
-        }
+        registry.push(Box::new(CodeTool {
+            name,
+            lsp: lsp.clone(),
+        }));
     }
 }
 
@@ -133,10 +119,10 @@ impl Tool for CodeTool {
     fn guidance(&self) -> &'static str {
         match self.name {
             "code_rename" => {
-                "Prefer code_rename for symbol renames. Resolve ambiguity with explore_context. If unavailable, verify affected uses before manual edits."
+                "Use code_rename first for a symbol rename when its declaration file and name are known. Resolve ambiguous names with explore_context and pass the declaration's position. Check documentation, strings and generated uses for follow-up edits."
             }
             "code_action" => {
-                "Apply a matching code_action using its listed title, range and kind filter. Use source edits if no action fits."
+                "For a refactor on a known selection, list code_action results there, then apply a matching action by its exact title and range. Use source edits if no action fits."
             }
             _ => "",
         }
@@ -834,8 +820,7 @@ mod tests {
         let source = "package example\n\nfunc value() int { return 1 }\n";
         std::fs::write(root.join("go.mod"), "module example\n").unwrap();
         std::fs::write(&file, source).unwrap();
-        let mut registry = ToolRegistry::new_with_lsp(Some(lsp.clone()));
-        register(&mut registry, lsp);
+        let registry = ToolRegistry::new_with_lsp(Some(lsp));
 
         let schemas = registry.schemas();
         for name in [
