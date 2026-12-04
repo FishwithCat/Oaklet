@@ -41,6 +41,10 @@ type EconomizerStatus = {
 
 type EconomizerFields = Pick<AppConfig, "economizer">;
 
+// Status messages live next to the section whose action produced them, so a
+// click is confirmed where the user is looking.
+type Notice = { text: string; at: "tools" | "facts" | "snapshots" };
+
 function formatPercent(value: number | null): string {
   if (value === null) return "No data";
   return `${value.toFixed(1)}%`;
@@ -60,7 +64,7 @@ export function EconomizerSettings({
 }) {
   const [status, setStatus] = useState<EconomizerStatus | null>(null);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState("");
   const mounted = useRef(true);
 
@@ -95,13 +99,14 @@ export function EconomizerSettings({
     if (tools.length === 0) return;
     setBusy("apply");
     setError("");
-    setNotice("");
+    setNotice(null);
     try {
       await invoke("economizer_apply_tools", { tools });
       if (!mounted.current) return;
-      setNotice(
-        "Saved. New chats will leave these tools out; open chats keep their current tool set until Refresh.",
-      );
+      setNotice({
+        at: "tools",
+        text: "Saved. New chats will leave these tools out; open chats keep their current tool set until Refresh.",
+      });
       load();
     } catch (failure) {
       if (mounted.current) setError(errorText(failure));
@@ -114,13 +119,14 @@ export function EconomizerSettings({
     if (tools.length === 0) return;
     setBusy("restore");
     setError("");
-    setNotice("");
+    setNotice(null);
     try {
       await invoke("economizer_restore_tools", { tools });
       if (!mounted.current) return;
-      setNotice(
-        "Restored. New chats see these tools again; open chats update after Refresh.",
-      );
+      setNotice({
+        at: "tools",
+        text: "Restored. New chats see these tools again; open chats update after Refresh.",
+      });
       load();
     } catch (failure) {
       if (mounted.current) setError(errorText(failure));
@@ -132,13 +138,14 @@ export function EconomizerSettings({
   async function forgetFact(factId: string) {
     setBusy(`forget-${factId}`);
     setError("");
-    setNotice("");
+    setNotice(null);
     try {
       await invoke("economizer_forget_fact", { factId });
       if (!mounted.current) return;
-      setNotice(
-        "Forgotten. It will not be injected or learned again; open chats keep their current snapshot until Refresh.",
-      );
+      setNotice({
+        at: "facts",
+        text: "Forgotten. It will not be injected or learned again; open chats keep their current snapshot until Refresh.",
+      });
       load();
     } catch (failure) {
       if (mounted.current) setError(errorText(failure));
@@ -150,15 +157,17 @@ export function EconomizerSettings({
   async function refreshPrefix() {
     setBusy("refresh");
     setError("");
-    setNotice("");
+    setNotice(null);
     try {
       const cleared = await invoke<number>("economizer_refresh_prefix");
       if (!mounted.current) return;
-      setNotice(
-        cleared === 0
-          ? "No prompt snapshots needed a refresh."
-          : `Refreshed ${cleared} prompt snapshot${cleared === 1 ? "" : "s"}. The next run in each chat is a cold cache request.`,
-      );
+      setNotice({
+        at: "snapshots",
+        text:
+          cleared === 0
+            ? "No chat had a frozen snapshot yet."
+            : `Refreshed ${cleared} chat snapshot${cleared === 1 ? "" : "s"}. Each chat's next run is a cold cache request.`,
+      });
       load();
     } catch (failure) {
       if (mounted.current) setError(errorText(failure));
@@ -322,9 +331,11 @@ export function EconomizerSettings({
                   {busy === "apply" ? "Applying..." : "Apply"}
                 </button>
               </div>
-              <p className="agent-tool-names">
-                {status.candidates.join(", ")}
-              </p>
+              <ul className="agent-tool-list">
+                {status.candidates.map((tool) => (
+                  <li key={tool}>{tool}</li>
+                ))}
+              </ul>
             </div>
           )}
 
@@ -334,12 +345,14 @@ export function EconomizerSettings({
               <p className="field-hint">
                 Shown for context. Built-in core tools are never pruned.
               </p>
-              <p className="agent-tool-names">
-                {status.unusedTools.join(", ")}
-              </p>
+              <ul className="agent-tool-list">
+                {status.unusedTools.map((tool) => (
+                  <li key={tool}>{tool}</li>
+                ))}
+              </ul>
             </div>
           ) : (
-            <p className="field-hint">
+            <p className="field-hint agent-note">
               Every tool in the current registry appears in recent history.
             </p>
           )}
@@ -381,61 +394,79 @@ export function EconomizerSettings({
           )}
 
           {restored.length > 0 && (
-            <p className="field-hint">
+            <p className="field-hint agent-note">
               Restored and kept visible: {restored.map((tool) => tool.tool).join(", ")}.
             </p>
           )}
 
-          <div className="agent-block">
-            <div className="agent-block-head">
-              <div>
-                <strong>Command-form facts</strong>
-                <p className="field-hint">
-                  Learn only when the same environment error repeats across
-                  sessions. Facts are scoped to this Git repository.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => void refreshPrefix()}
-                disabled={busy !== ""}
-              >
-                {busy === "refresh" ? "Refreshing..." : "Refresh snapshots"}
-              </button>
-            </div>
-            {activeFacts.length === 0 ? (
-              <p className="field-hint">No learned facts for this repository yet.</p>
-            ) : (
-              <ul className="agent-list">
-                {activeFacts.map((fact) => (
-                  <li key={fact.id}>
-                    <div className="agent-fact">
-                      <span className="agent-name">
-                        {fact.intent}: {fact.failingForm} → {fact.workingForm}
-                      </span>
-                      <span className="field-hint">
-                        {fact.errorClass} · {fact.status} · {fact.evidence}{" "}
-                        session{fact.evidence === 1 ? "" : "s"}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void forgetFact(fact.id)}
-                      disabled={busy !== ""}
-                    >
-                      {busy === `forget-${fact.id}` ? "Forgetting..." : "Forget"}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          {notice && (
+          {notice?.at === "tools" && (
             <p className="agent-status" role="status">
-              {notice}
+              {notice.text}
             </p>
           )}
+
+          <h3 className="data-heading">Learned facts</h3>
+          <p className="field-hint">
+            Learned only when the same environment error repeats across
+            sessions in this Git repository.{" "}
+            {draft.economizer.microSkills
+              ? "New chats receive them as clearly marked, possibly stale hints."
+              : "Injection is off, so new chats do not receive them."}
+          </p>
+          {activeFacts.length === 0 ? (
+            <p className="field-hint agent-empty">
+              No learned facts for this repository yet.
+            </p>
+          ) : (
+            <ul className="agent-list">
+              {activeFacts.map((fact) => (
+                <li key={fact.id}>
+                  <div className="agent-fact">
+                    <span className="agent-name">
+                      {fact.intent}: {fact.failingForm} → {fact.workingForm}
+                    </span>
+                    <span className="field-hint">
+                      {fact.errorClass} · {fact.status} · {fact.evidence}{" "}
+                      session{fact.evidence === 1 ? "" : "s"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void forgetFact(fact.id)}
+                    disabled={busy !== ""}
+                  >
+                    {busy === `forget-${fact.id}` ? "Forgetting..." : "Forget"}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {notice?.at === "facts" && (
+            <p className="agent-status" role="status">
+              {notice.text}
+            </p>
+          )}
+
+          <h3 className="data-heading">Prompt snapshots</h3>
+          <p className="field-hint">
+            Tools and facts are frozen when a chat starts so its prompt cache
+            stays stable. Refresh applies the current settings and facts to
+            open chats; each chat's next run is a cold cache request.
+          </p>
+          <div className="agent-action-row">
+            <button
+              type="button"
+              onClick={() => void refreshPrefix()}
+              disabled={busy !== ""}
+            >
+              {busy === "refresh" ? "Refreshing..." : "Refresh snapshots"}
+            </button>
+            {notice?.at === "snapshots" && (
+              <p className="agent-status" role="status">
+                {notice.text}
+              </p>
+            )}
+          </div>
         </>
       )}
 

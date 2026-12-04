@@ -490,18 +490,32 @@ button.danger:hover:not(:disabled) {
 }
 
 .agent-block {
-  margin-top: 18px;
+  margin-top: 20px;
+}
+
+.agent-note {
+  margin-top: 10px;
+}
+
+.agent-empty {
+  margin-top: 8px;
 }
 
 .agent-block-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 14px;
+  gap: 8px 14px;
 }
 
 .agent-block-head > div {
   min-width: 0;
+}
+
+.agent-block-head > button {
+  flex: none;
+  white-space: nowrap;
 }
 
 .agent-block-head strong {
@@ -510,12 +524,17 @@ button.danger:hover:not(:disabled) {
   font-size: 12.5px;
 }
 
-.agent-tool-names {
-  margin: 6px 0 0;
+.agent-tool-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 14px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
   color: var(--muted);
   font-family: var(--mono);
   font-size: 11px;
-  line-height: 1.6;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
@@ -556,6 +575,30 @@ button.danger:hover:not(:disabled) {
   min-width: 0;
 }
 
+.agent-action-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+}
+
 .agent-status {
-  margin-top: 14px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.error-text.agent-status {
+  color: var(--red);
+}
+
+.economizer-settings > .error-text.agent-status {
+  margin-top: 12px;
+}
+
+.agent-block .agent-status {
+  margin-top: 8px;
 }
