@@ -5,10 +5,10 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
 
 use super::SessionSummary;
+use crate::app::windows::workspace_for_window;
 use crate::store::{SessionMeta, Store};
 use crate::tools::CancelHandle;
-use crate::windows::workspace_for_window;
-use crate::worktrees::{self, Checkout, WaitingTurn};
+use crate::workspace::worktrees::{self, Checkout, WaitingTurn};
 use crate::{AppState, SharedState};
 
 #[derive(Serialize)]

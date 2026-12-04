@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex};
 use tauri::AppHandle;
 
 use super::{ChatState, run::trim_incomplete_tool_block};
+use crate::shared::context;
 use crate::store;
-use crate::{SharedState, compaction, context};
+use crate::{SharedState, compaction};
 
 /// Clears the manual-compaction flag even if the command is dropped mid-way.
 pub(super) struct CompactionSlot<'a> {
@@ -65,8 +66,8 @@ pub(super) async fn compact_session(
     let (instructions, sources) = tauri::async_runtime::spawn_blocking(move || {
         let root = Path::new(&workspace);
         (
-            crate::instructions::WorkspaceInstructions::load(root).render(),
-            crate::architecture::prompt_model_sources(root),
+            crate::workspace::instructions::WorkspaceInstructions::load(root).render(),
+            crate::workspace::architecture::prompt_model_sources(root),
         )
     })
     .await

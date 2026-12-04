@@ -16,7 +16,7 @@ pub struct ToolRegistry {
     tools: Vec<Box<dyn Tool>>,
     warnings: Vec<String>,
     access: Arc<Access>,
-    planning: Option<crate::architecture::PlanningScope>,
+    planning: Option<crate::workspace::architecture::PlanningScope>,
     approved_plan: Option<u64>,
 }
 
@@ -43,9 +43,9 @@ impl ToolRegistry {
             .push(Box::new(skill::LoadSkill::new(catalog)));
 
         let runtime_started = std::time::Instant::now();
-        let node = crate::architecture::run_node();
-        let helper = crate::architecture::find_helper(app);
-        crate::log::key(format_args!(
+        let node = crate::workspace::architecture::run_node();
+        let helper = crate::workspace::architecture::find_helper(app);
+        crate::shared::log::key(format_args!(
             "[oaklet] runtime discovery {} ms (node {}, helper {})",
             runtime_started.elapsed().as_millis(),
             node.is_some(),
@@ -65,7 +65,7 @@ impl ToolRegistry {
             cancel,
         )
         .await;
-        crate::log::key(format_args!(
+        crate::shared::log::key(format_args!(
             "[oaklet] mcp discovery {} ms ({} tools from {} servers)",
             mcp_started.elapsed().as_millis(),
             tools.len(),
@@ -125,11 +125,14 @@ impl ToolRegistry {
     }
 
     /// Model selected when this run started, used to focus the system prompt.
-    pub fn set_planning_scope(&mut self, planning: Option<crate::architecture::PlanningScope>) {
+    pub fn set_planning_scope(
+        &mut self,
+        planning: Option<crate::workspace::architecture::PlanningScope>,
+    ) {
         self.planning = planning;
     }
 
-    pub fn planning_scope(&self) -> Option<&crate::architecture::PlanningScope> {
+    pub fn planning_scope(&self) -> Option<&crate::workspace::architecture::PlanningScope> {
         self.planning.as_ref()
     }
 

@@ -3,7 +3,7 @@ use std::fmt::Write;
 
 use tree_sitter::{Node, Tree};
 
-use crate::syntax::{Grammar, walk_nodes};
+use crate::shared::syntax::{Grammar, walk_nodes};
 
 use super::diff::line_changes;
 

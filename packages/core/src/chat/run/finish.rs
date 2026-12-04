@@ -282,7 +282,7 @@ impl RunContext {
             match self.prepare_resume(&session.workspace) {
                 Ok(run) => followup = run,
                 Err(error) => {
-                    crate::log::key(format_args!(
+                    crate::shared::log::key(format_args!(
                         "[oaklet] queued message not delivered: {error}"
                     ));
                     session.items.push(json!({
@@ -313,7 +313,7 @@ impl RunContext {
         }
 
         if let Some(save_error) = &save_error {
-            crate::log::key(format_args!("[oaklet] {save_error}"));
+            crate::shared::log::key(format_args!("[oaklet] {save_error}"));
         }
 
         match status {

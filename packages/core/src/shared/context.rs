@@ -568,7 +568,10 @@ mod request_budget_tests {
 
         assert_eq!(fill_missing_thought_signatures(&mut messages), 1);
         let calls = messages[1]["tool_calls"].as_array().unwrap();
-        assert_eq!(calls[0]["extra_content"]["google"]["thought_signature"], "sig-1");
+        assert_eq!(
+            calls[0]["extra_content"]["google"]["thought_signature"],
+            "sig-1"
+        );
         assert_eq!(
             calls[1]["extra_content"]["google"]["thought_signature"],
             MISSING_SIGNATURE_PLACEHOLDER

@@ -418,6 +418,14 @@ rules and skips binary files.
 
 ## Backend and UI
 
+Rust modules are grouped by responsibility under `packages/core/src/`: `agent/`
+owns the turn loop, `app/` owns Tauri lifecycle, config, windows and updates,
+`chat/` owns sessions and runs, `store/` owns SQLite persistence, `tools/` owns
+the tool registry, and `workspace/` owns files, Git, worktrees, instruction
+files and architecture discovery. Cross-cutting infrastructure such as logging,
+paths, HTTP, the login-shell environment, process trees, spill storage, token
+accounting and syntax parsing lives in `shared/`.
+
 The Rust side owns sessions and runs. A session's model history and rendered
 transcript live in a SQLite database under the app data directory, and every run
 is recorded from start to finish. Rust streams deltas over Tauri events,
@@ -440,8 +448,8 @@ its existing window. A second app launch focuses the last active window, or
 
 Every process Oaklet starts for a command, background job, Git worktree
 operation, MCP server, or LikeC4 helper is owned by
-`packages/core/src/process_tree.rs`. On POSIX it terminates the child's process
-group; on Windows it assigns the child to a Job Object right after spawning and
+`packages/core/src/shared/process_tree.rs`. On POSIX it terminates the child's
+process group; on Windows it assigns the child to a Job Object right after spawning and
 terminates the job. Descendants created later belong to the same tree, so
 closing a window, quitting, stopping a job, or a timeout leaves nothing running.
 

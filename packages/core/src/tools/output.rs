@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::spill;
+use crate::shared::spill;
 
 use super::{FileDiff, ToolContext};
 

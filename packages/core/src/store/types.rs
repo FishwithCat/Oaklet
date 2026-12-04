@@ -5,8 +5,8 @@ use serde_json::Value;
 
 use super::projection;
 use crate::agent::Usage;
-use crate::architecture::Diagnostic;
-use crate::context::{self, ContextSegment};
+use crate::shared::context::{self, ContextSegment};
+use crate::workspace::architecture::Diagnostic;
 
 /// One append-only transcript entry.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

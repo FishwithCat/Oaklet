@@ -14,10 +14,11 @@ use tauri::{AppHandle, Emitter};
 
 use super::transcript::{settle_streaming, view_from_window};
 use super::{InputMode, JobNotice, PendingInputView, RunHandle, SessionView, Tone, mentions};
+use crate::SharedState;
 use crate::agent::Usage;
+use crate::shared::context;
 use crate::store::{self, EventPayload, NewUserTurn};
 use crate::tools::{Access, CancelHandle};
-use crate::{SharedState, context};
 
 /// What opened a run. Background notices never unlock execution tools.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -338,7 +339,7 @@ where
 {
     if let Err(payload) = std::panic::AssertUnwindSafe(run).catch_unwind().await {
         let detail = panic_detail(payload.as_ref());
-        crate::log::key(format_args!("[oaklet] agent task panicked: {detail}"));
+        crate::shared::log::key(format_args!("[oaklet] agent task panicked: {detail}"));
         ctx.finish_error(
             messages,
             format!("The agent stopped unexpectedly: {detail}"),
@@ -484,7 +485,7 @@ pub struct RunContext {
     /// Capability gate shared with the tool registry.
     access: Arc<Access>,
     /// Architecture model selected when the run started.
-    planning: Option<crate::architecture::PlanningScope>,
+    planning: Option<crate::workspace::architecture::PlanningScope>,
     /// Plan version the user approved for this run, if any.
     confirmed_plan: Option<u64>,
     /// Latest draft validation, attached to the plan when the turn finishes.
@@ -582,7 +583,7 @@ impl RunContext {
         &self.access
     }
 
-    pub fn planning_scope(&self) -> Option<&crate::architecture::PlanningScope> {
+    pub fn planning_scope(&self) -> Option<&crate::workspace::architecture::PlanningScope> {
         self.planning.as_ref()
     }
 

@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-use crate::process_tree::ProcessTree;
+use crate::shared::process_tree::ProcessTree;
 use crate::store;
 
 use super::shell::{command_label, command_process};
@@ -256,13 +256,13 @@ impl JobRegistry {
             .closed_workspaces
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if closed.contains(&crate::paths::workspace_identity(workspace)) {
+        if closed.contains(&crate::shared::paths::workspace_identity(workspace)) {
             return Err("The workspace window is closed.".into());
         }
         self.prune();
         let mut process = command_process(command, arguments);
         process
-            .current_dir(crate::paths::process_path(workspace))
+            .current_dir(crate::shared::paths::process_path(workspace))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -281,7 +281,7 @@ impl JobRegistry {
         let (cancel, cancellation) = CancelHandle::new();
         let job = Arc::new(Job {
             id: id.clone(),
-            workspace: crate::paths::workspace_identity(workspace),
+            workspace: crate::shared::paths::workspace_identity(workspace),
             owner,
             command: command_label(command, arguments),
             started_at: store::now_ms() as u64,
@@ -315,7 +315,7 @@ impl JobRegistry {
         self.closed_workspaces
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&crate::paths::workspace_identity(workspace));
+            .remove(&crate::shared::paths::workspace_identity(workspace));
     }
 
     /// Reject new jobs after a workspace window closes.
@@ -323,7 +323,7 @@ impl JobRegistry {
         self.closed_workspaces
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(crate::paths::workspace_identity(workspace));
+            .insert(crate::shared::paths::workspace_identity(workspace));
     }
 
     fn get(&self, workspace: &Path, id: &str) -> Result<Arc<Job>, String> {
@@ -334,7 +334,7 @@ impl JobRegistry {
             .get(id)
             .cloned()
             .ok_or_else(|| format!("Unknown job id: {id}"))?;
-        if job.workspace != crate::paths::workspace_identity(workspace) {
+        if job.workspace != crate::shared::paths::workspace_identity(workspace) {
             return Err(format!("Unknown job id: {id}"));
         }
         Ok(job)
@@ -342,7 +342,7 @@ impl JobRegistry {
 
     pub fn list(&self, workspace: &Path) -> String {
         self.prune();
-        let workspace = crate::paths::workspace_identity(workspace);
+        let workspace = crate::shared::paths::workspace_identity(workspace);
         let mut jobs: Vec<Arc<Job>> = self
             .jobs
             .lock()
@@ -442,7 +442,7 @@ impl JobRegistry {
 
     #[cfg(test)]
     fn kill_workspace(&self, workspace: &Path) {
-        let workspace = crate::paths::workspace_identity(workspace);
+        let workspace = crate::shared::paths::workspace_identity(workspace);
         for job in self.matching_jobs(|job| job.workspace == workspace) {
             job.stop();
         }
@@ -463,7 +463,7 @@ impl JobRegistry {
     }
 
     pub async fn wait_for_exit(&self, workspace: Option<&Path>) {
-        let workspace = workspace.map(crate::paths::workspace_identity);
+        let workspace = workspace.map(crate::shared::paths::workspace_identity);
         for job in
             self.matching_jobs(|job| workspace.as_ref().is_none_or(|key| &job.workspace == key))
         {
@@ -836,7 +836,7 @@ mod tests {
                         }),
                         collected: std::sync::atomic::AtomicBool::new(false),
                         cancel: crate::tools::CancelHandle::new().0,
-                        tree: Mutex::new(crate::process_tree::ProcessTree::new(None)),
+                        tree: Mutex::new(crate::shared::process_tree::ProcessTree::new(None)),
                     }),
                 );
             }

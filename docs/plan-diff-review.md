@@ -16,7 +16,7 @@
 - 复用 Source Control 左侧的可调宽度区域。**Changes** 显示文件列表，**Commits** 在同一区域内显示提交选择和所选提交的文件列表。按目录和路径稳定排序，支持按路径筛选。显示新增、修改、删除和重命名，重命名可查看原路径。已有可靠的增删行统计时在列表中显示。
 - **Changes** 复用现有状态列表和单文件 Diff。**Commits** 先取所选提交的变更文件元数据，再取选中文件的补丁。文件列表的加载与单个补丁的大小分开，单文件补丁继续应用现有大小上限。历史提交沿用现有的比较语义，合并提交以第一父提交为基线，根提交以空树为基线。
 - 保留当前选中的文件。刷新后若该文件仍存在，就继续选中它。如果文件已消失，选中列表中的相邻文件。按工作区、视图、提交和路径匹配请求结果，防止快速切换或刷新时显示过期内容。补丁超限、加载失败、二进制和只有文件元数据变化分别显示对应状态，文件列表仍可继续浏览。
-- 保留 Files 编辑器调用的 `git_diff` 接口及其行号行为。提交按文件取补丁后，符号查询和图片预览也使用该文件对应的版本。[Source Control](../packages/desktop/src/features/source-control/SourceControl.tsx) · [数据加载](../packages/desktop/src/features/source-control/useSourceControl.ts) · [Git 读取](../packages/core/src/git.rs)
+- 保留 Files 编辑器调用的 `git_diff` 接口及其行号行为。提交按文件取补丁后，符号查询和图片预览也使用该文件对应的版本。[Source Control](../packages/desktop/src/features/source-control/SourceControl.tsx) · [数据加载](../packages/desktop/src/features/source-control/useSourceControl.ts) · [Git 读取](../packages/core/src/workspace/git.rs)
 
 ## 2. 按变更块导航
 

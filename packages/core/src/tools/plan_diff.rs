@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 use super::{
     PLAN_BASELINE_CHANGED, Tool, ToolAccess, ToolContext, ToolError, ToolOutput, parse_args,
 };
-use crate::architecture::{self, Diagnostic, MAX_SOURCE_FILE_BYTES, run_helper_watch};
 use crate::store::{PlanValidation, PlanValidationStatus};
+use crate::workspace::architecture::{self, Diagnostic, MAX_SOURCE_FILE_BYTES, run_helper_watch};
 
 static NEXT_DRAFT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -424,8 +424,8 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::architecture::{PlanningScope, find_node};
     use crate::tools::{Access, CancelHandle, Workspace};
+    use crate::workspace::architecture::{PlanningScope, find_node};
 
     const WORKER_DRAFT: &str = r#"diff worker 'Add background worker' {
   add {

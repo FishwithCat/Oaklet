@@ -3,8 +3,11 @@ use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager, State, WebviewWindow, Window, WindowEvent};
 
-use crate::config::remember_default_workspace;
-use crate::{AppState, SharedState, architecture, chat, log, shutdown, tools};
+use crate::app::config::remember_default_workspace;
+use crate::app::shutdown;
+use crate::shared::log;
+use crate::workspace::architecture;
+use crate::{AppState, SharedState, chat, tools};
 
 const MAX_WORKSPACE_WINDOWS: usize = 8;
 
@@ -17,7 +20,7 @@ pub struct WindowRegistry {
 
 impl WindowRegistry {
     pub(crate) fn register(&mut self, label: String, workspace: PathBuf) -> Result<(), String> {
-        let key = crate::paths::workspace_identity(&workspace);
+        let key = crate::shared::paths::workspace_identity(&workspace);
         if let Some(existing) = self.by_workspace.get(&key)
             && existing != &label
         {
@@ -28,11 +31,11 @@ impl WindowRegistry {
         if let Some(previous) = self.by_label.insert(label.clone(), workspace.clone())
             && self
                 .by_workspace
-                .get(&crate::paths::workspace_identity(&previous))
+                .get(&crate::shared::paths::workspace_identity(&previous))
                 .is_some_and(|existing| existing == &label)
         {
             self.by_workspace
-                .remove(&crate::paths::workspace_identity(&previous));
+                .remove(&crate::shared::paths::workspace_identity(&previous));
         }
         self.by_workspace.insert(key, label.clone());
         self.last_focused = Some(label);
@@ -41,7 +44,7 @@ impl WindowRegistry {
 
     fn remove_label(&mut self, label: &str) -> Option<PathBuf> {
         let workspace = self.by_label.remove(label)?;
-        let key = crate::paths::workspace_identity(&workspace);
+        let key = crate::shared::paths::workspace_identity(&workspace);
         if self
             .by_workspace
             .get(&key)
@@ -65,7 +68,7 @@ impl WindowRegistry {
 
     fn label_for(&self, workspace: &Path) -> Option<&str> {
         self.by_workspace
-            .get(&crate::paths::workspace_identity(workspace))
+            .get(&crate::shared::paths::workspace_identity(workspace))
             .map(String::as_str)
     }
 
@@ -100,7 +103,7 @@ pub(crate) fn workspace_for_window(state: &AppState, label: &str) -> Result<Path
         if !workspace.is_dir() {
             return Err(format!(
                 "Workspace is unavailable: {}",
-                crate::paths::display_path(&workspace)
+                crate::shared::paths::display_path(&workspace)
             ));
         }
         return Ok(workspace);
@@ -279,7 +282,7 @@ fn open_workspace_window(
         windows.register(label.clone(), workspace.clone())?;
     }
 
-    let title = crate::paths::display_path(&workspace);
+    let title = crate::shared::paths::display_path(&workspace);
     let mut builder =
         tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::App("index.html".into()))
             .title(&title)

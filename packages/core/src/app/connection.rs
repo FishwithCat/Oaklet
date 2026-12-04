@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::config::ProxyMode;
+use crate::app::config::ProxyMode;
 use crate::tools::cap;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -45,7 +45,7 @@ async fn check(
         return Err("Model is required.".into());
     }
 
-    let client = crate::http::builder_for(proxy_mode)
+    let client = crate::shared::http::builder_for(proxy_mode)
         .timeout(TIMEOUT)
         .build()
         .map_err(|err| format!("Could not prepare the connection test: {err}"))?;
@@ -126,7 +126,7 @@ mod tests {
     use serde_json::Value;
 
     use super::check;
-    use crate::config::ProxyMode;
+    use crate::app::config::ProxyMode;
 
     /// Minimal OpenAI-compatible endpoint that records the raw request and
     /// answers with one canned response.

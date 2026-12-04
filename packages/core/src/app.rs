@@ -1,3 +1,10 @@
+pub(crate) mod config;
+pub(crate) mod connection;
+pub(crate) mod shutdown;
+pub(crate) mod storage;
+pub(crate) mod update;
+pub(crate) mod windows;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -6,12 +13,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use tauri::{App, Manager};
 
-use crate::config::{default_workspace, read_config, write_config};
-use crate::windows::{canonical_workspace, requested_workspace};
-use crate::{
-    AppConfig, PendingApproval, TerminalSession, WindowRegistry, architecture, chat, log, shutdown,
-    spill, tools,
-};
+use crate::app::config::{default_workspace, read_config, write_config};
+use crate::app::windows::{canonical_workspace, requested_workspace};
+use crate::shared::{log, spill};
+use crate::workspace::architecture;
+use crate::{AppConfig, PendingApproval, TerminalSession, WindowRegistry, chat, tools};
 
 pub type SharedState = Arc<AppState>;
 
@@ -59,10 +65,10 @@ pub(crate) fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }
     // The window must not wait for the user's shell startup files. The snapshot
     // is applied to child processes as they are spawned.
-    crate::shell_env::start();
+    crate::shared::shell_env::start();
     let config_path = app.path().app_config_dir()?.join("config.json");
     let mut config = read_config(&config_path).unwrap_or_default();
-    crate::http::set_proxy_mode(config.proxy_mode);
+    crate::shared::http::set_proxy_mode(config.proxy_mode);
     let args: Vec<String> = std::env::args_os()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();

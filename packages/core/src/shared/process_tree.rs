@@ -123,7 +123,7 @@ mod imp {
                 };
             };
             let Some(job) = JobObject::create() else {
-                crate::log::key(format_args!("[oaklet] could not create a job object"));
+                crate::shared::log::key(format_args!("[oaklet] could not create a job object"));
                 return Self {
                     pid: Some(pid),
                     job: None,
@@ -133,7 +133,7 @@ mod imp {
             let process =
                 unsafe { OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, NO_INHERIT, pid) };
             if process.is_null() {
-                crate::log::key(format_args!(
+                crate::shared::log::key(format_args!(
                     "[oaklet] could not open process {pid} to assign it to a job object"
                 ));
                 return Self {
@@ -147,7 +147,7 @@ mod imp {
                 CloseHandle(process);
             }
             if !assigned {
-                crate::log::key(format_args!(
+                crate::shared::log::key(format_args!(
                     "[oaklet] could not assign process {pid} to a job object; stopping it will not reach its children"
                 ));
                 return Self {
@@ -167,7 +167,7 @@ mod imp {
                 return;
             }
             if let Some(pid) = self.pid {
-                let _ = crate::launcher::command("taskkill")
+                let _ = crate::shared::launcher::command("taskkill")
                     .args(["/T", "/F", "/PID", &pid.to_string()])
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())

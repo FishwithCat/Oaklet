@@ -12,8 +12,8 @@ use serde_json::Value;
 use super::ToolCall;
 use super::approval::TauriApprover;
 use super::parse_args;
+use crate::agent::repeat::RepeatGuard;
 use crate::chat::RunContext;
-use crate::repeat::RepeatGuard;
 use crate::tools::{Cancel, ToolContext, ToolImage, ToolOutcome, ToolRegistry, Workspace};
 
 /// Read-only calls in one batch that may run at once. Bounded so a large

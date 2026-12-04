@@ -9,7 +9,7 @@ pub(crate) fn state(
     let database = root.join("oaklet.db");
     let store = crate::store::Store::open(&database).unwrap();
     let state = Arc::new(crate::AppState {
-        exit: Mutex::new(crate::shutdown::ExitState::Running),
+        exit: Mutex::new(crate::app::shutdown::ExitState::Running),
         config: Mutex::new(config),
         config_path: Default::default(),
         config_write: Mutex::new(()),

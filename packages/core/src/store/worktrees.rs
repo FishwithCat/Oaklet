@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{OptionalExtension, params};
 
 use super::{EventPayload, Store, events::append_events, now_ms};
-use crate::worktrees::SessionWorktree;
+use crate::workspace::worktrees::SessionWorktree;
 
 impl Store {
     pub(crate) fn worktree(&self, id: &str) -> Result<SessionWorktree, String> {
@@ -164,7 +164,7 @@ mod tests {
 
     use super::*;
     use crate::store::NewUserTurn;
-    use crate::worktrees::{Checkout, WaitingTurn};
+    use crate::workspace::worktrees::{Checkout, WaitingTurn};
 
     #[test]
     fn saves_waiting_input_and_checkout_without_moving_project_history() {

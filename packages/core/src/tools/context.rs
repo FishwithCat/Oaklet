@@ -12,7 +12,7 @@ pub struct ToolContext {
     /// Capability gate shared with the run and the tool registry.
     pub access: Arc<Access>,
     /// Model selected for architecture planning, captured when the run starts.
-    pub planning: Option<crate::architecture::PlanningScope>,
+    pub planning: Option<crate::workspace::architecture::PlanningScope>,
     /// Latest architecture draft validation produced by this run.
     pub plan_validation: Option<Arc<Mutex<Option<crate::store::PlanValidation>>>>,
     /// Structured review content submitted with `present_plan`.

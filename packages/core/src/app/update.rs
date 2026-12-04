@@ -66,7 +66,7 @@ pub async fn install_update(app: AppHandle) -> Result<String, String> {
             .on_before_exit(move || {
                 crate::chat::stop_all(&state);
                 state.jobs.kill_all();
-                crate::architecture::cancel_all(&state);
+                crate::workspace::architecture::cancel_all(&state);
                 // The updater calls this hook on the command's async worker.
                 // Drive the drain from a fresh thread so block_on does not
                 // re-enter the Tauri runtime.
@@ -110,7 +110,7 @@ fn release_url(version: &str) -> String {
 }
 
 fn log_failure(action: &str, error: &dyn std::fmt::Display) {
-    crate::log::key(format_args!("[oaklet] {action}: {error}"));
+    crate::shared::log::key(format_args!("[oaklet] {action}: {error}"));
 }
 
 #[cfg(test)]

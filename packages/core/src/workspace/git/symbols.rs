@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use crate::syntax::{self, Grammar, Symbol};
+use crate::shared::syntax::{self, Grammar, Symbol};
 
 #[derive(Serialize)]
 pub(super) struct DiffSymbols {

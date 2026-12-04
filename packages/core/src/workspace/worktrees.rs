@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-use crate::shell_env::ApplyEnvironment;
+use crate::shared::shell_env::ApplyEnvironment;
 use crate::store::{NewUserTurn, Store};
 use crate::tools::Cancel;
 
@@ -83,12 +83,12 @@ async fn read_output(reader: impl AsyncRead + Unpin) -> Result<Vec<u8>, String> 
 }
 
 async fn git_output(path: &Path, args: &[&str], allow_failure: bool) -> Result<GitOutput, String> {
-    let mut command = crate::launcher::async_command("git");
+    let mut command = crate::shared::launcher::async_command("git");
     command.as_std_mut().apply_environment();
-    let hooks_path = format!("core.hooksPath={}", crate::git::NULL_DEVICE);
+    let hooks_path = format!("core.hooksPath={}", crate::workspace::git::NULL_DEVICE);
     command
         .args(["-c", &hooks_path, "-c", "core.fsmonitor=false", "-C"])
-        .arg(crate::paths::display_path(path))
+        .arg(crate::shared::paths::display_path(path))
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
@@ -105,7 +105,7 @@ async fn git_output(path: &Path, args: &[&str], allow_failure: bool) -> Result<G
     let mut child = command
         .spawn()
         .map_err(|error| format!("Could not run Git: {error}"))?;
-    let mut tree = crate::process_tree::ProcessTree::new(child.id());
+    let mut tree = crate::shared::process_tree::ProcessTree::new(child.id());
     let stdout = child.stdout.take().expect("piped Git stdout");
     let stderr = child.stderr.take().expect("piped Git stderr");
     tokio::time::timeout(Duration::from_secs(90), async {
@@ -289,7 +289,7 @@ async fn registered(source: &Path, target: &Path) -> Result<Option<Vec<String>>,
     Ok(listing.split("\0\0").find_map(|entry| {
         let mut fields = entry.split('\0');
         let path = fields.next()?.strip_prefix("worktree ")?;
-        crate::paths::same_workspace(Path::new(path), target)
+        crate::shared::paths::same_workspace(Path::new(path), target)
             .then(|| fields.map(str::to_owned).collect())
     }))
 }
@@ -313,7 +313,7 @@ pub(crate) async fn create(
     let name = relative_name(branch)?;
     let source = root(directory).await?;
     let common_dir = common(&source).await?;
-    if !crate::paths::is_inside(&source, &common_dir) {
+    if !crate::shared::paths::is_inside(&source, &common_dir) {
         return Err(
             "This checkout's shared Git directory is outside the checkout, so no worktree can be created from it."
                 .into(),
@@ -344,7 +344,7 @@ pub(crate) async fn create(
     stopped(cancel)?;
     let target = assure_pool_path(&source, name, true)?;
     let path = text(&target)?.to_owned();
-    let argument = crate::paths::display_path(&target);
+    let argument = crate::shared::paths::display_path(&target);
     std::fs::create_dir(&target)
         .map_err(|error| format!("Could not allocate worktree {path}: {error}"))?;
     let result = async {
@@ -459,7 +459,7 @@ pub(crate) async fn restore(
     )
     .await?;
     let commit = commit.trim();
-    let argument = crate::paths::display_path(&target);
+    let argument = crate::shared::paths::display_path(&target);
     if let Some(fields) = registered(source, &target).await? {
         if fields
             .iter()

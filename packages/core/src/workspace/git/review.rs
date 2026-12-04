@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{State, WebviewWindow};
 
 use crate::SharedState;
-use crate::shell_env::ApplyEnvironment;
-use crate::syntax::MAX_SOURCE_BYTES;
+use crate::shared::shell_env::ApplyEnvironment;
+use crate::shared::syntax::MAX_SOURCE_BYTES;
 use crate::tools::{Workspace, image};
 
 use super::{run_git, run_git_bytes, run_patch, status_name, valid_hash, valid_relative_path};
@@ -461,10 +461,10 @@ fn patch_matches(source: &str, section: &str, old: bool) -> Option<()> {
 }
 
 fn hash_blob(workspace: &Path, bytes: &[u8]) -> Option<String> {
-    let mut command = crate::launcher::command("git");
+    let mut command = crate::shared::launcher::command("git");
     command
         .arg("-C")
-        .arg(crate::paths::display_path(workspace))
+        .arg(crate::shared::paths::display_path(workspace))
         .args(["hash-object", "--no-filters", "--stdin"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

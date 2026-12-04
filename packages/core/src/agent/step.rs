@@ -55,7 +55,7 @@ pub(super) async fn request(
             Err(err) if err.is_transient() && attempt + 1 < MAX_ATTEMPTS => {
                 let delay = err.retry_delay(attempt);
                 attempt += 1;
-                crate::log::key(format_args!(
+                crate::shared::log::key(format_args!(
                     "[oaklet] model retry {attempt} after {} ms: {err}",
                     delay.as_millis()
                 ));
@@ -81,9 +81,10 @@ pub(super) async fn request(
             }
             Err(err) if err.is_thought_signature_rejection() && !signatures_repaired => {
                 signatures_repaired = true;
-                let filled =
-                    crate::context::fill_missing_thought_signatures(messages.as_mut_slice());
-                crate::log::key(format_args!(
+                let filled = crate::shared::context::fill_missing_thought_signatures(
+                    messages.as_mut_slice(),
+                );
+                crate::shared::log::key(format_args!(
                     "[oaklet] placeholder signatures added to {filled} replayed tool calls"
                 ));
                 if filled == 0 {

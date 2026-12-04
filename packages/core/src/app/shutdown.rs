@@ -3,7 +3,8 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::{SharedState, WindowRegistry, architecture, chat, tools};
+use crate::workspace::architecture;
+use crate::{SharedState, WindowRegistry, chat, tools};
 
 #[derive(Default, PartialEq)]
 pub enum ExitState {
@@ -51,7 +52,7 @@ pub fn request_exit(app: &AppHandle, api: &tauri::ExitRequestApi) {
     if !windows.is_empty() {
         for label in windows.keys() {
             if let Err(error) = app.emit_to(label, "app://quit_requested", ()) {
-                crate::log::key(format_args!(
+                crate::shared::log::key(format_args!(
                     "[oaklet] could not request window close: {error}"
                 ));
             }

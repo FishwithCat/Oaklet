@@ -6,8 +6,9 @@ pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
 
+use crate::AppConfig;
+use crate::shared::context;
 use crate::tools::{Cancel, ToolRegistry};
-use crate::{AppConfig, context};
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy)]

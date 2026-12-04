@@ -13,10 +13,10 @@ use tauri::{State, WebviewWindow};
 use tokio::sync::oneshot;
 
 use crate::SharedState;
+use crate::app::windows::workspace_for_window;
 use crate::chat::RunContext;
 use crate::store::Store;
 use crate::tools::{ApprovalDecision, ApprovalRequest, Approver, Cancel};
-use crate::windows::workspace_for_window;
 
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -126,7 +126,7 @@ fn auto_approves_command(
     tool == "run_command"
         && (granted
             .iter()
-            .any(|key| crate::paths::same_workspace(key, workspace))
+            .any(|key| crate::shared::paths::same_workspace(key, workspace))
             || granted
                 .iter()
                 .any(|project| store.worktree_access(project, workspace).unwrap_or(false)))
@@ -181,7 +181,7 @@ pub(crate) fn command_allow_all_active(
         .map(|granted| {
             granted
                 .iter()
-                .any(|key| crate::paths::same_workspace(key, &workspace))
+                .any(|key| crate::shared::paths::same_workspace(key, &workspace))
         })
         .unwrap_or(false))
 }
@@ -193,7 +193,7 @@ pub(crate) fn revoke_command_allow_all(
 ) -> Result<(), String> {
     let workspace = workspace_for_window(&state, window.label())?;
     if let Ok(mut granted) = state.command_allow_all.lock() {
-        granted.retain(|key| !crate::paths::same_workspace(key, &workspace));
+        granted.retain(|key| !crate::shared::paths::same_workspace(key, &workspace));
     }
     Ok(())
 }
@@ -207,7 +207,7 @@ pub(crate) fn grant_command_allow_all(
     if let Ok(mut granted) = state.command_allow_all.lock()
         && !granted
             .iter()
-            .any(|key| crate::paths::same_workspace(key, &workspace))
+            .any(|key| crate::shared::paths::same_workspace(key, &workspace))
     {
         granted.insert(workspace);
     }
@@ -218,7 +218,7 @@ pub(crate) fn grant_command_allow_all(
 mod tests {
     use super::*;
     use crate::store::Store;
-    use crate::worktrees::{Checkout, SessionWorktree};
+    use crate::workspace::worktrees::{Checkout, SessionWorktree};
 
     #[test]
     fn auto_approves_only_commands_in_the_granted_workspace_or_its_worktrees() {

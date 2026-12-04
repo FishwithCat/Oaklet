@@ -6,7 +6,7 @@ Tree-sitter 提供声明、调用和源码位置。跨文件定义解析、完�
 
 ## 1. 交付 Agent 单文件大纲
 
-1. **抽出共享解析入口。** 把扩展名与 grammar 的映射、parser 初始化移到 Rust core 的 `syntax` 模块。模块输入路径和源码，由调用方决定源码来自工作区还是 Git。 [共享解析入口](../packages/core/src/syntax.rs)
+1. **抽出共享解析入口。** 把扩展名与 grammar 的映射、parser 初始化移到 Rust core 的 `syntax` 模块。模块输入路径和源码，由调用方决定源码来自工作区还是 Git。 [共享解析入口](../packages/core/src/shared/syntax.rs)
 2. **实现声明提取。** 用各 grammar 随包提供的 `TAGS_QUERY` 起步，只取声明捕获，按首版范围补齐或去重。Rust 覆盖函数、`impl` 方法、结构体、枚举、trait、类型别名和模块；JS/TS 覆盖函数、赋给变量的箭头函数、类、方法、接口和类型别名。为方法和嵌套声明保留所属容器，便于区分同名符号。源码存在解析错误时，保留可识别的声明并标明结果可能不完整。
 3. **注册 `file_outline`。** 参数为必填的 `path`。工具声明为只读，经现有注册表提供给普通与只读规划回合，同步更新注册表的工具名清单测试。路径用 `Workspace::resolve` 校验，读取已保存的 UTF-8 普通文件，沿用文件工具的 2,000,000 字节上限。解析在阻塞任务中执行，接入现有工具取消与执行期限。工具说明引导 Agent 在需要定位文件内部实现时使用大纲，随后按行读取源码。 [工具注册表](../packages/core/src/tools/mod.rs) · [工作区路径校验](../packages/core/src/tools/workspace.rs) · [文件工具](../packages/core/src/tools/fs.rs)
 
@@ -30,12 +30,12 @@ Tree-sitter 提供声明、调用和源码位置。跨文件定义解析、完�
 
 ## 2. 给 Git Diff 增加符号导航
 
-- 先接入 Source control 的 Changes。用 diff 对应的两份完整源码提取符号。按实际增删行映射到范围最小的声明，新增行用新版本，删除行用旧版本。同一 hunk 触及多个声明时列出实际命中的符号。保留现有 unified diff 与分页行为。 [Git 命令](../packages/core/src/git.rs) · [Diff 解析](../packages/desktop/src/features/source-control/git-diff.ts) · [Source control 数据流](../packages/desktop/src/features/source-control/useSourceControl.ts)
+- 先接入 Source control 的 Changes。用 diff 对应的两份完整源码提取符号。按实际增删行映射到范围最小的声明，新增行用新版本，删除行用旧版本。同一 hunk 触及多个声明时列出实际命中的符号。保留现有 unified diff 与分页行为。 [Git 命令](../packages/core/src/workspace/git.rs) · [Diff 解析](../packages/desktop/src/features/source-control/git-diff.ts) · [Source control 数据流](../packages/desktop/src/features/source-control/useSourceControl.ts)
 - 用既有的 diff 基线处理 `HEAD`、工作树新文件及暂存版本。删除和重命名分别使用对应版本的路径。遇到二进制文件、缺失版本、超限或工作树在生成 diff 后发生变化时，显示原始 diff。先验证新增、删除、重命名、仅暂存内容和单段跨多个符号，再复用到 Commits，提交视图使用被比较提交及其第一父提交的源码。
 
 ## 3. 给 Files 增加大纲跳转
 
-- 在打开的代码文件旁提供按需展开的符号列表，点击条目让 CodeMirror 滚动并定位到声明起始行。通过随窗口校验的 Tauri 命令调用 Rust 提取器。大纲基于已打开的保存快照，打开、重载和保存后按需刷新。 [文件命令](../packages/core/src/files.rs) · [Tauri 命令注册](../packages/core/src/lib.rs) · [Files 页面](../packages/desktop/src/features/files/Files.tsx) · [编辑器](../packages/desktop/src/features/files/FileEditor.tsx)
+- 在打开的代码文件旁提供按需展开的符号列表，点击条目让 CodeMirror 滚动并定位到声明起始行。通过随窗口校验的 Tauri 命令调用 Rust 提取器。大纲基于已打开的保存快照，打开、重载和保存后按需刷新。 [文件命令](../packages/core/src/workspace/files.rs) · [Tauri 命令注册](../packages/core/src/lib.rs) · [Files 页面](../packages/desktop/src/features/files/Files.tsx) · [编辑器](../packages/desktop/src/features/files/FileEditor.tsx)
 - 请求与工作区、文件路径及内容版本绑定。切换文件或保存后，迟到的结果不能覆盖当前大纲。存在未保存编辑时提示先保存再跳转，避免旧行号指向错误位置。验收覆盖点击和键盘跳转、快速切换文件、保存后行号更新，以及不支持语言时的正常编辑流程。
 
 ## 4. 增加结构化搜索

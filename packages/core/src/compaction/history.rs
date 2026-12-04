@@ -1,5 +1,5 @@
 //! Identity-based selection at complete tool-batch boundaries.
-use crate::context::{estimate_message, estimate_tokens, is_request};
+use crate::shared::context::{estimate_message, estimate_tokens, is_request};
 use crate::tools::spill_pointer;
 use serde_json::{Value, json};
 use std::collections::HashSet;

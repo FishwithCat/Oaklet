@@ -6,7 +6,7 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::syntax::{self, Grammar, MAX_SOURCE_BYTES};
+use crate::shared::syntax::{self, Grammar, MAX_SOURCE_BYTES};
 
 use super::{
     Cancel, TOOL_OUTPUT_THRESHOLD_CHARS, Tool, ToolAccess, ToolContext, ToolError, ToolOutput,

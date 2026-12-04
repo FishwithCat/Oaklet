@@ -327,7 +327,7 @@ impl ChatState {
             &json!({ "role": "notice", "tone": Tone::Error, "text": INTERRUPTED_NOTICE }),
         )?;
         if recovered > 0 {
-            crate::log::key(format_args!(
+            crate::shared::log::key(format_args!(
                 "[oaklet] marked {recovered} interrupted run(s)"
             ));
         }

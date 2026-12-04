@@ -6,7 +6,7 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::syntax::Grammar;
+use crate::shared::syntax::Grammar;
 
 use super::diagnostics::{append_warnings, new_warnings, parse_source};
 use super::diff::{FileDiff, compute_diffs};
@@ -787,7 +787,8 @@ mod tests {
         .unwrap_err();
         assert!(error.to_string().contains("outside the workspace"));
 
-        let spilled = crate::spill::save(&ctx.spill_root, "session", "out", "spill text").unwrap();
+        let spilled =
+            crate::shared::spill::save(&ctx.spill_root, "session", "out", "spill text").unwrap();
         let text = read_file(
             &ctx.workspace,
             &ctx.spill_root,

@@ -1,8 +1,9 @@
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
+use crate::SharedState;
+use crate::shared::{log, spill};
 use crate::store::WorkspaceUsage;
-use crate::{SharedState, log, spill};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,7 +36,7 @@ fn read_usage(state: &SharedState) -> Result<StorageUsage, String> {
         .workspaces
         .into_iter()
         .map(|row| WorkspaceUsage {
-            label: crate::paths::display_path(std::path::Path::new(&row.workspace)),
+            label: crate::shared::paths::display_path(std::path::Path::new(&row.workspace)),
             ..row
         })
         .collect();
@@ -100,7 +101,7 @@ mod tests {
 
     use serde_json::json;
 
-    use crate::spill;
+    use crate::shared::spill;
     use crate::store::{NewUserTurn, Store};
     use crate::tools::test_support::temp_root;
 

@@ -109,7 +109,7 @@ impl WebSearch {
             )
         })?;
 
-        let client = crate::http::builder()
+        let client = crate::shared::http::builder()
             .connect_timeout(Duration::from_secs(10))
             .build()
             .map_err(|error| format!("Could not create HTTP client: {error}"))?;

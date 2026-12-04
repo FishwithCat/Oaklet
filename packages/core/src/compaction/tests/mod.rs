@@ -1,6 +1,6 @@
 use super::test_support::*;
 use super::*;
-use crate::context::{MessageId, identify, is_request};
+use crate::shared::context::{MessageId, identify, is_request};
 use crate::tools::CancelHandle;
 
 fn history() -> Vec<Value> {

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::mentions;
-use crate::spill;
+use crate::shared::spill;
 use crate::store::{EventPayload, NewUserTurn};
 
 const MAX_ATTACHMENTS: usize = 20;

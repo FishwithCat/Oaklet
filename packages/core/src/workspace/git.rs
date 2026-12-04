@@ -6,8 +6,8 @@ use serde::Serialize;
 use tauri::{State, WebviewWindow};
 
 use crate::SharedState;
-use crate::shell_env::ApplyEnvironment;
-use crate::windows::workspace_for_window;
+use crate::app::windows::workspace_for_window;
+use crate::shared::shell_env::ApplyEnvironment;
 
 pub(crate) mod review;
 mod symbols;
@@ -51,11 +51,11 @@ pub(crate) const NULL_DEVICE: &str = "NUL";
 pub(crate) const NULL_DEVICE: &str = "/dev/null";
 
 fn run_git_bytes(workspace: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let mut command = crate::launcher::command("git");
+    let mut command = crate::shared::launcher::command("git");
     command
         .arg("--literal-pathspecs")
         .arg("-C")
-        .arg(crate::paths::display_path(workspace))
+        .arg(crate::shared::paths::display_path(workspace))
         .args(args);
     command.apply_environment();
     command.env("GIT_OPTIONAL_LOCKS", "0");
@@ -83,11 +83,11 @@ fn run_git(workspace: &Path, args: &[&str]) -> Result<String, String> {
 const MAX_PATCH_BYTES: usize = 1024 * 1024;
 
 fn run_patch(workspace: &Path, args: &[&str], allow_one: bool) -> Result<String, String> {
-    let mut command = crate::launcher::command("git");
+    let mut command = crate::shared::launcher::command("git");
     command
         .arg("--literal-pathspecs")
         .arg("-C")
-        .arg(crate::paths::display_path(workspace))
+        .arg(crate::shared::paths::display_path(workspace))
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -301,8 +301,8 @@ fn worktree_patch(workspace: &Path, path: &str, review: bool) -> Result<String, 
         .flatten()
         .filter(|original| {
             review
-                || crate::syntax::Grammar::for_path(path).is_some()
-                || crate::syntax::Grammar::for_path(original).is_some()
+                || crate::shared::syntax::Grammar::for_path(path).is_some()
+                || crate::shared::syntax::Grammar::for_path(original).is_some()
         });
 
     // `git diff HEAD` omits untracked files, and an added file has no HEAD

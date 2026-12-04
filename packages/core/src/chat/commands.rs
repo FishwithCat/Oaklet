@@ -15,10 +15,10 @@ use super::{
     SessionSummary, SessionView, resolve_approvals,
 };
 use crate::SharedState;
-use crate::architecture::{self, PlanningScope};
+use crate::app::windows::workspace_for_window;
 use crate::store::{self, NewUserTurn};
 use crate::tools::{CancelHandle, Workspace};
-use crate::windows::workspace_for_window;
+use crate::workspace::architecture::{self, PlanningScope};
 
 #[tauri::command]
 pub async fn session_create(
@@ -139,14 +139,14 @@ pub async fn session_send(
         } else {
             None
         };
-        crate::worktrees::WaitingTurn {
+        crate::workspace::worktrees::WaitingTurn {
             turn: NewUserTurn {
                 message,
                 display: Some(display),
                 title,
             },
             architecture: mentions::has(text, "arch"),
-            request: worktree.then(crate::worktrees::WorktreeRequest::default),
+            request: worktree.then(crate::workspace::worktrees::WorktreeRequest::default),
         }
     };
     let (cancel_handle, cancel) = CancelHandle::new();
@@ -216,7 +216,7 @@ pub async fn session_send(
         cancel,
         cancel_handle,
     )?;
-    crate::log::key(format_args!(
+    crate::shared::log::key(format_args!(
         "[oaklet] send accepted in {} ms",
         received.elapsed().as_millis()
     ));
@@ -249,7 +249,7 @@ pub async fn session_edit_message(
         return Err("This chat's checkout is unavailable.".into());
     }
     if let Some(entry) = checkout.active.last() {
-        crate::worktrees::validate(entry).await?;
+        crate::workspace::worktrees::validate(entry).await?;
     }
     let mut config = state
         .config
@@ -714,7 +714,7 @@ pub async fn session_compact(
             .clone(),
         Ok(None) => state.chat.view(session),
         Err(error) => {
-            crate::log::key(format_args!(
+            crate::shared::log::key(format_args!(
                 "[oaklet] queued message not delivered: {error}"
             ));
             let mut view = state.chat.view(session);

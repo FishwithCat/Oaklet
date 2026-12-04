@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
 
-use crate::windows::workspace_for_window;
+use crate::app::windows::workspace_for_window;
 use crate::{AppState, SharedState, tools};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -412,7 +412,7 @@ pub(crate) fn save_config(
     config.mcp_servers = normalize_mcp_servers(config.mcp_servers)?;
     write_config(&state.config_path, &config)?;
     *state.config.lock().unwrap() = config.clone();
-    crate::http::set_proxy_mode(config.proxy_mode);
+    crate::shared::http::set_proxy_mode(config.proxy_mode);
     if previous.allow_all_commands != config.allow_all_commands
         && let Ok(mut granted) = state.command_allow_all.lock()
     {
@@ -445,7 +445,7 @@ pub(crate) fn remember_default_workspace(
             .config
             .lock()
             .map_err(|_| "Agent state is unavailable.".to_string())?;
-        if crate::paths::same_workspace(Path::new(&config.workspace), workspace) {
+        if crate::shared::paths::same_workspace(Path::new(&config.workspace), workspace) {
             return Ok(());
         }
         let mut snapshot = config.clone();

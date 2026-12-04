@@ -114,7 +114,7 @@ impl WorkspaceInstructions {
                 continue;
             }
             self.files.push(InstructionFile {
-                display: crate::paths::relative_text(
+                display: crate::shared::paths::relative_text(
                     path.strip_prefix(project_root).unwrap_or(&path),
                 ),
                 path,

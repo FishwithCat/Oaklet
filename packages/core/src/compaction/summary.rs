@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 use crate::AppConfig;
-use crate::context::estimate_text;
+use crate::shared::context::estimate_text;
 use crate::tools::{Cancel, ToolRegistry, cap};
 
 const SUMMARY_TIMEOUT: Duration = Duration::from_secs(240);
@@ -70,7 +70,7 @@ pub(super) fn prefix_fits(
         .map(|tools| tools.schemas())
         .unwrap_or_else(|| json!([]));
     Ok(
-        crate::context::request_tokens(&summary_messages(&messages[..cut]), &schemas)
+        crate::shared::context::request_tokens(&summary_messages(&messages[..cut]), &schemas)
             + output_limit(capacity)
             <= capacity,
     )
@@ -148,7 +148,7 @@ pub(super) async fn summarize(
 /// Preserve replay content, including images; only provider envelope merging
 /// and the final directive may differ from the original prefix.
 fn summary_messages(prefix: &[Value]) -> Vec<Value> {
-    let mut messages: Vec<Value> = crate::context::request_messages(prefix)
+    let mut messages: Vec<Value> = crate::shared::context::request_messages(prefix)
         .into_iter()
         .filter(|message| {
             !(message["role"] == "system"
@@ -159,7 +159,7 @@ fn summary_messages(prefix: &[Value]) -> Vec<Value> {
         })
         .collect();
     messages.push(json!({ "role": "user", "content": COMPACTION_INSTRUCTION }));
-    crate::context::request_messages(&messages)
+    crate::shared::context::request_messages(&messages)
 }
 
 /// Empty means the main model, which lets the summary request reuse that

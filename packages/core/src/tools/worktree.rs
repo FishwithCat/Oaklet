@@ -6,7 +6,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use super::{ApprovalRequest, Tool, ToolContext, ToolError, ToolOutput, parse_args};
 use crate::chat::worktree::{exit, save_entry};
 use crate::store::Store;
-use crate::worktrees::{self, WorktreeRequest};
+use crate::workspace::worktrees::{self, WorktreeRequest};
 
 pub(crate) struct WorktreeTool {
     pub store: Store,

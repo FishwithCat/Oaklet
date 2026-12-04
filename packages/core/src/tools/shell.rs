@@ -10,8 +10,8 @@ use tokio::io::AsyncReadExt;
 use super::{
     ApprovalRequest, ProcessOutcome, Tool, ToolContext, ToolError, ToolOutput, parse_args,
 };
-use crate::process_tree::ProcessTree;
-use crate::shell_env::ApplyEnvironment;
+use crate::shared::process_tree::ProcessTree;
+use crate::shared::shell_env::ApplyEnvironment;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_CAPTURE_BYTES: usize = 1_000_000;
@@ -117,7 +117,7 @@ async fn run_command(ctx: &ToolContext, args: Value) -> Result<ToolOutput, ToolE
 
     let mut process = command_process(&args.command, args.arguments.as_deref());
     process
-        .current_dir(crate::paths::process_path(ctx.workspace.root()))
+        .current_dir(crate::shared::paths::process_path(ctx.workspace.root()))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -210,8 +210,9 @@ pub(super) fn command_process(
     arguments: Option<&[String]>,
 ) -> tokio::process::Command {
     let mut process = if let Some(arguments) = arguments {
-        let launch = crate::launcher::resolve(command);
-        let mut process = crate::launcher::async_command(launch.batch.unwrap_or(launch.program));
+        let launch = crate::shared::launcher::resolve(command);
+        let mut process =
+            crate::shared::launcher::async_command(launch.batch.unwrap_or(launch.program));
         process.args(arguments);
         process
     } else {
@@ -220,7 +221,7 @@ pub(super) fn command_process(
         } else {
             ("sh", "-c")
         };
-        let mut process = crate::launcher::async_command(program);
+        let mut process = crate::shared::launcher::async_command(program);
         process.args([switch, command]);
         process
     };
@@ -296,7 +297,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(output.contains(&crate::paths::display_path(&root)));
+        assert!(output.contains(&crate::shared::paths::display_path(&root)));
         assert!(output.contains("oaklet"));
 
         let ok = run_command(&ctx, json!({ "command": succeed() }))

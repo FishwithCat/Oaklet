@@ -6,7 +6,7 @@ use super::RunContext;
 use crate::chat::transcript::{
     NewItem, ToolItem, ToolStatus, find_tool_item, merge_stream, refresh_blocked, settle_streaming,
 };
-use crate::context;
+use crate::shared::context;
 use crate::store::{self, ContextUsage, EventPayload};
 use crate::tools::{FileDiff, ProcessOutcome};
 
@@ -165,7 +165,7 @@ impl RunContext {
             }));
             match serde_json::to_value(item) {
                 Ok(item) => view.items.push(item),
-                Err(error) => crate::log::key(format_args!(
+                Err(error) => crate::shared::log::key(format_args!(
                     "[oaklet] could not record a tool call: {error}"
                 )),
             }

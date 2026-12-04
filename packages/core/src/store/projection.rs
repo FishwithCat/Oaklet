@@ -9,7 +9,7 @@ use super::events::{
     append_events, checkpoint, decode_event, is_checkpoint, next_seq, read_from, tool_trims,
 };
 use super::{EventPayload, Store};
-use crate::context::{MessageId, identify, message_id};
+use crate::shared::context::{MessageId, identify, message_id};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SurfaceEntry {
@@ -47,7 +47,7 @@ fn event_message(mut message: Value, display: Option<&Value>, seq: i64) -> Value
         } else {
             "reminder"
         };
-        message = crate::context::source(message, source);
+        message = crate::shared::context::source(message, source);
     }
     identify(message, MessageId::Stored(seq))
 }
@@ -136,7 +136,7 @@ fn legacy_checkpoint(
         });
     let mut request = None;
     if let Some((summary, plain)) = split {
-        let mut recovered = crate::context::provider_message(checkpoint.clone());
+        let mut recovered = crate::shared::context::provider_message(checkpoint.clone());
         match recovered.get_mut("content") {
             Some(Value::String(text)) => *text = plain,
             Some(Value::Array(parts)) => {
@@ -156,7 +156,7 @@ fn legacy_checkpoint(
         if has_request {
             let original = original(conn, session, through)?;
             if original["role"] != "user"
-                || crate::context::provider_message(original.clone()) != recovered
+                || crate::shared::context::provider_message(original.clone()) != recovered
             {
                 return Err(
                     "The legacy checkpoint's user request cannot be recovered safely.".into(),
@@ -220,7 +220,7 @@ pub(super) fn pending_archive(
             MessageId::Repair(_) => continue,
             MessageId::Checkpoint => unreachable!(),
         };
-        archived.push((seq, crate::context::provider_message(original)));
+        archived.push((seq, crate::shared::context::provider_message(original)));
     }
     archived.sort_by_key(|(seq, _)| *seq);
     Ok(archived)
@@ -607,13 +607,13 @@ mod legacy_source_tests {
     #[test]
     fn old_hidden_sources_use_display_metadata_and_user_text_stays_a_request() {
         let text = json!({"role":"user","content":"Oaklet loop guard: fix this diagnostic"});
-        assert!(crate::context::is_request(&event_message(
+        assert!(crate::shared::context::is_request(&event_message(
             text.clone(),
             None,
             1
         )));
         let hidden = event_message(text, Some(&json!({"hidden":true})), 2);
-        assert!(!crate::context::is_request(&hidden));
+        assert!(!crate::shared::context::is_request(&hidden));
         let image = event_message(
             json!({"role":"user","content":[
                 {"type":"text","text":"Images returned by the previous tool call(s)."},

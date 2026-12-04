@@ -7,7 +7,7 @@ use super::{
     PlanValidationStatus, RunEnd, RunUsage, StepUsage, Store, has_table, is_checkpoint,
 };
 use crate::agent::Usage;
-use crate::context::{ContextKind, ContextSegment};
+use crate::shared::context::{ContextKind, ContextSegment};
 
 fn store() -> Store {
     Store::in_memory().unwrap()

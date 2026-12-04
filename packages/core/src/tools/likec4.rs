@@ -10,8 +10,8 @@ use tokio::io::AsyncWriteExt;
 use super::{
     PLAN_BASELINE_CHANGED, Tool, ToolAccess, ToolContext, ToolError, ToolOutput, parse_args,
 };
-use crate::architecture::read_capped;
-use crate::shell_env::ApplyEnvironment;
+use crate::shared::shell_env::ApplyEnvironment;
+use crate::workspace::architecture::read_capped;
 
 pub struct LikeC4 {
     pub node: Option<PathBuf>,
@@ -101,11 +101,13 @@ impl Tool for LikeC4 {
             if track_baseline {
                 check_plan_baseline(ctx).await?;
             }
-            let mut command = crate::launcher::async_command(node);
+            let mut command = crate::shared::launcher::async_command(node);
             command
-                .arg(crate::paths::display_path(&helper.join("src/mcp.mjs")))
-                .arg(crate::paths::display_path(ctx.workspace.root()))
-                .current_dir(crate::paths::process_path(helper))
+                .arg(crate::shared::paths::display_path(
+                    &helper.join("src/mcp.mjs"),
+                ))
+                .arg(crate::shared::paths::display_path(ctx.workspace.root()))
+                .current_dir(crate::shared::paths::process_path(helper))
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -114,7 +116,7 @@ impl Tool for LikeC4 {
             let mut child = command
                 .spawn()
                 .map_err(|error| format!("Could not start LikeC4 MCP: {error}"))?;
-            let mut tree = crate::process_tree::ProcessTree::new(child.id());
+            let mut tree = crate::shared::process_tree::ProcessTree::new(child.id());
             let mut stdin = child.stdin.take().unwrap();
             let stdout = child.stdout.take().unwrap();
             let stderr = child.stderr.take().unwrap();
@@ -206,8 +208,8 @@ mod tests {
 
     #[tokio::test]
     async fn forwards_official_mcp_results_and_errors() {
-        let node =
-            crate::architecture::find_node().expect("Node is required for MCP integration tests");
+        let node = crate::workspace::architecture::find_node()
+            .expect("Node is required for MCP integration tests");
         let helper = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../architecture-helper")
             .canonicalize()
@@ -248,8 +250,8 @@ mod tests {
 
     #[tokio::test]
     async fn cancellation_and_deadline_stop_a_pending_helper() {
-        let node =
-            crate::architecture::find_node().expect("Node is required for MCP integration tests");
+        let node = crate::workspace::architecture::find_node()
+            .expect("Node is required for MCP integration tests");
         let (ctx, root, handle) = context("mcp-cancel");
         std::fs::create_dir(root.join("src")).unwrap();
         std::fs::write(root.join("src/mcp.mjs"), "setInterval(() => {}, 1000);").unwrap();

@@ -1,8 +1,9 @@
 //! All context changes enter through one reducer and one recording path.
 use crate::chat::RunContext;
-use crate::context::Meter;
+use crate::shared::context;
+use crate::shared::context::Meter;
 use crate::tools::{Cancel, Tool, ToolRegistry};
-use crate::{AppConfig, compaction, context};
+use crate::{AppConfig, compaction};
 use serde_json::Value;
 
 use super::SystemPrompt;
@@ -163,7 +164,7 @@ mod tests {
     use super::*;
     use crate::chat::test_support::state;
     use crate::compaction::test_support::{summary_server_with, user};
-    use crate::context::{MessageId, identify};
+    use crate::shared::context::{MessageId, identify};
     use crate::store::NewUserTurn;
     use crate::tools::CancelHandle;
     use serde_json::json;

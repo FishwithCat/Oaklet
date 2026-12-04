@@ -1,61 +1,42 @@
 mod agent;
 mod app;
-mod architecture;
 mod chat;
 mod compaction;
-mod config;
-mod connection;
-mod context;
-mod files;
-mod git;
-mod http;
-mod instructions;
-mod launcher;
-mod log;
-mod paths;
-mod process_tree;
-mod repeat;
-mod shell_env;
-mod shutdown;
-mod spill;
-mod storage;
+mod shared;
 mod store;
-mod syntax;
 mod terminal;
 mod tools;
-mod update;
-mod windows;
-mod worktrees;
+mod workspace;
 
 pub use agent::approval::PendingApproval;
+pub use app::config::{AppConfig, McpServerConfig, McpTransport};
+pub use app::windows::WindowRegistry;
 pub use app::{AppState, SharedState};
-pub use config::{AppConfig, McpServerConfig, McpTransport};
 pub use terminal::TerminalSession;
-pub use windows::WindowRegistry;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
-            windows::handle_second_instance(app, &args, Some(std::path::Path::new(&cwd)));
+            app::windows::handle_second_instance(app, &args, Some(std::path::Path::new(&cwd)));
         }))
-        .on_window_event(windows::handle_window_event)
+        .on_window_event(app::windows::handle_window_event)
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(app::setup)
         .invoke_handler(tauri::generate_handler![
-            config::load_config,
-            windows::window_workspace,
-            windows::open_workspace,
-            shutdown::close_workspace,
-            config::save_config,
-            connection::test_connection,
-            update::app_version,
-            update::check_for_update,
-            update::install_update,
-            storage::storage_usage,
-            storage::storage_purge,
+            app::config::load_config,
+            app::windows::window_workspace,
+            app::windows::open_workspace,
+            app::shutdown::close_workspace,
+            app::config::save_config,
+            app::connection::test_connection,
+            app::update::app_version,
+            app::update::check_for_update,
+            app::update::install_update,
+            app::storage::storage_usage,
+            app::storage::storage_purge,
             chat::commands::session_create,
             chat::commands::session_list,
             chat::commands::session_get,
@@ -76,26 +57,26 @@ pub fn run() {
             agent::approval::revoke_command_allow_all,
             agent::approval::grant_command_allow_all,
             tools::skill::skills_list,
-            files::files_list,
-            files::files_find,
-            files::files_read,
-            files::files_outline,
-            files::files_read_dropped,
-            files::files_read_image,
-            files::files_save,
-            files::files_rename,
-            files::files_delete,
-            git::git_log,
-            git::git_switch,
-            git::git_changes,
-            git::git_diff,
-            git::review::git_commit_files,
-            git::review::git_review_diff,
-            git::review::git_review_details,
-            git::review::git_review_context,
-            git::review::git_review_image,
-            architecture::architecture_discover,
-            architecture::architecture_load,
+            workspace::files::files_list,
+            workspace::files::files_find,
+            workspace::files::files_read,
+            workspace::files::files_outline,
+            workspace::files::files_read_dropped,
+            workspace::files::files_read_image,
+            workspace::files::files_save,
+            workspace::files::files_rename,
+            workspace::files::files_delete,
+            workspace::git::git_log,
+            workspace::git::git_switch,
+            workspace::git::git_changes,
+            workspace::git::git_diff,
+            workspace::git::review::git_commit_files,
+            workspace::git::review::git_review_diff,
+            workspace::git::review::git_review_details,
+            workspace::git::review::git_review_context,
+            workspace::git::review::git_review_image,
+            workspace::architecture::architecture_discover,
+            workspace::architecture::architecture_load,
             terminal::commands::terminal_open,
             terminal::commands::terminal_write,
             terminal::commands::terminal_ack,
@@ -104,5 +85,5 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(shutdown::handle_run_event);
+        .run(app::shutdown::handle_run_event);
 }

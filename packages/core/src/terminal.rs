@@ -11,8 +11,8 @@ use std::thread;
 
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
-use crate::process_tree::ProcessTree;
-use crate::shell_env::ApplyEnvironment;
+use crate::shared::process_tree::ProcessTree;
+use crate::shared::shell_env::ApplyEnvironment;
 
 pub(crate) mod commands;
 
@@ -130,7 +130,7 @@ fn spawn_shell(
         Some(program) => CommandBuilder::new(program),
         None => CommandBuilder::new_default_prog(),
     };
-    command.cwd(crate::paths::process_path(workspace));
+    command.cwd(crate::shared::paths::process_path(workspace));
     command.apply_environment();
     // Keep the terminal's own values even if the login shell exports these.
     command.env("TERM", "xterm-256color");

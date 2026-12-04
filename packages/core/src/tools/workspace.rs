@@ -53,7 +53,7 @@ impl Workspace {
         let real = ancestor
             .canonicalize()
             .map_err(|error| format!("Cannot resolve path: {error}"))?;
-        if !crate::paths::is_inside(&self.root, &real) {
+        if !crate::shared::paths::is_inside(&self.root, &real) {
             return Err(format!("Path is outside the workspace: {input}"));
         }
 
@@ -66,7 +66,8 @@ impl Workspace {
 
     /// Workspace-relative form for messages; falls back to the full path.
     pub fn relative(&self, path: &Path) -> PathBuf {
-        crate::paths::strip_workspace(&self.root, path).unwrap_or_else(|| path.to_path_buf())
+        crate::shared::paths::strip_workspace(&self.root, path)
+            .unwrap_or_else(|| path.to_path_buf())
     }
 
     /// Refuse writes anywhere inside a `.git` directory.

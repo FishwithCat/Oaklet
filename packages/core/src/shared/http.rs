@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use reqwest::Client;
 
-use crate::config::ProxyMode;
+use crate::app::config::ProxyMode;
 
 static MODE: RwLock<ProxyMode> = RwLock::new(ProxyMode::System);
 static CLIENT: RwLock<Option<(ProxyMode, Client)>> = RwLock::new(None);
@@ -27,9 +27,9 @@ pub(crate) fn builder() -> reqwest::ClientBuilder {
 pub(crate) fn builder_for(mode: ProxyMode) -> reqwest::ClientBuilder {
     let builder = Client::builder();
     match mode {
-        ProxyMode::System => crate::shell_env::environment_proxies().apply(builder),
+        ProxyMode::System => crate::shared::shell_env::environment_proxies().apply(builder),
         ProxyMode::Env => {
-            let proxies = crate::shell_env::environment_proxies();
+            let proxies = crate::shared::shell_env::environment_proxies();
             if proxies.is_empty() {
                 builder.no_proxy()
             } else {
@@ -55,7 +55,7 @@ pub(crate) fn client() -> Result<Client, reqwest::Error> {
         .connect_timeout(Duration::from_secs(30))
         .read_timeout(Duration::from_secs(120))
         .build()?;
-    if crate::shell_env::ready() {
+    if crate::shared::shell_env::ready() {
         *write(&CLIENT) = Some((mode, client.clone()));
     }
     Ok(client)
@@ -65,10 +65,10 @@ pub(crate) fn client() -> Result<Client, reqwest::Error> {
 mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use crate::config::ProxyMode;
+    use crate::app::config::ProxyMode;
 
     #[tokio::test]
     async fn reuses_one_connection_for_repeated_requests() {

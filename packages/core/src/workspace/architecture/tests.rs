@@ -111,7 +111,7 @@ fn validation_failures_keep_only_a_same_model_diagram_and_mark_it_stale() {
 
 fn test_state() -> Arc<crate::AppState> {
     Arc::new(crate::AppState {
-        exit: std::sync::Mutex::new(crate::shutdown::ExitState::Running),
+        exit: std::sync::Mutex::new(crate::app::shutdown::ExitState::Running),
         config: std::sync::Mutex::new(crate::AppConfig::default()),
         config_path: PathBuf::new(),
         config_write: std::sync::Mutex::new(()),

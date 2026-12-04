@@ -6,6 +6,7 @@ pub(crate) mod approval;
 mod bench;
 mod messages;
 mod model;
+mod repeat;
 mod step;
 mod tool_calls;
 mod window;
@@ -15,11 +16,11 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::AppConfig;
+use crate::agent::repeat::RepeatGuard;
 use crate::chat::RunContext;
-use crate::context::Meter;
-use crate::instructions::WorkspaceInstructions;
-use crate::repeat::RepeatGuard;
+use crate::shared::context::Meter;
 use crate::tools::{Cancel, ToolContext, ToolRegistry, Workspace};
+use crate::workspace::instructions::WorkspaceInstructions;
 
 pub(crate) use messages::initial_messages;
 pub(crate) use messages::{SystemPrompt, system_prompt};
@@ -43,7 +44,7 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
         return;
     }
 
-    let client = match crate::http::client() {
+    let client = match crate::shared::http::client() {
         Ok(client) => client,
         Err(err) => {
             ctx.finish_error(
@@ -99,7 +100,7 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
         instructions.render().as_deref(),
     );
     let prompt_ms = prompt_started.elapsed().as_millis();
-    crate::log::key(format_args!(
+    crate::shared::log::key(format_args!(
         "[oaklet] run setup {} ms (instructions {instructions_ms} ms, tools {tools_ms} ms, model sources {sources_ms} ms, prompt {prompt_ms} ms)",
         setup_started.elapsed().as_millis()
     ));
@@ -161,7 +162,9 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
         }
         retry_directly = false;
 
-        meter.set_schema_tokens(crate::context::estimate_text(&tools.schemas().to_string()));
+        meter.set_schema_tokens(crate::shared::context::estimate_text(
+            &tools.schemas().to_string(),
+        ));
         let _ = meter.prepare(&messages);
 
         let reply = match step::request(
@@ -284,14 +287,14 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
         // results, so the conversation stays valid and the model can see them.
         if !batch.images.is_empty() {
             let images = image_message(&batch.images);
-            messages.push(ctx.record_hidden(crate::context::source(images, "tool_images")));
+            messages.push(ctx.record_hidden(crate::shared::context::source(images, "tool_images")));
         }
 
         // Reminders wait until every result in this batch exists, so a user
         // message never splits the tool results answering one assistant turn.
         for reminder in batch.reminders {
             let message = json!({ "role": "user", "content": reminder });
-            messages.push(ctx.record_hidden(crate::context::source(message, "reminder")));
+            messages.push(ctx.record_hidden(crate::shared::context::source(message, "reminder")));
         }
     }
 }
@@ -315,7 +318,7 @@ async fn workspace_tools(ctx: &RunContext, config: &AppConfig, cancel: &Cancel) 
 async fn load_model_sources(workspace: &str) -> Vec<String> {
     let workspace = workspace.to_owned();
     tauri::async_runtime::spawn_blocking(move || {
-        crate::architecture::prompt_model_sources(Path::new(&workspace))
+        crate::workspace::architecture::prompt_model_sources(Path::new(&workspace))
     })
     .await
     .unwrap_or_default()
@@ -377,7 +380,7 @@ pub(crate) fn context_usage(
     crate::store::ContextUsage::measured(
         used,
         window,
-        crate::context::breakdown(messages, &tools.schemas(), prompt.sections()),
+        crate::shared::context::breakdown(messages, &tools.schemas(), prompt.sections()),
     )
 }
 

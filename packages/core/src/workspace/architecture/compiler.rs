@@ -11,7 +11,7 @@ use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::{Diagnostic, ViewInfo};
-use crate::shell_env::ApplyEnvironment;
+use crate::shared::shell_env::ApplyEnvironment;
 
 const MAX_HELPER_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_HELPER_STDERR_BYTES: usize = 64 * 1024;
@@ -107,10 +107,10 @@ async fn run_helper_inner(
     timeout: Duration,
 ) -> Result<HelperResponse, String> {
     let script = helper.join("src").join("compile.mjs");
-    let mut command = crate::launcher::async_command(node);
+    let mut command = crate::shared::launcher::async_command(node);
     command
         .arg(&script)
-        .current_dir(crate::paths::process_path(helper))
+        .current_dir(crate::shared::paths::process_path(helper))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -119,7 +119,7 @@ async fn run_helper_inner(
     let mut child = command
         .spawn()
         .map_err(|error| format!("Could not start the LikeC4 compiler: {error}"))?;
-    let mut tree = crate::process_tree::ProcessTree::new(child.id());
+    let mut tree = crate::shared::process_tree::ProcessTree::new(child.id());
 
     let request = serde_json::to_vec(request)
         .map_err(|error| format!("Could not encode the architecture request: {error}"))?;
@@ -229,8 +229,8 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::architecture::find_node;
     use crate::tools::test_support::temp_root;
+    use crate::workspace::architecture::find_node;
 
     fn fake_helper(tag: &str, script: &str) -> PathBuf {
         let root = temp_root(tag);

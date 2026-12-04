@@ -279,10 +279,10 @@ pub(super) async fn stream_step(
     let url = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
     let body = json!({
         "model": config.model,
-        "messages": crate::context::request_messages(messages),
+        "messages": crate::shared::context::request_messages(messages),
         "tools": tools.schemas(),
         "stream": true,
-        "max_tokens": crate::context::output_reserve(config.context_window),
+        "max_tokens": crate::shared::context::output_reserve(config.context_window),
         // Ask OpenAI-compatible servers to close the stream with a usage chunk.
         "stream_options": { "include_usage": true },
     });
@@ -314,7 +314,7 @@ pub(super) async fn stream_step(
         }
         return Err(RequestError::response(status, detail));
     }
-    crate::log::key(format_args!(
+    crate::shared::log::key(format_args!(
         "[oaklet] model request headers in {} ms ({} messages)",
         request_started.elapsed().as_millis(),
         messages.len()
@@ -379,7 +379,7 @@ pub(super) async fn stream_step(
         emit_stream_delta(ctx, delta);
     }
 
-    crate::log::key(format_args!(
+    crate::shared::log::key(format_args!(
         "[oaklet] model stream {} lines, first text at {}, {} ms total",
         text_lines,
         first_text
@@ -821,7 +821,7 @@ mod tests {
 
         let calls: Vec<ToolCall> = calls.into_values().collect();
         let assistant = super::super::messages::assistant_message("", "", &calls);
-        let replayed = crate::context::request_messages(&[assistant]);
+        let replayed = crate::shared::context::request_messages(&[assistant]);
         let tool_calls = replayed[0]["tool_calls"].as_array().unwrap();
         assert_eq!(
             tool_calls[0]["extra_content"]["google"]["thought_signature"],

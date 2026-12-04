@@ -30,7 +30,7 @@ pub(crate) struct Launch {
 pub(crate) fn resolve(program: &str) -> Launch {
     #[cfg(windows)]
     {
-        let directories = crate::shell_env::var_os("PATH")
+        let directories = crate::shared::shell_env::var_os("PATH")
             .map(|path| std::env::split_paths(&path).collect::<Vec<PathBuf>>())
             .unwrap_or_default();
         resolve_in(program, &directories)

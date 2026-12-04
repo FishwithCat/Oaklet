@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::ToolCall;
 use crate::AppConfig;
-use crate::context::{self, PromptSections};
+use crate::shared::context::{self, PromptSections};
 use crate::tools::{ToolAccess, ToolImage, ToolRegistry};
 
 pub(super) fn strip_system(input: &[Value]) -> Vec<Value> {
@@ -194,7 +194,7 @@ pub(crate) fn system_prompt(
         "You are Oaklet, a local coding agent.\n\n\
          Workspace: {workspace}\nPlatform: {platform}\nShell: {shell}\n\n\
          Rules:\n- {rules}",
-        workspace = crate::paths::display_path(std::path::Path::new(&config.workspace)),
+        workspace = crate::shared::paths::display_path(std::path::Path::new(&config.workspace)),
         platform = std::env::consts::OS,
         shell = if cfg!(windows) { "cmd.exe" } else { "sh" },
         rules = rules.join("\n- "),
@@ -389,11 +389,14 @@ mod tests {
             .find(|(name, _)| *name == "skill")
             .map(|(_, text)| text.to_string())
             .unwrap();
-        assert_eq!(sections.skills, crate::context::estimate_text(&skills));
+        assert_eq!(
+            sections.skills,
+            crate::shared::context::estimate_text(&skills)
+        );
         assert_eq!(
             sections.instructions,
-            crate::context::estimate_text("Workspace instructions:\n\n")
-                + crate::context::estimate_text("root rules")
+            crate::shared::context::estimate_text("Workspace instructions:\n\n")
+                + crate::shared::context::estimate_text("root rules")
         );
         assert!(sections.system > 0);
         let rendered = prompt.render();
@@ -419,7 +422,7 @@ mod tests {
     fn system_prompt_names_the_selected_architecture_model() {
         let mut tools = ToolRegistry::new();
         tools.set_access(crate::tools::Access::planning());
-        tools.set_planning_scope(Some(crate::architecture::PlanningScope {
+        tools.set_planning_scope(Some(crate::workspace::architecture::PlanningScope {
             model_root: "architecture".into(),
             include_ignored: false,
         }));

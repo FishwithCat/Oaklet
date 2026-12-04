@@ -81,7 +81,7 @@ pub(crate) fn job_settled(
     }
 
     if let Err(error) = wake_notice(app, state, &window, &session_id, notice.clone()) {
-        crate::log::key(format_args!("[oaklet] job notice not delivered: {error}"));
+        crate::shared::log::key(format_args!("[oaklet] job notice not delivered: {error}"));
         queue_notice(chat, &session_id, notice);
     }
 }
@@ -179,7 +179,7 @@ pub(super) fn resume_notices(ctx: &RunContext) {
         ctx.session_id(),
         notice.clone(),
     ) {
-        crate::log::key(format_args!("[oaklet] job notice not delivered: {error}"));
+        crate::shared::log::key(format_args!("[oaklet] job notice not delivered: {error}"));
         queue_notice(chat, ctx.session_id(), notice);
     }
 }

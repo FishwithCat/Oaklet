@@ -56,12 +56,12 @@ mod imp {
                         Ok(environment) => {
                             let _ = ENVIRONMENT.set(environment);
                         }
-                        Err(reason) => crate::log::key(format_args!("[oaklet] {reason}")),
+                        Err(reason) => crate::shared::log::key(format_args!("[oaklet] {reason}")),
                     }
                     FINISHED.store(true, std::sync::atomic::Ordering::SeqCst);
                 })
             {
-                crate::log::key(format_args!(
+                crate::shared::log::key(format_args!(
                     "[oaklet] could not start the login shell environment probe: {error}"
                 ));
                 FINISHED.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -90,7 +90,7 @@ mod imp {
                         .collect());
                 }
                 Err(reason) => {
-                    crate::log::key(format_args!(
+                    crate::shared::log::key(format_args!(
                         "[oaklet] could not read {}: {reason}",
                         shell.display()
                     ));
@@ -474,7 +474,7 @@ impl EnvironmentProxies {
             match reqwest::Proxy::http(&proxy) {
                 Ok(proxy) => builder = builder.proxy(proxy.no_proxy(self.no_proxy.clone())),
                 Err(error) => {
-                    crate::log::key(format_args!("[oaklet] ignoring HTTP_PROXY: {error}"));
+                    crate::shared::log::key(format_args!("[oaklet] ignoring HTTP_PROXY: {error}"));
                 }
             }
         }
@@ -482,7 +482,7 @@ impl EnvironmentProxies {
             match reqwest::Proxy::https(&proxy) {
                 Ok(proxy) => builder = builder.proxy(proxy.no_proxy(self.no_proxy)),
                 Err(error) => {
-                    crate::log::key(format_args!("[oaklet] ignoring HTTPS_PROXY: {error}"));
+                    crate::shared::log::key(format_args!("[oaklet] ignoring HTTPS_PROXY: {error}"));
                 }
             }
         }

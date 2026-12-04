@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
 use super::RuntimeStatus;
-use crate::shell_env::{self, ApplyEnvironment};
+use crate::shared::shell_env::{self, ApplyEnvironment};
 
 static RUN_NODE: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
 
@@ -134,7 +134,7 @@ fn add_versioned_nodes(candidates: &mut BTreeSet<PathBuf>, root: &Path, suffix: 
 }
 
 fn node_version(node: &Path) -> Option<String> {
-    let mut command = crate::launcher::command(node);
+    let mut command = crate::shared::launcher::command(node);
     command.arg("--version");
     command.apply_environment();
     let output = command.output().ok()?;

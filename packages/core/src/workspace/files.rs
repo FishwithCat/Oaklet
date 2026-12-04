@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use serde::Serialize;
 use tauri::{State, WebviewWindow};
 
-use crate::syntax::{self, Grammar, Outline};
+use crate::shared::syntax::{self, Grammar, Outline};
 use crate::{SharedState, tools::Workspace};
 
 const MAX_BYTES: u64 = 2_000_000;
@@ -66,7 +66,7 @@ pub async fn files_read(
 ) -> Result<String, String> {
     let root = self::workspace(&state, &window, &workspace)?;
     let target = resolve(&root, &path)?;
-    let label = crate::paths::relative_text(&root.relative(&target));
+    let label = crate::shared::paths::relative_text(&root.relative(&target));
     tauri::async_runtime::spawn_blocking(move || {
         read(&target).map_err(|error| format!("{label}: {error}"))
     })
@@ -228,7 +228,9 @@ fn rename(root: &Workspace, input: &str, name: &str) -> Result<String, String> {
             }
         })?;
     }
-    Ok(crate::paths::relative_text(&root.relative(&destination)))
+    Ok(crate::shared::paths::relative_text(
+        &root.relative(&destination),
+    ))
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -315,7 +317,7 @@ fn list(root: &Workspace, path: &str) -> Result<Vec<Entry>, String> {
         }
         entries.push(Entry {
             name,
-            path: crate::paths::relative_text(&root.relative(&entry.path())),
+            path: crate::shared::paths::relative_text(&root.relative(&entry.path())),
             directory: kind.is_dir(),
         });
     }
@@ -340,7 +342,9 @@ fn find(root: &Workspace) -> Result<Vec<String>, String> {
         if entry.path().to_str().is_none() {
             continue;
         }
-        files.push(crate::paths::relative_text(&root.relative(entry.path())));
+        files.push(crate::shared::paths::relative_text(
+            &root.relative(entry.path()),
+        ));
         if files.len() == MAX_FIND_RESULTS {
             break;
         }

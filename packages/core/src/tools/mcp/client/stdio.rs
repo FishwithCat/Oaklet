@@ -10,12 +10,12 @@ use tokio::process::{Child, ChildStdin, ChildStdout};
 
 use super::{MAX_MESSAGE_BYTES, response_result};
 use crate::McpServerConfig;
-use crate::shell_env::ApplyEnvironment;
+use crate::shared::shell_env::ApplyEnvironment;
 use crate::tools::cap;
 
 pub(super) struct StdioClient {
     _child: Child,
-    _tree: crate::process_tree::ProcessTree,
+    _tree: crate::shared::process_tree::ProcessTree,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
     stderr: Arc<Mutex<String>>,
@@ -27,8 +27,8 @@ impl StdioClient {
         server: &McpServerConfig,
         workspace: &Path,
     ) -> Result<Self, String> {
-        let launch = crate::launcher::resolve(&server.command);
-        let mut command = crate::launcher::async_command(&launch.program);
+        let launch = crate::shared::launcher::resolve(&server.command);
+        let mut command = crate::shared::launcher::async_command(&launch.program);
         if let Some(batch) = &launch.batch {
             command.arg("/C").arg(batch);
         }
@@ -37,7 +37,7 @@ impl StdioClient {
         command
             .args(&server.args)
             .envs(&server.env)
-            .current_dir(crate::paths::process_path(workspace))
+            .current_dir(crate::shared::paths::process_path(workspace))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -48,7 +48,7 @@ impl StdioClient {
                 name, server.command
             )
         })?;
-        let tree = crate::process_tree::ProcessTree::new(child.id());
+        let tree = crate::shared::process_tree::ProcessTree::new(child.id());
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
         let mut stderr = child.stderr.take().unwrap();

@@ -192,7 +192,7 @@ fn glob(workspace: &Workspace, cancel: &super::Cancel, args: Value) -> Result<St
     lines.extend(
         found
             .into_iter()
-            .map(|(path, _)| crate::paths::relative_text(&path)),
+            .map(|(path, _)| crate::shared::paths::relative_text(&path)),
     );
     if total > MAX_GLOB_RESULTS || scan_truncated {
         lines.push(format!(
@@ -329,7 +329,7 @@ fn grep(workspace: &Workspace, cancel: &super::Cancel, args: Value) -> Result<St
                 0
             };
             let mut hits = FileHits {
-                path: crate::paths::relative_text(relative),
+                path: crate::shared::paths::relative_text(relative),
                 lines: Vec::new(),
                 total: 0,
             };
