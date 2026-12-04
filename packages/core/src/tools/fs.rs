@@ -6,8 +6,9 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::comments;
-use super::diagnostics::{append_warnings, new_warnings};
+use crate::syntax::Grammar;
+
+use super::diagnostics::{append_warnings, new_warnings, parse_source};
 use super::diff::{FileDiff, compute_diffs};
 use super::{Tool, ToolAccess, ToolContext, ToolError, ToolOutput, Workspace, parse_args};
 
@@ -314,7 +315,12 @@ fn write_file(ctx: &ToolContext, args: Value) -> Result<ToolOutput, ToolError> {
     let before = if existed {
         match std::fs::read_to_string(&path) {
             Ok(text) => Some(text),
-            Err(error) if comments::checks_path(&display) => {
+            Err(error)
+                if matches!(
+                    Grammar::for_path(&display),
+                    Some(Grammar::Rust | Grammar::JavaScript | Grammar::TypeScript | Grammar::Tsx)
+                ) =>
+            {
                 return Err(ToolError::Failed(format!(
                     "Cannot read {display} as UTF-8 text before writing: {error}"
                 )));
@@ -325,14 +331,8 @@ fn write_file(ctx: &ToolContext, args: Value) -> Result<ToolOutput, ToolError> {
         None
     };
     let original = before.as_deref().map(|text| (display.as_str(), text));
-    let syntax =
-        comments::check_edit(&display, original, &args.content, None).map_err(ToolError::Failed)?;
-    let warnings = new_warnings(
-        &display,
-        original.map(|(path, text)| (path, text, syntax.before.as_ref())),
-        &args.content,
-        syntax.after.as_ref(),
-    );
+    let tree = parse_source(&display, &args.content).map_err(ToolError::Failed)?;
+    let warnings = new_warnings(&display, original, &args.content, tree.as_ref());
     write_atomic(&path, &args.content, false)
         .map_err(|error| format!("Cannot write file: {error}"))?;
     let diffs = if existed && before.is_none() {
@@ -449,14 +449,8 @@ fn edit_file(ctx: &ToolContext, args: Value) -> Result<ToolOutput, ToolError> {
         text.replacen(args.old_string.as_str(), &args.new_string, 1)
     };
     let display = ctx.workspace.relative(&path).display().to_string();
-    let syntax = comments::check_edit(&display, Some((&display, &text)), &updated, None)
-        .map_err(ToolError::Failed)?;
-    let warnings = new_warnings(
-        &display,
-        Some((&display, &text, syntax.before.as_ref())),
-        &updated,
-        syntax.after.as_ref(),
-    );
+    let tree = parse_source(&display, &updated).map_err(ToolError::Failed)?;
+    let warnings = new_warnings(&display, Some((&display, &text)), &updated, tree.as_ref());
     write_atomic(&path, &updated, false).map_err(|error| format!("Cannot write file: {error}"))?;
     let diffs = compute_diffs(&display, Some(&text), &updated);
     let mut output = format!(
@@ -661,65 +655,21 @@ mod tests {
     }
 
     #[test]
-    fn refuses_new_comments_in_code_files() {
+    fn writes_and_edits_code_comments() {
         let (ctx, root, _handle) = context("comments");
-        let refused = write_file(
-            &ctx,
-            json!({ "path": "src/main.rs", "content": "// entry point\nfn main() {}\n" }),
-        );
-        let message = refused.unwrap_err().to_string();
-        assert!(message.contains("src/main.rs"));
-        assert!(message.contains("New code comments are not allowed"));
-        assert!(message.contains("// entry point"));
-        assert!(!root.join("src/main.rs").exists());
-
-        write_file(
-            &ctx,
-            json!({ "path": "notes.md", "content": "# Notes\n\n- item\n" }),
-        )
-        .unwrap();
-        std::fs::remove_dir_all(&root).ok();
-    }
-
-    #[test]
-    fn allows_existing_comments_and_refuses_added_ones() {
-        let (ctx, root, _handle) = context("comments-existing");
-        std::fs::create_dir_all(root.join("src")).unwrap();
-        std::fs::write(
-            root.join("src/lib.rs"),
-            "// kept\npub fn value() -> u8 { 1 }\n",
-        )
-        .unwrap();
-
-        write_file(
-            &ctx,
-            json!({ "path": "src/lib.rs", "content": "// kept\npub fn value() -> u8 { 2 }\n" }),
-        )
-        .unwrap();
-
-        let refused = edit_file(
-            &ctx,
-            json!({ "path": "src/lib.rs", "old_string": "pub fn value", "new_string": "// explain\npub fn value" }),
-        );
-        assert!(
-            refused
-                .unwrap_err()
-                .to_string()
-                .contains("New code comments are not allowed")
-        );
-        assert_eq!(
-            std::fs::read_to_string(root.join("src/lib.rs")).unwrap(),
-            "// kept\npub fn value() -> u8 { 2 }\n"
-        );
+        let path = "src/lib.rs";
+        let source = "/// Returns a value.\npub fn value() -> u8 { 1 }\n";
+        write_file(&ctx, json!({ "path": path, "content": source })).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join(path)).unwrap(), source);
 
         edit_file(
             &ctx,
-            json!({ "path": "src/lib.rs", "old_string": "{ 2 }", "new_string": "{ 3 }" }),
+            json!({ "path": path, "old_string": "{ 1 }", "new_string": "{ /* default */ 1 }" }),
         )
         .unwrap();
         assert_eq!(
-            std::fs::read_to_string(root.join("src/lib.rs")).unwrap(),
-            "// kept\npub fn value() -> u8 { 3 }\n"
+            std::fs::read_to_string(root.join(path)).unwrap(),
+            "/// Returns a value.\npub fn value() -> u8 { /* default */ 1 }\n"
         );
         std::fs::remove_dir_all(&root).ok();
     }

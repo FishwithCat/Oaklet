@@ -7,25 +7,27 @@ use crate::syntax::{Grammar, walk_nodes};
 
 use super::diff::line_changes;
 
+pub(super) fn parse_source(path: &str, source: &str) -> Result<Option<Tree>, String> {
+    Grammar::for_path(path)
+        .map(|grammar| grammar.parse(source, || false))
+        .transpose()
+}
+
 pub(super) fn new_warnings(
     path: &str,
-    before: Option<(&str, &str, Option<&Tree>)>,
+    before: Option<(&str, &str)>,
     after: &str,
     tree: Option<&Tree>,
 ) -> Vec<String> {
     let Some(tree) = tree.filter(|tree| tree.root_node().has_error()) else {
         return Vec::new();
     };
-    let before = before.filter(|(name, _, _)| Grammar::for_path(name) == Grammar::for_path(path));
+    let before = before.filter(|(name, _)| Grammar::for_path(name) == Grammar::for_path(path));
     let mut previous = HashSet::new();
     let mut old_source = "";
-    if let Some((name, source, cached)) = before {
+    if let Some((name, source)) = before {
         old_source = source;
-        let parsed = cached
-            .is_none()
-            .then(|| Grammar::for_path(name)?.parse(source, || false).ok())
-            .flatten();
-        if let Some(previous_tree) = cached.or(parsed.as_ref())
+        if let Ok(Some(previous_tree)) = parse_source(name, source)
             && previous_tree.root_node().has_error()
         {
             walk_nodes(previous_tree.root_node(), |node| {

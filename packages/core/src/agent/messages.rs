@@ -140,7 +140,6 @@ pub(crate) fn system_prompt(
     let mut rules: Vec<String> = vec![
         "Inspect files with tools before editing. Never invent file contents or work performed.".into(),
         "Use full workspace-relative paths in replies. Tools also accept absolute paths inside the workspace. Shell commands start at the workspace root without a leading cd.".into(),
-        "Do not write code or doc comments. Use clear names and structure. Rust, JavaScript, and TypeScript file tools allow only recognized directives and Rust safety notes.".into(),
     ];
     let mut skills: Vec<String> = Vec::new();
     for (name, guidance) in tools.guidance_named() {
@@ -273,14 +272,6 @@ mod tests {
     fn system_prompt_asks_for_full_workspace_paths_in_replies() {
         let prompt = prompt_text(&AppConfig::default(), &ToolRegistry::new(), &[], None);
         assert!(prompt.contains("full workspace-relative path"));
-    }
-
-    #[test]
-    fn system_prompt_forbids_code_comments() {
-        let prompt = prompt_text(&AppConfig::default(), &ToolRegistry::new(), &[], None);
-        assert!(prompt.contains("Do not write code or doc comments"));
-        assert!(prompt.contains("Rust, JavaScript, and TypeScript file tools"));
-        assert!(prompt.contains("recognized directives and Rust safety notes"));
     }
 
     #[test]

@@ -7,7 +7,6 @@
 
 mod access;
 pub(crate) mod code;
-mod comments;
 mod context;
 mod diagnostics;
 mod diff;

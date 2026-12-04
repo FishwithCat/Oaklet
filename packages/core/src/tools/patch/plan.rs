@@ -8,8 +8,7 @@ use tree_sitter::Tree;
 
 use super::apply::{apply_hunks, mismatch_message, normalize_lf};
 use super::parse::PatchOperation;
-use crate::tools::comments;
-use crate::tools::diagnostics::new_warnings;
+use crate::tools::diagnostics::{new_warnings, parse_source};
 use crate::tools::fs::MAX_FILE_BYTES;
 use crate::tools::{Cancel, ToolContext, ToolError};
 
@@ -182,7 +181,6 @@ struct Edit {
 struct Original {
     path: String,
     text: String,
-    tree: Option<Tree>,
 }
 
 impl Preflight {
@@ -193,28 +191,21 @@ impl Preflight {
         }
     }
 
-    fn check_edit(
+    fn record_edit(
         &mut self,
         operation: &ResolvedPatch,
         before: Option<&str>,
         after: &str,
     ) -> Result<(), String> {
         let display = operation.destination_display();
-        let previous = self.edits.get(&operation.source).map(|edit| &edit.tree);
-        let syntax = comments::check_edit(
-            display,
-            before.map(|text| (operation.source_display.as_str(), text)),
-            after,
-            previous,
-        )?;
+        let tree = parse_source(display, after)?;
         let prior = self.edits.remove(&operation.source);
-        if let Some(tree) = syntax.after {
+        if let Some(tree) = tree {
             let original = match prior {
                 Some(edit) => edit.original,
                 None => before.map(|text| Original {
                     path: operation.source_display.clone(),
                     text: text.into(),
-                    tree: syntax.before,
                 }),
             };
             let target = operation
@@ -239,13 +230,9 @@ impl Preflight {
             if let Some(Simulated::File(after)) = self.states.get(path) {
                 warnings.extend(new_warnings(
                     &edit.display,
-                    edit.original.as_ref().map(|original| {
-                        (
-                            original.path.as_str(),
-                            original.text.as_str(),
-                            original.tree.as_ref(),
-                        )
-                    }),
+                    edit.original
+                        .as_ref()
+                        .map(|original| (original.path.as_str(), original.text.as_str())),
                     after,
                     Some(&edit.tree),
                 ));
@@ -289,7 +276,7 @@ impl Preflight {
             PatchOperation::Add { content, .. } => {
                 match self.state(&operation.source, &operation.source_display)? {
                     Simulated::Missing => {
-                        self.check_edit(operation, None, content)?;
+                        self.record_edit(operation, None, content)?;
                         self.states
                             .insert(operation.source.clone(), Simulated::File(content.clone()));
                         Ok(())
@@ -344,7 +331,7 @@ impl Preflight {
                 };
                 let after = apply_hunks(&before, hunks)
                     .map_err(|failure| mismatch_message(&operation.source_display, &failure))?;
-                self.check_edit(operation, Some(&before), &after)?;
+                self.record_edit(operation, Some(&before), &after)?;
                 self.states
                     .insert(operation.source.clone(), Simulated::File(after));
                 Ok(())
@@ -395,7 +382,7 @@ impl Preflight {
                 }
                 let after = apply_hunks(&before, hunks)
                     .map_err(|failure| mismatch_message(&operation.source_display, &failure))?;
-                self.check_edit(operation, Some(&before), &after)?;
+                self.record_edit(operation, Some(&before), &after)?;
                 self.states
                     .insert(destination.clone(), Simulated::File(after));
                 self.states
