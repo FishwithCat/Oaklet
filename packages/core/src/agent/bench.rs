@@ -30,7 +30,7 @@ async fn refactor_worker() {
         .as_ref()
         .map(|_| std::sync::Arc::new(crate::lsp::Lsp::new()));
     let mut registry = ToolRegistry::new_with_lsp(lsp.clone());
-    if let (Some(tool), Some(lsp)) = (semantic_tool.as_deref(), lsp) {
+    if let (Some(tool), Some(lsp)) = (semantic_tool.as_deref(), lsp.clone()) {
         crate::tools::code::register_matching(&mut registry, lsp, |name| name == tool);
         assert!(
             registry.get(tool).is_some(),
@@ -71,7 +71,8 @@ async fn refactor_worker() {
             format_verification(&mut outcome);
         }
         write_frame(&json!({
-            "ok": outcome.ok, "output": outcome.output, "changed": !outcome.diffs.is_empty()
+            "ok": outcome.ok, "output": outcome.output, "changed": !outcome.diffs.is_empty(),
+            "lspStartupMs": lsp.as_ref().map_or(0, |lsp| lsp.startup_ms()),
         }));
     }
 }

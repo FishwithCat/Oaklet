@@ -31,7 +31,7 @@ def send(worker, request):
     worker.stdin.flush()
 
 
-def execute(worker, name, call_id, args, *, verification=False):
+def execute(worker, name, call_id, args, *, verification=False, timings=None):
     request = {"name": name, "id": call_id, "args": args}
     if verification:
         request["verification"] = True
@@ -40,6 +40,8 @@ def execute(worker, name, call_id, args, *, verification=False):
     ok, output = answer["ok"], answer["output"]
     if not isinstance(ok, bool) or not isinstance(output, str):
         raise ValueError("invalid benchmark worker tool result")
+    if timings is not None and "lspStartupMs" in answer:
+        timings["lspStartupMs"] = answer["lspStartupMs"]
     return ok, output, answer.get("changed") is True
 
 
@@ -206,6 +208,7 @@ def converse(spec, api_key, worker):
             name = function.get("name") or ""
             raw = function.get("arguments") or ""
             call_started = time.monotonic()
+            timings = {}
             changed = False
             if instruction and name not in offered:
                 choices = ", ".join(sorted(offered))
@@ -217,7 +220,7 @@ def converse(spec, api_key, worker):
                 except json.JSONDecodeError as failure:
                     ok, output = False, f"Invalid tool arguments: {failure}"
                 else:
-                    ok, output, changed = execute(worker, name, call_id, args)
+                    ok, output, changed = execute(worker, name, call_id, args, timings=timings)
             if name == semantic_tool:
                 evidence.append({"tool": name, "arguments": raw, "ok": ok, "output": output})
             if name == semantic_tool and (not ok or changed):
@@ -227,7 +230,7 @@ def converse(spec, api_key, worker):
                 lookup_turn = turns
             steps.append({"step": turns - 1, "tool": name, "args": raw, "ok": ok,
                           "ms": int((time.monotonic() - call_started) * 1000),
-                          "outputChars": len(output), "outputHead": output[:600]})
+                          "outputChars": len(output), "outputHead": output[:600], **timings})
             messages.append({"role": "tool", "tool_call_id": call_id, "content": output})
 
         if (lookup_turn and not rename_retry_turn and offered == {"code_rename"}
@@ -242,10 +245,11 @@ def converse(spec, api_key, worker):
                 {"id": call_id, "type": "function", "function": {"name": "run_command", "arguments": raw}}
             ]})
             call_started = time.monotonic()
-            ok, output, _ = execute(worker, "run_command", call_id, args, verification=True)
+            timings = {}
+            ok, output, _ = execute(worker, "run_command", call_id, args, verification=True, timings=timings)
             steps.append({"step": turns - 1, "tool": "run_command", "args": raw, "ok": ok,
                           "ms": int((time.monotonic() - call_started) * 1000),
-                          "outputChars": len(output), "outputHead": output[:600], "source": "verification"})
+                          "outputChars": len(output), "outputHead": output[:600], "source": "verification", **timings})
             messages.append({"role": "tool", "tool_call_id": call_id, "content": output})
             verify_next = False
             evidence.append({"tool": "run_command", "arguments": raw, "ok": ok, "output": output})

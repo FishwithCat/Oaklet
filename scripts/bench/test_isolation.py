@@ -319,6 +319,48 @@ class CandidateTests(unittest.TestCase):
             self.assertEqual((grading / public).read_text(), original)
 
 
+class RepeatTests(unittest.TestCase):
+    def test_paired_runs_preserve_artifacts_and_separate_patch_and_task_passes(self):
+        scenario = scenarios.by_id("wide-rename")
+        with tempfile.TemporaryDirectory() as directory:
+            args = SimpleNamespace(
+                config=None, image="test-image", out=Path(directory), lsp=False,
+                compare_lsp=True, repeat=2, max_steps=40, timeout=900,
+            )
+            modes = []
+
+            def run_attempt(scenario, suite, config, out, args, image, stage, *, lsp):
+                modes.append(lsp)
+                out.mkdir(parents=True)
+                (out / "trace.json").write_text("{}")
+                return {
+                    "id": scenario["id"], "trap": scenario["trap"], "gradingPass": True,
+                    "pass": lsp, "cargoOk": True, "stepLimitReached": not lsp, "maxSteps": 40,
+                    "infrastructureError": None, "agentError": None, "checkFailures": [],
+                    "cargoTail": "", "changed": ["core/src/ticket.rs"], "final": "",
+                    "seconds": float(len(modes)), "tokens": len(modes), "toolCalls": 1,
+                    "modelTurns": 1, "modelMs": 1, "toolMs": 2, "lspStartupMs": 0, "gradingMs": 3,
+                }
+
+            with (
+                patch.object(run, "load_config", return_value={"model": "scripted"}),
+                patch.object(run, "build_image", return_value="test-image"),
+                patch.object(run, "run_scenario", side_effect=run_attempt),
+                patch("sys.stdout", new_callable=io.StringIO),
+            ):
+                self.assertEqual(run.run_benchmark(scenarios, [scenario], "regression", args), 1)
+            self.assertEqual(modes, [False, True, True, False])
+            report = json.loads((args.out / "summary.json").read_text())
+            paths = {item["runDir"] for item in report["scenarios"]}
+            self.assertEqual(len(paths), 4)
+            self.assertTrue(all((args.out / path / "trace.json").is_file() for path in paths))
+            text, lsp = report["aggregates"]
+            self.assertEqual((text["patchPasses"], text["taskPasses"]), (2, 0))
+            self.assertEqual((lsp["patchPasses"], lsp["taskPasses"]), (2, 2))
+            self.assertEqual(text["secondsRange"], [1.0, 4.0])
+            self.assertEqual(text["median"]["seconds"], 2.5)
+
+
 @unittest.skipUnless(os.environ.get("OAKLET_BENCH_TEST_DOCKER"), "requires a local Docker daemon")
 class IsolationTest(unittest.TestCase):
     def test_shell_cannot_read_host_file_and_lsp_can_rename_across_crates(self):

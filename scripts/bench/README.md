@@ -77,6 +77,7 @@ running Linux containers.
 
 ```sh
 python3 scripts/bench/run.py --all
+python3 scripts/bench/run.py --compare-lsp --repeat 5
 python3 scripts/bench/run.py --regression --all
 ```
 
@@ -109,6 +110,12 @@ OAKLET_BENCH_TEST_DOCKER=1 python3 scripts/bench/test_isolation.py
 ```
 
 `--no-offline` only applies to the host `--self-check`.
+
+Use `--compare-lsp --repeat 5` to run paired text and operation-scoped attempts
+against the same model, image, prompt, workspace snapshot, and turn budget. Each
+attempt has fresh worker and grading containers. Pair order alternates between
+scenarios and repeats. The signature case uses the normal tool set in both
+modes because it has no matching semantic tool.
 
 The Rust Docker worker reuses the production registry, schemas, guidance and
 system prompt. With --lsp, the benchmark uses the scenario's declared operation
@@ -154,18 +161,26 @@ with additional dependencies need a benchmark image with those dependencies cach
 
 `.data/bench/<timestamp>/` contains:
 
-- `summary.md` / `summary.json` — suite, image, LSP mode, per-scenario result,
-  check failures, tokens, model turns, tool calls, changed files, and the final reply;
+- `summary.md` / `summary.json` — fixture and run settings, per-attempt results,
+  and per-scenario and mode aggregates with patch and task pass counts, agent
+  time ranges, and medians;
 - `results/<id>.json` — the raw agent trace with per-request elapsed time,
   offered tool count, and token usage in `modelRequests`, and individual tool
   timings in `steps`;
 - `specs/<id>.json` — the prompt, model settings, and worker container ID;
 - `work/<id>/` — the validated candidate edits when using `--keep`.
 
-A scenario passes when the agent ran, Cargo tests pass, and the scenario check
-finds the expected semantic result. Candidate changes are limited to Rust source
-in the fixture's crates, with Cargo manifests and build configuration fixed.
-The real scenarios declare the source files involved in each refactor.
+Repeated and paired runs put these traces, specs, and kept workspaces under
+`runs/<id>/<attempt>/<mode>/`. Infrastructure errors have their own count and
+are excluded from the pass-rate denominators and medians. Model and tool times
+come from the probe trace. LSP startup, including the initial indexing wait, is
+also reported inside tool time. Independent grading time covers candidate
+validation, staging, Cargo tests and structural checks.
+
+A patch passes when Cargo tests and the scenario's structural checks pass. A
+task pass also requires a completed agent run within the turn budget. Candidate
+changes are limited to Rust source in the fixture's crates. The real scenarios
+declare the source files involved in each refactor.
 The behavior tests use only stable wrappers and constructors, so the agent can
 change internals without touching the frozen contract. The agent can append to a
 behavior test or add a Rust integration test at a crate's tests directory for
@@ -184,7 +199,9 @@ tests supplied by the suite.
 
 - The probe bypasses the Tauri run loop, compaction, approvals, MCP servers,
   and Skills. It measures the built-in toolset, not a full product session.
-- A run samples each scenario once with one model. Provider load and prompt
-  cache state can vary. Repeat runs before drawing a performance conclusion.
+- One model is used per run. Repeat samples before drawing a performance
+  conclusion. Provider load and prompt cache state can vary across requests.
+  The report summarizes observations and leaves significance testing to the
+  comparison analysis.
 - The checks are structural and specific to this fixture. They are not a
   general refactoring oracle; `cargo test` is the behavioral oracle.

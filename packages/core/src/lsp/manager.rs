@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
 use tokio::sync::Mutex as AsyncMutex;
@@ -23,6 +25,8 @@ pub(crate) struct Lsp {
     sessions: AsyncMutex<HashMap<Key, std::sync::Arc<AsyncMutex<Session>>>>,
     overrides: HashMap<Language, ServerCommand>,
     disabled: bool,
+    #[cfg(test)]
+    startup_ms: AtomicU64,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -56,6 +60,8 @@ impl Lsp {
             sessions: AsyncMutex::new(HashMap::new()),
             overrides: HashMap::new(),
             disabled,
+            #[cfg(test)]
+            startup_ms: AtomicU64::default(),
         }
     }
 
@@ -65,7 +71,13 @@ impl Lsp {
             sessions: AsyncMutex::new(HashMap::new()),
             overrides,
             disabled: false,
+            startup_ms: AtomicU64::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn startup_ms(&self) -> u64 {
+        self.startup_ms.load(Ordering::Relaxed)
     }
 
     pub(crate) fn available(&self) -> bool {
@@ -163,8 +175,13 @@ impl Lsp {
                     language.env_suffix()
                 ))
             })?;
-        let session = Session::start(workspace.root(), &root, language, &command, cancel).await?;
-        let session = std::sync::Arc::new(AsyncMutex::new(session));
+        #[cfg(test)]
+        let started = std::time::Instant::now();
+        let session = Session::start(workspace.root(), &root, language, &command, cancel).await;
+        #[cfg(test)]
+        self.startup_ms
+            .fetch_add(started.elapsed().as_millis() as u64, Ordering::Relaxed);
+        let session = std::sync::Arc::new(AsyncMutex::new(session?));
         sessions.insert(key, session.clone());
         Ok(session)
     }
@@ -314,11 +331,7 @@ mod tests {
             program: server::find_program("python3").expect("python3"),
             args: vec![script.to_string_lossy().into_owned()],
         };
-        let lsp = Lsp {
-            sessions: AsyncMutex::new(HashMap::new()),
-            overrides: HashMap::from([(Language::Rust, command)]),
-            disabled: false,
-        };
+        let lsp = Lsp::with_commands(HashMap::from([(Language::Rust, command)]));
         let (owner, cancel) = CancelHandle::new();
         (lsp, cancel, owner)
     }
