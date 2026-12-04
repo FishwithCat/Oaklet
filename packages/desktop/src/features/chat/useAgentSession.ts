@@ -2,42 +2,25 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { errorText } from "../../shared/error-text";
-import { moveItem } from "../../shared/useTabDrag";
 import type { ApprovalChoice, ToolItem } from "./process-model";
-import { createStreamBatch } from "./stream-batch";
 import { isBlankTab, type Item } from "./chat-model";
 import { sentAttachments, type Attachment } from "./attachments";
 import type { PlanBaseline, PlanCompareData } from "./plan-model";
+import { useSessionStore } from "./useSessionStore.ts";
+import { useAgentEvents } from "./useAgentEvents.ts";
 import {
   appendNotice,
-  accumulateUsage,
   applyAcceptedSend,
-  applyApproval,
-  applyApprovalResolved,
-  applyContext,
-  applyDeltas,
   applyEditedSend,
-  applyPending,
-  applySteered,
-  applyToolResult,
-  applyToolStart,
   mergeWindow,
   prependWindow,
-  preserveNewerPending,
-  settleRun,
   toChatTabInfo,
   totalUsage,
   withItems,
+  type SendMode,
   type SessionSummary,
   type SessionView,
-  type RunUsage,
-  type SendMode,
-  type StreamDelta,
-  type TabUsage,
 } from "./session-model.ts";
-import { subscribeAgentEvents } from "./agent-events.ts";
-
-type OpenTab = { id: string; number: number };
 
 type SendResult = { session: SessionView; queued: boolean };
 
@@ -62,11 +45,36 @@ export function useAgentSession({
   enabled: boolean;
   onWorkspaceRefresh: () => void;
 }) {
-  const [sessions, setSessions] = useState<Record<string, SessionView>>({});
-  const [openTabs, setOpenTabs] = useState<OpenTab[]>([]);
-  const [activeTabId, setActiveTabId] = useState("");
+  const {
+    sessions,
+    openTabs,
+    activeTabId,
+    history,
+    usageBySession,
+    sessionsRef,
+    openTabsRef,
+    activeTabIdRef,
+    workspaceRef,
+    pendingRemovalsRef,
+    setHistory,
+    commitSessions,
+    commitTabs,
+    putSession,
+    updateSession,
+    activate,
+    addTab,
+    reset,
+    showError,
+    refreshHistory,
+    recordUsage,
+    newTab,
+    selectTab,
+    moveTab,
+    closeTab,
+    closeTabsToRight,
+  } = useSessionStore(workspace);
+
   const [allowAll, setAllowAll] = useState(false);
-  const [history, setHistory] = useState<SessionSummary[]>([]);
   const [compactingIds, setCompactingIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -75,104 +83,10 @@ export function useAgentSession({
     id: string;
     text: string;
   } | null>(null);
-  const [usageBySession, setUsageBySession] = useState<Record<string, TabUsage>>({});
 
-  const sessionsRef = useRef(sessions);
-  const openTabsRef = useRef(openTabs);
-  const activeTabIdRef = useRef(activeTabId);
-  const workspaceRef = useRef(workspace);
-  const tabCountRef = useRef(0);
   const compactingIdsRef = useRef(new Set<string>());
-  const pendingRemovalsRef = useRef(new Map<string, Map<string, "removing" | "removed">>());
   const loadingOlderRef = useRef(false);
   const startedForRef = useRef<string | null>(null);
-  const onWorkspaceRefreshRef = useRef(onWorkspaceRefresh);
-  const usageBySessionRef = useRef(usageBySession);
-
-  function commitSessions(next: Record<string, SessionView>) {
-    sessionsRef.current = next;
-    setSessions(next);
-  }
-
-  function putSession(view: SessionView) {
-    const current = sessionsRef.current[view.id];
-    if (current) view = preserveNewerPending(current, view);
-    const removals = pendingRemovalsRef.current.get(view.id);
-    // The withdrawal command only returns whether it removed the input.
-    if (removals && view.pending.length > 0) {
-      view = { ...view, pending: view.pending.filter((input) => removals.get(input.id) !== "removed") };
-    }
-    commitSessions({ ...sessionsRef.current, [view.id]: view });
-  }
-
-  function updateSession(
-    id: string,
-    update: (view: SessionView) => SessionView,
-  ) {
-    const current = sessionsRef.current[id];
-    if (!current) return;
-    putSession(update(current));
-  }
-
-  function commitTabs(next: OpenTab[]) {
-    openTabsRef.current = next;
-    setOpenTabs(next);
-  }
-
-  function recordUsage(id: string, runId: string, usage: RunUsage) {
-    const next = {
-      ...usageBySessionRef.current,
-      [id]: accumulateUsage(usageBySessionRef.current[id], runId, usage),
-    };
-    usageBySessionRef.current = next;
-    setUsageBySession(next);
-  }
-
-  function activate(id: string) {
-    activeTabIdRef.current = id;
-    setActiveTabId(id);
-  }
-
-  function reset() {
-    pendingRemovalsRef.current.clear();
-    commitSessions({});
-    commitTabs([]);
-    activate("");
-    tabCountRef.current = 0;
-    setHistory([]);
-    usageBySessionRef.current = {};
-    setUsageBySession({});
-  }
-
-  function addTab(view: SessionView) {
-    tabCountRef.current += 1;
-    commitTabs([
-      { id: view.id, number: tabCountRef.current },
-      ...openTabsRef.current,
-    ]);
-    putSession(view);
-    activate(view.id);
-  }
-
-  function showError(text: string) {
-    const tab = sessionsRef.current[activeTabIdRef.current];
-    if (tab) updateSession(tab.id, (view) => appendNotice(view, "error", text));
-    else console.error(text);
-  }
-
-  function refreshHistory() {
-    const workspace = workspaceRef.current;
-    if (!workspace) return;
-    invoke<SessionSummary[]>("session_list")
-      .then((list) => {
-        if (workspaceRef.current === workspace) setHistory(list);
-      })
-      .catch(() => {});
-  }
-
-  useEffect(() => {
-    onWorkspaceRefreshRef.current = onWorkspaceRefresh;
-  }, [onWorkspaceRefresh]);
 
   useEffect(() => {
     if (!enabled || !workspace) return;
@@ -212,132 +126,15 @@ export function useAgentSession({
     loadAllowance();
   }, []);
 
-  useEffect(() => {
-    let disposed = false;
-    let release: (() => void) | null = null;
-
-    const batch = createStreamBatch((deltas: StreamDelta[]) => {
-      const bySession = new Map<string, StreamDelta[]>();
-      for (const delta of deltas) {
-        const group = bySession.get(delta.sessionId);
-        if (group) group.push(delta);
-        else bySession.set(delta.sessionId, [delta]);
-      }
-
-      for (const [sessionId, group] of bySession) {
-        updateSession(sessionId, (tab) =>
-          applyDeltas(tab, group[0]!.runId, group),
-        );
-      }
-    });
-
-    function finish(
-      sessionId: string,
-      session: SessionView | null,
-      notice?: { tone: "error" | "muted"; text: string },
-    ) {
-      const tab = sessionsRef.current[sessionId];
-      if (!tab) return;
-      putSession(session ? mergeWindow(tab, session) : settleRun(tab, notice));
-      refreshHistory();
-      onWorkspaceRefreshRef.current();
-    }
-
-    subscribeAgentEvents({
-      onDelta: (event) => {
-        if (disposed) return;
-        batch.push({ ...event, kind: "assistant" });
-      },
-      onReasoning: (event) => {
-        if (disposed) return;
-        batch.push({ ...event, kind: "reasoning" });
-      },
-      onToolStart: (event) => {
-        if (disposed) return;
-        batch.flush();
-        updateSession(event.sessionId, (tab) =>
-          applyToolStart(tab, event, Date.now()),
-        );
-      },
-      onToolResult: (event) => {
-        if (disposed) return;
-        updateSession(event.sessionId, (tab) =>
-          applyToolResult(tab, event, Date.now()),
-        );
-      },
-      onApproval: (event) => {
-        if (disposed) return;
-        updateSession(event.sessionId, (tab) => applyApproval(tab, event));
-      },
-      onApprovalResolved: (event) => {
-        if (disposed) return;
-        updateSession(event.sessionId, (tab) =>
-          applyApprovalResolved(tab, event, Date.now()),
-        );
-      },
-      onDone: (event) => {
-        if (disposed) return;
-        batch.flush();
-        finish(event.sessionId, event.session);
-      },
-      onContext: (event) => {
-        if (disposed) return;
-        updateSession(event.sessionId, (tab) => applyContext(tab, event));
-      },
-      onUsage: (event) => {
-        if (disposed) return;
-        recordUsage(event.sessionId, event.runId, {
-          promptTokens: event.promptTokens,
-          completionTokens: event.completionTokens,
-          cacheHitTokens: event.cacheHitTokens,
-          cacheMissTokens: event.cacheMissTokens,
-          steps: event.steps,
-        });
-      },
-      onError: (event) => {
-        if (disposed) return;
-        batch.flush();
-        finish(event.sessionId, event.session, {
-          tone: "error",
-          text: event.message,
-        });
-      },
-      onStopped: (event) => {
-        if (disposed) return;
-        batch.flush();
-        finish(event.sessionId, event.session, {
-          tone: "muted",
-          text: "Stopped.",
-        });
-      },
-      onPending: (event) => {
-        if (disposed) return;
-        updateSession(event.sessionId, (tab) =>
-          applyPending(tab, event),
-        );
-      },
-      onSteered: (event) => {
-        if (disposed) return;
-        batch.flush();
-        updateSession(event.sessionId, (tab) =>
-          applySteered(tab, event.runId, event.items, event),
-        );
-      },
-    })
-      .then((unlisten) => {
-        if (disposed) unlisten();
-        else release = unlisten;
-      })
-      .catch((error) => {
-        if (!disposed) showError(errorText(error));
-      });
-
-    return () => {
-      disposed = true;
-      batch.clear();
-      release?.();
-    };
-  }, []);
+  useAgentEvents({
+    sessionsRef,
+    updateSession,
+    putSession,
+    recordUsage,
+    refreshHistory,
+    showError,
+    onWorkspaceRefresh,
+  });
 
   useEffect(() => {
     let disposed = false;
@@ -381,73 +178,6 @@ export function useAgentSession({
       release?.();
     };
   }, []);
-
-  async function newTab() {
-    const workspace = workspaceRef.current;
-    if (!workspace) return;
-    // The welcome tab is already a new chat; another one would just duplicate it.
-    const active = sessionsRef.current[activeTabIdRef.current];
-    if (active && isBlankTab(active)) return;
-    try {
-      const view = await invoke<SessionView>("session_create");
-      if (workspaceRef.current !== workspace) return;
-      addTab(view);
-    } catch (error) {
-      if (workspaceRef.current === workspace) showError(errorText(error));
-    }
-  }
-
-  function selectTab(id: string) {
-    if (openTabsRef.current.some((tab) => tab.id === id)) activate(id);
-  }
-
-  function moveTab(from: number, to: number) {
-    commitTabs(moveItem(openTabsRef.current, from, to));
-  }
-
-  function closeTab(id: string) {
-    const index = openTabsRef.current.findIndex((tab) => tab.id === id);
-    if (index < 0) return;
-    const tab = sessionsRef.current[id];
-    if (tab?.running) return;
-
-    const remaining = openTabsRef.current.filter((entry) => entry.id !== id);
-    const next = { ...sessionsRef.current };
-    delete next[id];
-    pendingRemovalsRef.current.delete(id);
-    commitSessions(next);
-
-    if (remaining.length === 0) {
-      commitTabs([]);
-      void newTab();
-      return;
-    }
-
-    commitTabs(remaining);
-    if (activeTabIdRef.current === id) {
-      activate((remaining[index] ?? remaining[index - 1])!.id);
-    }
-  }
-
-  function closeTabsToRight(id: string) {
-    const index = openTabsRef.current.findIndex((tab) => tab.id === id);
-    if (index < 0) return;
-    const targets = openTabsRef.current.slice(index + 1);
-    if (targets.length === 0) return;
-    if (targets.some((tab) => sessionsRef.current[tab.id]?.running)) return;
-
-    const remaining = openTabsRef.current.slice(0, index + 1);
-    const next = { ...sessionsRef.current };
-    for (const tab of targets) {
-      delete next[tab.id];
-      pendingRemovalsRef.current.delete(tab.id);
-    }
-    commitSessions(next);
-    commitTabs(remaining);
-    if (!remaining.some((tab) => tab.id === activeTabIdRef.current)) {
-      activate(id);
-    }
-  }
 
   async function send(
     text: string,
