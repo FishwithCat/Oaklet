@@ -12,8 +12,8 @@ use serde_json::Value;
 use super::ToolCall;
 use super::approval::TauriApprover;
 use super::parse_args;
-use crate::agent::repeat::RepeatGuard;
-use crate::chat::RunContext;
+use crate::chat::{RunContext, Tone};
+use crate::economizer::guard::TurnGuard;
 use crate::tools::{Cancel, ToolContext, ToolImage, ToolOutcome, ToolRegistry, Workspace};
 
 /// Read-only calls in one batch that may run at once. Bounded so a large
@@ -23,7 +23,7 @@ const MAX_PARALLEL_READS: usize = 10;
 /// Everything a batch of tool calls leaves behind for the next request.
 #[derive(Default)]
 pub(super) struct Batch {
-    /// Repeat-guard reminders, appended after every tool result.
+    /// Guard reminders and redirects, appended after every tool result.
     pub reminders: Vec<String>,
     /// Images produced by tools, attached as one user turn.
     pub images: Vec<ToolImage>,
@@ -40,7 +40,7 @@ pub(super) async fn run(
     tool_context: &mut ToolContext,
     ctx: &RunContext,
     config: &mut crate::AppConfig,
-    guard: &mut RepeatGuard,
+    guard: &mut TurnGuard,
     messages: &mut Vec<Value>,
 ) -> Batch {
     let cancel = tool_context.cancel.clone();
@@ -68,7 +68,7 @@ impl ToolRun<'_> {
     async fn run(
         &mut self,
         calls: &[ToolCall],
-        guard: &mut RepeatGuard,
+        guard: &mut TurnGuard,
         messages: &mut Vec<Value>,
     ) -> Batch {
         let mut batch = Batch::default();
@@ -104,7 +104,7 @@ impl ToolRun<'_> {
     async fn reads(
         &self,
         group: &[ToolCall],
-        guard: &mut RepeatGuard,
+        guard: &mut TurnGuard,
         messages: &mut Vec<Value>,
         batch: &mut Batch,
     ) {
@@ -122,9 +122,6 @@ impl ToolRun<'_> {
                 Err(_) => Vec::new(),
             };
             self.ctx.tool_start(&call.id, &call.name, &summary, &diffs);
-            if let Some(reminder) = observe(guard, call, &args) {
-                batch.reminders.push(reminder);
-            }
             let touched = match &args {
                 Ok(args) => {
                     touched_instruction_path(&self.tool_context.workspace, &call.name, args)
@@ -164,7 +161,10 @@ impl ToolRun<'_> {
 
         let mut outcomes = read_group(executions);
         while let Some((call, outcome, touched)) = outcomes.next().await {
-            record(self.ctx, call, outcome, touched, messages, batch);
+            let args = parse_args(&call.arguments);
+            record(
+                self.ctx, call, &args, outcome, touched, messages, batch, guard,
+            );
         }
     }
 
@@ -172,7 +172,7 @@ impl ToolRun<'_> {
     async fn one(
         &mut self,
         call: &ToolCall,
-        guard: &mut RepeatGuard,
+        guard: &mut TurnGuard,
         messages: &mut Vec<Value>,
         batch: &mut Batch,
     ) {
@@ -180,11 +180,11 @@ impl ToolRun<'_> {
             Ok(args) => args,
             Err(message) => {
                 self.ctx.tool_start(&call.id, &call.name, "", &[]);
-                let result = self.ctx.tool_result(&call.id, false, &message, &[], None);
-                if let Some(reminder) = observe(guard, call, &Err(message.clone())) {
-                    batch.reminders.push(reminder);
-                }
-                messages.push(result);
+                let parsed = Err(message.clone());
+                let outcome = ToolOutcome::failure(message);
+                record(
+                    self.ctx, call, &parsed, outcome, None, messages, batch, guard,
+                );
                 return;
             }
         };
@@ -194,9 +194,6 @@ impl ToolRun<'_> {
             .tools
             .preview_diffs(self.tool_context, &call.name, &args);
         self.ctx.tool_start(&call.id, &call.name, &summary, &diffs);
-        if let Some(reminder) = guard.observe(&call.name, &args) {
-            batch.reminders.push(reminder);
-        }
         let touched = touched_instruction_path(&self.tool_context.workspace, &call.name, &args);
 
         let approver = TauriApprover {
@@ -205,12 +202,22 @@ impl ToolRun<'_> {
             workspace: self.tool_context.workspace.root(),
             cancel: self.cancel,
         };
+        let recorded_args = Ok(args.clone());
         let outcome = self
             .tools
             .execute(self.tool_context, &approver, &call.name, &call.id, args)
             .await;
         let moved = outcome.ok && matches!(call.name.as_str(), "enter_worktree" | "exit_worktree");
-        record(self.ctx, call, outcome, touched, messages, batch);
+        record(
+            self.ctx,
+            call,
+            &recorded_args,
+            outcome,
+            touched,
+            messages,
+            batch,
+            guard,
+        );
         if moved {
             let store = self.ctx.store();
             let id = self.ctx.session_id();
@@ -233,26 +240,31 @@ impl ToolRun<'_> {
     }
 }
 
-/// Feed one call to the repeat guard, using the raw text when it did not parse.
-fn observe(
-    guard: &mut RepeatGuard,
-    call: &ToolCall,
-    args: &Result<Value, String>,
-) -> Option<String> {
-    match args {
-        Ok(args) => guard.observe(&call.name, args),
-        Err(_) => guard.observe(&call.name, &Value::String(call.arguments.clone())),
-    }
-}
-
+#[allow(clippy::too_many_arguments)]
 fn record(
     ctx: &RunContext,
     call: &ToolCall,
+    args: &Result<Value, String>,
     outcome: ToolOutcome,
     touched: Option<PathBuf>,
     messages: &mut Vec<Value>,
     batch: &mut Batch,
+    guard: &mut TurnGuard,
 ) {
+    let args = match args {
+        Ok(args) => args.clone(),
+        Err(_) => Value::String(call.arguments.clone()),
+    };
+    let action = guard.record(&call.name, &args, &outcome);
+    if let Some(reminder) = action.reminder {
+        batch.reminders.push(reminder);
+    }
+    if let Some(redirect) = action.redirect {
+        batch.reminders.push(redirect);
+    }
+    if let Some(notice) = action.notice {
+        ctx.record_notice(Tone::Muted, notice);
+    }
     let result = ctx.tool_result(
         &call.id,
         outcome.ok,

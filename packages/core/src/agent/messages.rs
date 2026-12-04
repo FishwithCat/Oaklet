@@ -149,12 +149,6 @@ pub(crate) fn system_prompt(
             rules.push(guidance.to_string());
         }
     }
-    rules.extend(
-        tools
-            .warnings()
-            .iter()
-            .map(|warning| format!("MCP warning: {warning}")),
-    );
     if let Some(version) = tools.approved_plan() {
         rules.push(format!(
             "Implement approved plan version {version} and its confirmed architecture diff without reopening review. \

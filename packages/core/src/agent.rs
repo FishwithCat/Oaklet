@@ -6,7 +6,6 @@ pub(crate) mod approval;
 mod bench;
 mod messages;
 mod model;
-mod repeat;
 mod step;
 mod tool_calls;
 mod window;
@@ -16,8 +15,9 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::AppConfig;
-use crate::agent::repeat::RepeatGuard;
-use crate::chat::RunContext;
+use crate::chat::{RunContext, Tone};
+use crate::economizer::guard::TurnGuard;
+use crate::economizer::prefix;
 use crate::shared::context::Meter;
 use crate::tools::{Cancel, ToolContext, ToolRegistry, Workspace};
 use crate::workspace::instructions::WorkspaceInstructions;
@@ -70,6 +70,12 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
     let tools_started = std::time::Instant::now();
     let mut tools = workspace_tools(&ctx, &config, &cancel).await;
     let tools_ms = tools_started.elapsed().as_millis();
+    // MCP startup warnings used to sit in the system prompt, which made a
+    // temporary server failure rewrite the cached prefix. They are user-facing
+    // notices now; the model gets an unknown-tool result if it tries one.
+    for warning in tools.warnings() {
+        ctx.record_notice(Tone::Muted, format!("MCP warning: {warning}"));
+    }
     if cancel.is_cancelled() {
         crate::tools::shutdown_workspace(workspace.root());
         ctx.finish_stopped(strip_system(&input)).await;
@@ -92,6 +98,41 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
     let mut model_sources = load_model_sources(&config.workspace).await;
     let sources_ms = sources_started.elapsed().as_millis();
 
+    let repo = crate::economizer::repo::repo_key(tool_context.workspace.root());
+    // Worktree runs share the session's original project key; the checkout
+    // path is not what the session history or successful-run envelope uses.
+    let session_workspace = ctx
+        .store()
+        .session_meta(ctx.session_id())
+        .ok()
+        .flatten()
+        .map(|meta| meta.workspace)
+        .unwrap_or_else(|| config.workspace.clone());
+    let prefix_started = std::time::Instant::now();
+    let frozen = match prefix::prepare(
+        &ctx.store(),
+        ctx.session_id(),
+        &config.model,
+        &session_workspace,
+        &repo,
+        &mut tools,
+        config.economizer.micro_skills,
+        config.economizer.tool_prune != crate::ToolPruneMode::Off,
+    ) {
+        Ok(prefix) => Some(prefix),
+        Err(error) => {
+            crate::shared::log::key(format_args!(
+                "[oaklet] economizer prefix unavailable: {error}"
+            ));
+            None
+        }
+    };
+    let facts = frozen
+        .as_ref()
+        .map(|prefix| prefix.facts.clone())
+        .unwrap_or_default();
+    let prefix_ms = prefix_started.elapsed().as_millis();
+
     let prompt_started = std::time::Instant::now();
     let mut prompt = system_prompt(
         &config,
@@ -99,14 +140,40 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
         &model_sources,
         instructions.render().as_deref(),
     );
+    if !facts.is_empty() {
+        prompt.append(&facts);
+    }
+    if frozen.is_some() {
+        let _ = prefix::observe(
+            &ctx.store(),
+            ctx.session_id(),
+            &config.model,
+            &tools,
+            &prompt.render(),
+        );
+    }
     let prompt_ms = prompt_started.elapsed().as_millis();
     crate::shared::log::key(format_args!(
-        "[oaklet] run setup {} ms (instructions {instructions_ms} ms, tools {tools_ms} ms, model sources {sources_ms} ms, prompt {prompt_ms} ms)",
+        "[oaklet] run setup {} ms (instructions {instructions_ms} ms, tools {tools_ms} ms, prefix {prefix_ms} ms, model sources {sources_ms} ms, prompt {prompt_ms} ms)",
         setup_started.elapsed().as_millis()
     ));
     let mut messages = initial_messages(&prompt, input);
     let mut meter = Meter::default();
-    let mut guard = RepeatGuard::new();
+    let envelope = config
+        .economizer
+        .loop_guard
+        .then(|| {
+            ctx.store()
+                .successful_step_p90(&session_workspace)
+                .ok()
+                .flatten()
+        })
+        .flatten();
+    let mut guard = if config.economizer.loop_guard {
+        TurnGuard::new(envelope)
+    } else {
+        TurnGuard::disabled()
+    };
     let mut mode = tools.access().mode();
     // A forced compaction already shrank the prompt for the retry, so do not
     // immediately run the normal preflight on it again.
@@ -161,6 +228,15 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
             return;
         }
         retry_directly = false;
+        if frozen.is_some() {
+            let _ = prefix::observe(
+                &ctx.store(),
+                ctx.session_id(),
+                &config.model,
+                &tools,
+                &prompt.render(),
+            );
+        }
 
         meter.set_schema_tokens(crate::shared::context::estimate_text(
             &tools.schemas().to_string(),
@@ -241,6 +317,7 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
             return;
         }
 
+        guard.begin_step();
         let previous_directory = config.workspace.clone();
         let batch = tool_calls::run(
             &reply.calls,
@@ -255,6 +332,11 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
         if batch.cancelled {
             ctx.finish_stopped(tail(&messages)).await;
             return;
+        }
+        // Entering or leaving a worktree rebuilds the registry. Reapply the
+        // session snapshot so the visible tool set does not change mid-session.
+        if let Some(prefix) = &frozen {
+            tools.set_pruned(prefix.pruned.clone());
         }
 
         // Newly reached directories join the existing system prompt instead of
@@ -276,6 +358,18 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
                 &model_sources,
                 instructions.render().as_deref(),
             );
+            if !facts.is_empty() {
+                prompt.append(&facts);
+            }
+            if frozen.is_some() {
+                let _ = prefix::observe(
+                    &ctx.store(),
+                    ctx.session_id(),
+                    &config.model,
+                    &tools,
+                    &prompt.render(),
+                );
+            }
             messages[0] = json!({
                 "role": "system",
                 "content": prompt.render(),

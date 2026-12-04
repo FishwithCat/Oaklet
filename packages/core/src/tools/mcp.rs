@@ -130,6 +130,10 @@ pub async fn discover(
             Err(error) => warnings.push(error),
         }
     }
+    // Server and spec order is not guaranteed. Sorting by the final model
+    // name keeps the tools array byte-identical across runs, which protects
+    // the provider's prefix cache.
+    tools.sort_by(|left, right| left.name().cmp(right.name()));
 
     (tools, warnings)
 }

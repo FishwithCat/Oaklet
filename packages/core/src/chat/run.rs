@@ -669,7 +669,7 @@ impl RunContext {
         self.record_message(message, Some(json!({ "hidden": true })))
     }
 
-    fn record_notice(&self, tone: Tone, text: impl Into<String>) {
+    pub(crate) fn record_notice(&self, tone: Tone, text: impl Into<String>) {
         self.record(EventPayload::Notice {
             tone: match tone {
                 Tone::Error => "error",
