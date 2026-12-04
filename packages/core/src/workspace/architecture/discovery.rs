@@ -183,6 +183,7 @@ fn walk_files(root: &Path, include_ignored: bool) -> Result<Vec<PathBuf>, String
 }
 
 fn model_walker(root: &Path, include_ignored: bool) -> WalkBuilder {
+    let protected = crate::tools::search::protected_dirs();
     let mut builder = WalkBuilder::new(root);
     builder
         .hidden(false)
@@ -193,7 +194,7 @@ fn model_walker(root: &Path, include_ignored: bool) -> WalkBuilder {
         .git_ignore(!include_ignored)
         .git_global(!include_ignored)
         .git_exclude(!include_ignored)
-        .filter_entry(keep_entry);
+        .filter_entry(move |entry| keep_entry(entry, &protected));
     builder
 }
 
@@ -231,9 +232,12 @@ pub fn prompt_model_sources(workspace_path: &Path) -> Vec<String> {
     sources
 }
 
-fn keep_entry(entry: &ignore::DirEntry) -> bool {
+fn keep_entry(entry: &ignore::DirEntry, protected: &[PathBuf]) -> bool {
     if entry.depth() == 0 {
         return true;
+    }
+    if protected.iter().any(|dir| entry.path() == dir) {
+        return false;
     }
     let name = entry.file_name().to_string_lossy();
     !EXCLUDED_DIRECTORIES

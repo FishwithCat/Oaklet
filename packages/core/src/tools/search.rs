@@ -28,6 +28,28 @@ const MAX_LINE_CHARS: usize = 2_000;
 pub(super) const SEARCH_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(crate) fn walker(root: &Path, include_hidden: bool) -> WalkBuilder {
+    build_walker(root, include_hidden, &protected_dirs())
+}
+
+/// Home folders macOS guards as personal media data. Walking into them from a
+/// workspace rooted at `$HOME` raises the "Media & Apple Music" consent prompt,
+/// and an unanswered prompt stalls the search.
+pub(crate) fn protected_dirs() -> Vec<PathBuf> {
+    let Some(home) = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+    else {
+        return Vec::new();
+    };
+    ["Music", "Movies", "Pictures", "Library"]
+        .into_iter()
+        .map(|name| home.join(name))
+        .map(|dir| dir.canonicalize().unwrap_or(dir))
+        .collect()
+}
+
+fn build_walker(root: &Path, include_hidden: bool, protected: &[PathBuf]) -> WalkBuilder {
+    let protected = protected.to_vec();
     let mut builder = WalkBuilder::new(root);
     builder
         .hidden(!include_hidden)
@@ -38,12 +60,15 @@ pub(crate) fn walker(root: &Path, include_hidden: bool) -> WalkBuilder {
         .git_ignore(true)
         .git_global(true)
         .git_exclude(true)
-        .filter_entry(|entry| {
+        .filter_entry(move |entry| {
+            // Depth 0 is the workspace root itself, so an explicitly chosen
+            // protected folder (say, a project under `~/Library`) still scans.
             entry.depth() == 0
-                || !matches!(
-                    entry.file_name().to_string_lossy().as_ref(),
-                    ".git" | ".svn" | ".hg" | ".jj" | ".bzr" | ".sl"
-                )
+                || (!protected.iter().any(|dir| entry.path() == dir)
+                    && !matches!(
+                        entry.file_name().to_string_lossy().as_ref(),
+                        ".git" | ".svn" | ".hg" | ".jj" | ".bzr" | ".sl"
+                    ))
         });
     builder
 }
@@ -70,6 +95,18 @@ pub(super) fn matches(glob: &GlobMatcher, relative: &Path) -> bool {
 
 fn relative_path<'a>(workspace: &'a Workspace, path: &'a Path) -> &'a Path {
     path.strip_prefix(workspace.root()).unwrap_or(path)
+}
+
+/// Resolve a search root. A path naming one of the protected home folders is
+/// refused unless the workspace itself is that folder (an explicit choice).
+fn searchable_root(workspace: &Workspace, path: Option<&str>) -> Result<PathBuf, ToolError> {
+    let root = workspace.resolve(path.unwrap_or("."))?;
+    if root != *workspace.root() && protected_dirs().contains(&root) {
+        return Err(ToolError::InvalidArguments(
+            "That folder holds private user data; search a project folder instead.".into(),
+        ));
+    }
+    Ok(root)
 }
 
 pub struct Glob;
@@ -140,7 +177,7 @@ impl Tool for Glob {
 fn glob(workspace: &Workspace, cancel: &super::Cancel, args: Value) -> Result<String, ToolError> {
     let args: GlobArgs = parse_args(args)?;
     let pattern = compile_glob(&args.pattern)?;
-    let root = workspace.resolve(args.path.as_deref().unwrap_or("."))?;
+    let root = searchable_root(workspace, args.path.as_deref())?;
     if !root.is_dir() {
         return Err(ToolError::Failed("That path is not a directory.".into()));
     }
@@ -311,7 +348,7 @@ fn grep(workspace: &Workspace, cancel: &super::Cancel, args: Value) -> Result<St
         .filter(|include| !include.is_empty())
         .map(compile_glob)
         .transpose()?;
-    let root = workspace.resolve(args.path.as_deref().unwrap_or("."))?;
+    let root = searchable_root(workspace, args.path.as_deref())?;
     let mode = args.mode;
 
     let mut files: Vec<FileHits> = Vec::new();
@@ -518,6 +555,25 @@ mod tests {
             .await
             .unwrap();
         assert!(output.text.contains("src/b.ts"));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn walker_skips_protected_home_folders() {
+        let root = crate::tools::test_support::temp_root("walker-protected");
+        let music = root.join("Music");
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::write(music.join("song.txt"), "lyrics\n").unwrap();
+        std::fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
+
+        let names: Vec<String> = super::build_walker(&root, true, std::slice::from_ref(&music))
+            .build()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+
+        assert!(names.contains(&"main.rs".to_string()));
+        assert!(!names.contains(&"song.txt".to_string()));
         std::fs::remove_dir_all(&root).ok();
     }
 
