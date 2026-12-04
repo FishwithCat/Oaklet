@@ -269,7 +269,7 @@ class ProbeTests(unittest.TestCase):
 
 
 class CandidateTests(unittest.TestCase):
-    def test_transport_error_preserves_requests_and_completed_tool_calls(self):
+    def test_rename_preserves_partial_trace_and_leaves_documentation_work_before_cargo(self):
         suite = real_suite.suite_at(scenarios.FIXTURES["lab"]["path"])
         scenario = suite.by_id("regex-rename-unicode-range")
         names = ("code_rename", "read_file", "apply_patch", "run_command")
@@ -277,17 +277,18 @@ class CandidateTests(unittest.TestCase):
                  "tools": [{"function": {"name": name}} for name in names]}
         worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
             probe.FRAME + json.dumps(ready).encode() + b"\n"
-            + probe.FRAME + b'{"ok":true,"output":"source"}\n'
+            + probe.FRAME + b'{"ok":true,"output":"renamed","changed":true}\n'
         ))
         responses = [
             {"choices": [{"message": {"tool_calls": [
-                {"id": "read", "function": {"name": "read_file", "arguments": "{}"}},
+                {"id": "rename", "function": {"name": "code_rename", "arguments": "{}"}},
             ]}}], "usage": {"prompt_tokens": 10, "completion_tokens": 5}},
             URLError(ssl.SSLEOFError(8, "unexpected EOF")),
         ]
 
         def run_probe(command, **_kwargs):
             spec = json.loads(Path(command[-1]).read_text())
+            self.assertIsNone(spec["verificationArgs"])
             result = probe.converse(spec, "", worker)
             Path(spec["out"]).write_text(json.dumps(result))
             return SimpleNamespace(returncode=0, stdout="", stderr="")
@@ -296,7 +297,7 @@ class CandidateTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as directory,
             patch.object(run, "container", return_value=nullcontext("worker")),
             patch.object(run.subprocess, "run", side_effect=run_probe),
-            patch.object(probe, "post_turn", side_effect=responses),
+            patch.object(probe, "post_turn", side_effect=responses) as post,
             patch.object(run, "grade") as grade,
         ):
             out = Path(directory) / "out"
@@ -312,11 +313,12 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(result["transportError"]["type"], "SSLEOFError")
         self.assertEqual(result["modelTurns"], 2)
         self.assertEqual(result["tokens"], 15)
-        self.assertEqual(result["semanticOutcome"], "not called")
+        self.assertEqual(result["semanticOutcome"], "applied")
         self.assertEqual(result["modelMs"], sum(request["ms"] for request in trace["modelRequests"]))
         self.assertEqual(len(trace["steps"]), 1)
         self.assertEqual(trace["modelRequests"][1]["transportError"], result["transportError"])
-        self.assertEqual([json.loads(line)["name"] for line in worker.stdin.getvalue().splitlines()], ["read_file"])
+        self.assertEqual([tool["function"]["name"] for tool in post.call_args.args[2]["tools"]], list(names))
+        self.assertEqual([json.loads(line)["name"] for line in worker.stdin.getvalue().splitlines()], ["code_rename"])
 
     def test_semantic_outcome_distinguishes_dispatch_from_an_applied_edit(self):
         tool = "code_extract_function"

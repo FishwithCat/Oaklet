@@ -274,9 +274,11 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
     if lsp:
         defaults = {"rename": "code_rename", "inline": "code_action"}
         semantic_tool = scenario.get("semanticTool", defaults.get(scenario["op"]))
+    verify_after_edit = scenario.get("verifyAfterEdit", True)
     verification_args = fixture["cargo"]
     if (
         not semantic_tool
+        or not verify_after_edit
         or verification_args not in (
             ["test"], ["test", "--workspace"], ["test", "--locked"], ["check"], ["check", "--workspace"]
         )
@@ -290,6 +292,7 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
     spec = {
         "prompt": prompt,
         "semanticTool": semantic_tool,
+        "verifyAfterEdit": verify_after_edit,
         "verificationArgs": verification_args,
         "out": str((out / "results" / f"{scenario_id}.json").resolve()),
         "baseUrl": config["base_url"],

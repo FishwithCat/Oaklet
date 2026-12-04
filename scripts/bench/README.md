@@ -126,8 +126,10 @@ turn spent locating a declaration leaves the following turn scoped to code_renam
 Text mode returns ranked file cards: the defining file first, a few preview
 lines, and the counts for what it did not show, instead of every matching line.
 Other operations narrow to the semantic tool after a first turn without an edit.
-After the tool applies edits, the runner executes the exact Cargo
-check explicitly requested by the scenario when it matches the fixture command.
+After the tool applies edits, the runner executes the exact Cargo check
+explicitly requested by the scenario when it matches the fixture command.
+The Unicode range rename defers this check to the agent so it can update the
+Rust references, documentation, and doctests before running Cargo.
 The check is logged as a tool call and does not spend a model turn. A successful
 Cargo test returns the test summaries. The probe uses the recorded edit and
 check to guide the next model reply and restores the normal tools for any

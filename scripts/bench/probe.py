@@ -128,6 +128,7 @@ def converse(spec, api_key, worker):
     summarize_next = False
     verification_succeeded = False
     verification_args = spec.get("verificationArgs")
+    verify_after_edit = spec.get("verifyAfterEdit", True)
     attempted_edit = False
     lookup_turn = 0
     rename_retry_turn = 0
@@ -241,7 +242,7 @@ def converse(spec, api_key, worker):
                 evidence.append({"tool": name, "arguments": raw, "ok": ok, "output": output})
             if name == semantic_tool and (not ok or changed):
                 attempted_edit = True
-                verify_next = verify_next or (ok and changed)
+                verify_next = verify_next or (ok and changed and verify_after_edit)
             if name == "explore_context" and ok:
                 lookup_turn = turns
             steps.append({"step": turns - 1, "tool": name, "args": raw, "ok": ok,

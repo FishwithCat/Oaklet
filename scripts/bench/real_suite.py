@@ -116,11 +116,13 @@ SCENARIOS = [
     {
         "id": "regex-rename-unicode-range",
         "op": "rename",
+        "verifyAfterEdit": False,
         "trap": "a debug label and a separate byte range type must survive",
         "prompt": (
             "Rename regex_syntax::hir::ClassUnicodeRange to UnicodeClassRange. Update all "
             "references including documentation and doctests. Preserve the Debug label "
-            "\"ClassUnicodeRange\" and the separate ClassBytesRange type. Run `cargo test --locked`."
+            "\"ClassUnicodeRange\" and the separate ClassBytesRange type. "
+            "Run `cargo test --locked` after updating the Rust code, documentation, and doctests."
         ),
         "sourcePaths": RENAME_PATHS,
         "check": renamed,
