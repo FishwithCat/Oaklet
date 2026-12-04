@@ -401,6 +401,12 @@ the candidates to select a binding. Positions use 1-based lines and
 Unicode character columns. A query supplied with a position verifies the
 identifier there.
 
+For Rust, pass `intent: "references"` to get each declaration and its own
+bound references with source windows in one call. Pass a symbol hint such as
+`Printer::print` in `symbols`, or include it in the question. The tool can
+also return the declarations alone with `intent: "definitions"`. Use a
+definition's position to continue when the grouped preview is capped.
+
 Locations are grouped by file with short excerpts and omission counts.
 The default preview shows up to 12 locations, spread across files. The
 tool falls back to labeled text matches or a file outline when semantic

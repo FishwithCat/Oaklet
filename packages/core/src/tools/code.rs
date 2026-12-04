@@ -698,6 +698,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn explore_groups_qualified_rust_definitions_without_guessing_reference_bindings() {
+        let (ctx, root, _owner) = context("explore-grouped-rust");
+        std::fs::write(
+            root.join("src.rs"),
+            "struct Printer;\nimpl Printer { fn print(&self) {} }\nfn print() {}\n",
+        )
+        .unwrap();
+        let tool = ExploreContext(None);
+        let output = tool
+            .execute(
+                &ctx,
+                json!({"query": "What references Printer::print?", "intent": "references"}),
+            )
+            .await
+            .unwrap()
+            .text;
+        assert!(
+            output.contains("Definition src.rs:2:19 — Printer::print"),
+            "{output}"
+        );
+        assert!(output.contains("Bound references unavailable"), "{output}");
+        assert_eq!(output.matches("Definition ").count(), 1, "{output}");
+        assert!(
+            tool.execute(
+                &ctx,
+                json!({"query": "print", "intent": "references", "mode": "count"}),
+            )
+            .await
+            .is_err()
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
     async fn explore_labels_text_fallback_without_lsp() {
         let (ctx, root, _owner) = context("explore-fallback");
         std::fs::write(

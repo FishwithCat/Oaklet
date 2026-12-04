@@ -167,6 +167,10 @@ pub(crate) struct Symbol {
     pub(crate) container: String,
     pub(crate) start_line: usize,
     pub(crate) end_line: usize,
+    #[serde(skip)]
+    pub(crate) name_line: u32,
+    #[serde(skip)]
+    pub(crate) name_column: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -332,12 +336,17 @@ pub(crate) fn outline(
         }
         let start = declaration_start(declaration);
         let end = declaration.end_position();
+        let name_start = name.start_position();
+        let name_byte = name.start_byte();
+        let line_start = name_byte - name_start.column;
         symbols.push(Symbol {
             name: label(name, source),
             kind: symbol_kind(declaration),
             container: container(declaration, source),
             start_line: start,
             end_line: (end.row + usize::from(end.column != 0)).max(start),
+            name_line: name_start.row as u32 + 1,
+            name_column: source[line_start..name_byte].chars().count() as u32 + 1,
         });
     }
     if interrupted() {
