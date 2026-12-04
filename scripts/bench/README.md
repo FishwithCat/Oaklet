@@ -29,6 +29,12 @@ definitions, reference bindings, enclosing functions, output size, per-query
 time and LSP startup time. Both semantic queries must find both definitions
 and all four expected references in the right groups.
 
+Four behavior-only questions run in fresh workers with LSP disabled. They
+have no symbol hints or path filters. The report records each expected
+declaration's rank plus recall in the first five and eight candidates. The
+check requires all expected declarations in the first eight. Pass
+`--behavior-only` to run just these queries without rust-analyzer.
+
 ## Small regression fixtures
 
 Use `--regression` to run the original suite. Its scenarios exercise targeted

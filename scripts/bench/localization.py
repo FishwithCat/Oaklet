@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare one-call text and semantic localization on the pinned Rust fixture."""
+"""Measure one-call text, symbol, and behavior localization on the pinned Rust fixture."""
 
 from __future__ import annotations
 
@@ -22,6 +22,25 @@ DEFINITIONS = {
     "src/hir/print.rs": (72, {("src/hir/mod.rs", 786), ("src/hir/print.rs", 362)}),
 }
 QUESTION = "Which functions reference the HIR and AST Printer::print methods? Show the source."
+BEHAVIORS = {
+    "pattern-output": (
+        "Where is each representation of a regular expression converted back into a pattern string and sent to a writer?",
+        {(path, line) for path, (line, _) in DEFINITIONS.items()},
+    ),
+    "property-matching": (
+        "Where are case, spaces, underscores, and hyphens ignored when comparing Unicode property names?",
+        {("src/unicode.rs", 902)},
+    ),
+    "literal-text": (
+        "Where are backslashes added before special characters so supplied text can be matched literally?",
+        {("src/lib.rs", 213)},
+    ),
+    "missing-repetition-operand": (
+        "Where does the parser reject a repetition operator when there is no expression to repeat?",
+        {("src/ast/parse.rs", 1048), ("src/ast/parse.rs", 1103)},
+    ),
+}
+BEHAVIOR_LIMIT = 8
 
 
 def run_tool(worker: Path, workspace: Path, args: dict, *, semantic: bool) -> tuple[list[dict], int]:
@@ -85,38 +104,76 @@ def score(output: str) -> dict:
     }
 
 
+def score_candidates(output: str, expected: set[tuple[str, int]]) -> dict:
+    returned = [
+        (path, int(line))
+        for path, line in re.findall(r"^Candidate (.+):(\d+):\d+ — ", output, re.MULTILINE)
+    ]
+    ranks = {
+        f"{path}:{line}": returned.index((path, line)) + 1 if (path, line) in returned else None
+        for path, line in sorted(expected)
+    }
+    return {
+        "ranks": ranks,
+        "expected": len(expected),
+        "foundAt5": sum(rank is not None and rank <= 5 for rank in ranks.values()),
+        "foundAtLimit": sum(rank is not None for rank in ranks.values()),
+        "returned": len(returned),
+    }
+
+
+def query_metrics(result: dict) -> dict:
+    return {
+        "toolMs": result["toolMs"], "lspStartupMs": result["lspStartupDeltaMs"],
+        "outputChars": len(result["output"]), "output": result["output"],
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--worker", required=True, type=Path, help="Oaklet library test executable from cargo test --lib --no-run")
+    parser.add_argument("--behavior-only", action="store_true", help="Skip symbol checks and run without rust-analyzer")
     args = parser.parse_args()
     reports = {}
+    symbol_queries = {
+        "text": {"query": r"\bprint\b", "mode": "content", "include": "*.rs"},
+        "oaklet": {"query": QUESTION, "intent": "references"},
+    }
     with tempfile.TemporaryDirectory(prefix="oaklet-localization-") as temporary:
-        for mode, tool_args in {
-            "text": {"query": r"\bprint\b", "mode": "content", "include": "*.rs"},
-            "oaklet": {"query": QUESTION, "intent": "references"},
-        }.items():
+        for mode, tool_args in ({} if args.behavior_only else symbol_queries).items():
             workspace = Path(temporary) / mode
             prepare_fixture(workspace, ROOT / ".data" / "bench" / "fixtures")
             results, elapsed_ms = run_tool(args.worker.resolve(), workspace, tool_args, semantic=mode == "oaklet")
             reports[mode] = {
                 "workerElapsedMs": elapsed_ms,
                 "queries": [
-                    {
-                        **score(result["output"]), "toolMs": result["toolMs"],
-                        "lspStartupMs": result["lspStartupDeltaMs"],
-                        "outputChars": len(result["output"]), "output": result["output"],
-                    }
+                    {**score(result["output"]), **query_metrics(result)}
                     for result in results
                 ],
             }
+        workspace = Path(temporary) / "behavior"
+        prepare_fixture(workspace, ROOT / ".data" / "bench" / "fixtures")
+        reports["behavior"] = {}
+        for name, (question, expected) in BEHAVIORS.items():
+            tool_args = {"query": question, "limit": BEHAVIOR_LIMIT}
+            [result], elapsed_ms = run_tool(args.worker.resolve(), workspace, tool_args, semantic=False)
+            reports["behavior"][name] = {
+                "query": question, "workerElapsedMs": elapsed_ms,
+                **score_candidates(result["output"], expected), **query_metrics(result),
+            }
     print(json.dumps({"fixture": PACKAGE, "fixtureSha256": SHA256, "results": reports}, indent=2))
-    return int(any(
+    grouped_failed = any(
         query["definitionsFound"] != query["definitionsExpected"]
         or query["boundReferencesFound"] != query["boundReferencesExpected"]
         or query["referencesWithFunctionContext"] != query["boundReferencesExpected"]
         or query["unexpectedBindings"]
-        for query in reports["oaklet"]["queries"]
-    ))
+        for query in reports.get("oaklet", {}).get("queries", [])
+    )
+    behavior_failed = any(
+        case["foundAtLimit"] != case["expected"] or case["returned"] > BEHAVIOR_LIMIT
+        for case in reports["behavior"].values()
+    )
+    return int(grouped_failed or behavior_failed)
 
 
 if __name__ == "__main__":
