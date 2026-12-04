@@ -23,12 +23,7 @@ impl Approver for Allow {
 #[tokio::test]
 #[ignore = "tool worker for the offline benchmark container"]
 async fn refactor_worker() {
-    let lsp = (std::env::var("OAKLET_BENCH_LSP").as_deref() == Ok("1"))
-        .then(|| std::sync::Arc::new(crate::lsp::Lsp::new()));
-    let lsp_enabled = lsp
-        .as_ref()
-        .is_some_and(|lsp| lsp.available_for(crate::lsp::Language::Rust));
-    let registry = ToolRegistry::new_with_lsp(lsp.clone());
+    let registry = ToolRegistry::new();
     let (mut ctx, _root, _owner) = crate::tools::test_support::context("refactor-bench");
     ctx.workspace = Workspace::new(".").unwrap();
     let config = AppConfig {
@@ -39,9 +34,7 @@ async fn refactor_worker() {
     if !ctx.workspace.root().join(".git").exists() {
         system.append("This fixture has no Git metadata. Use the edit tool's reported paths to identify its changes.");
     }
-    write_frame(
-        &json!({"system": system.render(), "tools": registry.schemas(), "lspEnabled": lsp_enabled}),
-    );
+    write_frame(&json!({"system": system.render(), "tools": registry.schemas()}));
 
     let mut input = BufReader::new(tokio::io::stdin()).lines();
     while let Some(line) = input.next_line().await.unwrap() {
@@ -51,8 +44,6 @@ async fn refactor_worker() {
         }
         let name = request["name"].as_str().unwrap();
         let started = Instant::now();
-        let startup_before = lsp.as_ref().map_or(0, |lsp| lsp.startup_ms());
-        let queries_before = lsp.as_ref().map_or(0, |lsp| lsp.completed_queries());
         let outcome = registry
             .execute(
                 &ctx,
@@ -65,9 +56,6 @@ async fn refactor_worker() {
         write_frame(&json!({
             "ok": outcome.ok, "output": outcome.output, "changed": !outcome.diffs.is_empty(),
             "toolMs": started.elapsed().as_millis(),
-            "lspStartupDeltaMs": lsp.as_ref().map_or(0, |lsp| lsp.startup_ms()) - startup_before,
-            "lspStartupMs": lsp.as_ref().map_or(0, |lsp| lsp.startup_ms()),
-            "lspQueries": lsp.as_ref().map_or(0, |lsp| lsp.completed_queries()) - queries_before,
         }));
     }
 }

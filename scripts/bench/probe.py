@@ -32,16 +32,13 @@ def send(worker, request):
     worker.stdin.flush()
 
 
-def execute(worker, name, call_id, args, *, timings):
+def execute(worker, name, call_id, args):
     request = {"name": name, "id": call_id, "args": args}
     send(worker, request)
     answer = receive(worker)
     ok, output = answer["ok"], answer["output"]
     if not isinstance(ok, bool) or not isinstance(output, str):
         raise ValueError("invalid benchmark worker tool result")
-    for key in ("lspStartupMs", "lspQueries"):
-        if key in answer:
-            timings[key] = answer[key]
     return ok, output, answer.get("changed") is True
 
 
@@ -84,8 +81,6 @@ def converse(spec, api_key, worker):
     system, tools = ready["system"], ready["tools"]
     if not isinstance(system, str) or not isinstance(tools, list):
         raise ValueError("invalid benchmark worker initialization")
-    if ready.get("lspEnabled") is not spec["lsp"]:
-        raise ValueError("worker LSP mode does not match the run; rebuild the image and check rust-analyzer")
     available_tools = [tool["function"]["name"] for tool in tools]
     messages = [{"role": "system", "content": system}, {"role": "user", "content": spec["prompt"]}]
     started = time.monotonic()
@@ -148,7 +143,6 @@ def converse(spec, api_key, worker):
             name = function.get("name") or ""
             raw = function.get("arguments") or ""
             call_started = time.monotonic()
-            timings = {}
             changed = False
             dispatched = False
             try:
@@ -157,11 +151,11 @@ def converse(spec, api_key, worker):
                 ok, output = False, f"Invalid tool arguments: {failure}"
             else:
                 dispatched = True
-                ok, output, changed = execute(worker, name, call_id, args, timings=timings)
+                ok, output, changed = execute(worker, name, call_id, args)
             steps.append({"step": turns - 1, "tool": name, "args": raw, "ok": ok,
                           "dispatched": dispatched, "changed": changed,
                           "ms": int((time.monotonic() - call_started) * 1000),
-                          "outputChars": len(output), "outputHead": output[:600], **timings})
+                          "outputChars": len(output), "outputHead": output[:600]})
             messages.append({"role": "tool", "tool_call_id": call_id, "content": output})
 
     return {

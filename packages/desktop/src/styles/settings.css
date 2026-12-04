@@ -165,54 +165,6 @@
   margin-bottom: 16px;
 }
 
-.lsp-toolbar,
-.lsp-server {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.lsp-toolbar {
-  margin-bottom: 12px;
-}
-
-.lsp-servers {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.lsp-server {
-  padding: 10px 0;
-  font-size: 12px;
-}
-
-.lsp-server + .lsp-server {
-  border-top: 1px solid var(--border);
-}
-
-.lsp-server code {
-  display: block;
-  margin-top: 3px;
-  font: 11px var(--mono);
-  overflow-wrap: anywhere;
-}
-
-.lsp-server span {
-  flex: none;
-  text-align: right;
-}
-
-.lsp-server code,
-.lsp-server span {
-  color: var(--muted);
-}
-
-.lsp-server .lsp-available {
-  color: var(--green);
-}
-
 .network-intro {
   margin-bottom: 14px;
 }

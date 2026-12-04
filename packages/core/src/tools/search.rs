@@ -597,7 +597,7 @@ mod tests {
     async fn grep_reports_lines_and_filters_by_include() {
         let (ctx, root, _handle) = context("grep");
         seed(&root);
-        let output = ExploreContext(None)
+        let output = ExploreContext
             .execute(
                 &ctx,
                 json!({ "query": "alpha", "include": "*.rs", "mode": "content" }),
@@ -617,7 +617,7 @@ mod tests {
         let (ctx, root, _handle) = context("grep-files");
         seed(&root);
         std::fs::write(root.join("src/many.rs"), "alpha\nalpha\nalpha\n").unwrap();
-        let output = ExploreContext(None)
+        let output = ExploreContext
             .execute(&ctx, json!({ "query": "alpha", "mode": "files" }))
             .await
             .unwrap();
@@ -627,7 +627,7 @@ mod tests {
         assert!(output.text.contains("src/b.ts"));
         assert!(!output.text.contains("ignored/c.rs"));
 
-        let scoped = ExploreContext(None)
+        let scoped = ExploreContext
             .execute(
                 &ctx,
                 json!({ "query": "alpha", "mode": "files", "path": "src/a.rs" }),
@@ -644,7 +644,7 @@ mod tests {
         let (ctx, root, _handle) = context("grep-count");
         seed(&root);
         std::fs::write(root.join("src/many.rs"), "alpha\nalpha\nalpha\n").unwrap();
-        let output = ExploreContext(None)
+        let output = ExploreContext
             .execute(&ctx, json!({ "query": "alpha", "mode": "count" }))
             .await
             .unwrap();
@@ -668,7 +668,7 @@ mod tests {
             format!("{}fn alpha() {{}}\n", "alpha\n".repeat(24)),
         )
         .unwrap();
-        let output = ExploreContext(None)
+        let output = ExploreContext
             .execute(
                 &ctx,
                 json!({ "query": "alpha", "mode": "content", "path": "many.rs" }),
@@ -691,7 +691,7 @@ mod tests {
             "let first = alpha();\nlet second = alpha();\nlet third = alpha();\n",
         )
         .unwrap();
-        let output = ExploreContext(None)
+        let output = ExploreContext
             .execute(&ctx, json!({ "query": "alpha", "mode": "content" }))
             .await
             .unwrap();
@@ -711,7 +711,7 @@ mod tests {
         for index in 0..12 {
             std::fs::write(root.join(format!("src/f{index:02}.rs")), "alpha\n").unwrap();
         }
-        let output = ExploreContext(None)
+        let output = ExploreContext
             .execute(&ctx, json!({ "query": "alpha", "mode": "content" }))
             .await
             .unwrap();
@@ -729,15 +729,15 @@ mod tests {
     async fn grep_modes_have_distinct_empty_results() {
         let (ctx, root, _handle) = context("grep-empty");
         seed(&root);
-        let content = ExploreContext(None)
+        let content = ExploreContext
             .execute(&ctx, json!({ "query": "zzz", "mode": "content" }))
             .await
             .unwrap();
-        let files = ExploreContext(None)
+        let files = ExploreContext
             .execute(&ctx, json!({ "query": "zzz", "mode": "files" }))
             .await
             .unwrap();
-        let count = ExploreContext(None)
+        let count = ExploreContext
             .execute(&ctx, json!({ "query": "zzz", "mode": "count" }))
             .await
             .unwrap();
@@ -752,7 +752,7 @@ mod tests {
         let (ctx, root, _handle) = context("grep-mode-error");
         seed(&root);
         assert!(
-            ExploreContext(None)
+            ExploreContext
                 .execute(&ctx, json!({ "query": "alpha", "mode": "bogus" }))
                 .await
                 .is_err()
@@ -765,7 +765,7 @@ mod tests {
         let (ctx, root, _handle) = context("search-errors");
         seed(&root);
         assert!(
-            ExploreContext(None)
+            ExploreContext
                 .execute(&ctx, json!({ "query": "(", "mode": "content" }))
                 .await
                 .is_err()
@@ -787,7 +787,7 @@ mod tests {
         std::fs::write(root.join("a\\b.txt"), "backslash\n").unwrap();
         std::fs::write(root.join("a/b.txt"), "slash nested\n").unwrap();
 
-        let files = ExploreContext(None)
+        let files = ExploreContext
             .execute(&ctx, json!({ "query": "slash", "mode": "files" }))
             .await
             .unwrap();

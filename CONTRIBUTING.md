@@ -393,54 +393,17 @@ suspected syntax errors in those languages after writing. `structural_search`
 finds `invoke(...)` calls in JavaScript or TypeScript and functions marked
 with `#[tauri::command]` or `#[test]` in Rust.
 
-`explore_context` uses the configured language server to find definitions
-by exact name and list symbols in a file. For a specific symbol, pass its
-`path`, `line`, and `column` with `intent: "references"` or
-`intent: "definitions"`. Positions use 1-based lines and Unicode character
-columns. An optional `query` verifies the identifier at that position,
-such as `print` in `Printer::print`. Existing calls can use `references: true`
-with an exact name or position.
+`explore_context` searches saved source text. Pass `query` for a plain
+substring or regular expression, `path` and `include` to scope it, and `mode`
+(`content`, `files`, or `count`) to choose the result shape. A file path alone
+lists its declarations. Describe behavior instead of a symbol with
+`intent: "candidates"`: it returns ranked candidates with locations, matching
+terms, and excerpts, uses vocabulary shared with identifiers or comments,
+honors repository ignore rules, and reports an incomplete scan. It reads saved
+Rust, JavaScript, JSX, TypeScript, TSX, Python and Java source.
 
-Describe behavior in `query` when the symbol and file are unknown. A question
-such as `Where are backslashes added so supplied text can be matched literally?`
-returns ranked code candidates with locations, matching terms and source
-excerpts. Use `intent: "candidates"` to select this search explicitly. It
-reads saved Rust, JavaScript, JSX, TypeScript, TSX, Python and Java source,
-honors `path`, `include` and repository ignore rules, and runs without a
-language server. Use vocabulary shared with the source identifiers or
-comments. The scan is bounded and reports when it was incomplete. Pass a
-candidate's `path`, `line` and `column` for LSP navigation or reference lookup.
-
-For Rust, pass `intent: "references"` to get each declaration and its own
-bound references with source windows in one call. Pass a symbol hint such as
-`Printer::print` in `symbols`, or include it in the question. The tool can
-also return the declarations alone with `intent: "definitions"`. Use a
-definition's position to continue when the grouped preview is capped.
-
-Locations are grouped by file with short excerpts and omission counts.
-The default preview shows up to 12 locations, spread across files. The
-tool falls back to labeled text matches or a file outline when semantic
-lookup is unavailable. Set `mode` to `content`, `files`, or `count` for
-an explicit text search using a regular expression.
-
-With `rust-analyzer`, `typescript-language-server`, `pyright-langserver`,
-`gopls`, or `sourcekit-lsp` on `PATH`, Oaklet also exposes `code_rename` and
-`code_action`. They apply workspace edits through the same atomic writer
-and diff cards as `edit_file`. Code actions depend on the server and
-source selection. Oaklet can use its regular inspection and editing tools
-when a server lacks a suitable action, and verify the result with the
-affected projects' checks. Set `OAKLET_LSP=0` to disable language servers.
 `code_extract_function` uses the Rust syntax tree to extract an initializer or
-function tail and is available without a language server.
-
-JavaScript and TypeScript share `typescript-language-server`, which needs a
-TypeScript installation that provides `tsserver.js` (such as TypeScript 6).
-Oaklet uses the nearest `tsconfig.json`, `jsconfig.json`, or `package.json`
-inside the workspace. For standalone JS/TS files, it uses the workspace root.
-
-For Swift, Oaklet uses the nearest `Package.swift` or `compile_commands.json`
-inside the workspace. SourceKit-LSP ships with Swift and Xcode. Set
-`OAKLET_LSP_SWIFT` to the server command if it is outside Oaklet's `PATH`.
+function tail.
 
 ### Tool execution and approvals
 

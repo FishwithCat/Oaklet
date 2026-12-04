@@ -39,8 +39,6 @@ pub struct AppState {
     pub jobs: Arc<tools::jobs::JobRegistry>,
     /// Last valid architecture model and the in-flight compiler generation.
     pub architecture: Mutex<architecture::ArchitectureCache>,
-    /// Language-server sessions shared by every window's code tools.
-    pub(crate) lsp: Arc<crate::lsp::Lsp>,
     pub(crate) ids: AtomicU64,
 }
 
@@ -119,7 +117,6 @@ pub(crate) fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         terminal: Mutex::new(HashMap::new()),
         jobs: Arc::new(tools::jobs::JobRegistry::new()),
         architecture: Mutex::new(architecture::ArchitectureCache::default()),
-        lsp: Arc::new(crate::lsp::Lsp::new()),
         ids: AtomicU64::new(0),
     });
     app.manage(state.clone());

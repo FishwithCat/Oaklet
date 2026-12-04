@@ -53,7 +53,6 @@ pub use workspace::Workspace;
 
 /// Release process-wide tool resources during app shutdown.
 pub(crate) fn shutdown() {
-    crate::lsp::shutdown_servers();
     mcp::shutdown();
 }
 

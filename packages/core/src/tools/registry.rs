@@ -28,8 +28,7 @@ impl ToolRegistry {
         config: &crate::AppConfig,
         cancel: &Cancel,
     ) -> Self {
-        let lsp = app.state::<crate::SharedState>().lsp.clone();
-        let mut registry = Self::new_with_lsp(Some(lsp));
+        let mut registry = Self::new();
         let workspace = PathBuf::from(&config.workspace);
         let home = app.path().home_dir().ok();
         let catalog = tauri::async_runtime::spawn_blocking(move || {
@@ -90,11 +89,7 @@ impl ToolRegistry {
     }
 
     pub fn new() -> Self {
-        Self::new_with_lsp(None)
-    }
-
-    pub(crate) fn new_with_lsp(lsp: Option<Arc<crate::lsp::Lsp>>) -> Self {
-        let mut registry = Self {
+        Self {
             tools: vec![
                 Box::new(plan::AssessChange),
                 Box::new(plan_present::PresentPlan),
@@ -106,7 +101,7 @@ impl ToolRegistry {
                 Box::new(patch::ApplyPatch),
                 Box::new(fs::ListDir),
                 Box::new(search::Glob),
-                Box::new(code::ExploreContext(lsp.clone())),
+                Box::new(code::ExploreContext),
                 Box::new(structure::StructuralSearch),
                 Box::new(code::extract::ExtractFunction),
                 Box::new(shell::RunCommand),
@@ -118,11 +113,7 @@ impl ToolRegistry {
             access: Access::execute(),
             planning: None,
             approved_plan: None,
-        };
-        if let Some(lsp) = lsp {
-            code::register(&mut registry, lsp);
         }
-        registry
     }
 
     /// Apply the run's capability gate. Call before building the system prompt.

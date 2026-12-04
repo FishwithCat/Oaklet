@@ -166,7 +166,7 @@ def build_image(image: str | None) -> str:
 
 
 @contextmanager
-def container(image: str, work: Path, command: list[str], *, writable=False, lsp=False):
+def container(image: str, work: Path, command: list[str], *, writable=False):
     host_uid = getattr(os, "getuid", lambda: 1000)()
     uid = host_uid or 65534
     gid = getattr(os, "getgid", lambda: 1000)() or 65534
@@ -185,7 +185,6 @@ def container(image: str, work: Path, command: list[str], *, writable=False, lsp
         "--user", f"{uid}:{gid}", "--workdir", "/workspace",
         "--mount", mount, *proxy_args,
         *(["--interactive"] if writable else []),
-        *(["--env", "OAKLET_BENCH_LSP=1"] if lsp else []),
         image, *command,
     )
     try:
@@ -259,7 +258,7 @@ def grade(fixture, grading, image, timeout):
     return cargo.returncode == 0 and state["ExitCode"] == 0, (cargo.stdout + cargo.stderr)[-1500:]
 
 
-def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: str, stage: Path, *, lsp: bool) -> dict:
+def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: str, stage: Path) -> dict:
     scenario_id = scenario["id"]
     fixture = suite.fixture_of(scenario)
     work = stage / "answer"
@@ -272,7 +271,6 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
         prompt += f"\n\nRun the existing behavior tests as written. Preserve {behavior_files}."
     spec = {
         "prompt": prompt,
-        "lsp": lsp,
         "out": str((out / "results" / f"{scenario_id}.json").resolve()),
         "baseUrl": config["base_url"],
         "model": config["model"],
@@ -291,7 +289,7 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
     infrastructure_error = None
     result = {}
     try:
-        with container(image, work, WORKER, writable=True, lsp=lsp) as worker:
+        with container(image, work, WORKER, writable=True) as worker:
             spec_path.write_text(json.dumps({**spec, "container": worker}, indent=2), encoding="utf-8")
             agent_run = subprocess.run(command, env=env, capture_output=True, text=True, timeout=args.timeout)
             if agent_run.returncode != 0 or not result_path.is_file():
@@ -345,7 +343,6 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
             grading_ms = round((time.monotonic() - grading_started) * 1000)
 
     steps = result.get("steps", [])
-    startup = [step["lspStartupMs"] for step in steps if "lspStartupMs" in step]
     grading_pass = cargo_ok and not failures and infrastructure_error is None
     responses = [request for request in requests if "httpStatus" not in request and "transportError" not in request]
     tokens = result.get("usage", {}).get("total")
@@ -356,7 +353,6 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
         "op": scenario["op"],
         "availableTools": result.get("availableTools", []),
         "toolUsage": tool_usage(steps),
-        "lspQueries": sum(step.get("lspQueries", 0) for step in steps),
         "trap": scenario["trap"],
         "pass": bool(
             grading_pass
@@ -379,7 +375,6 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
         "durationMs": result.get("durationMs", 0),
         "modelMs": sum(request["ms"] for request in requests) if "modelRequests" in result else None,
         "toolMs": sum(step["ms"] for step in steps) if "steps" in result else None,
-        "lspStartupMs": max(startup, default=None),
         "gradingMs": grading_ms,
         "modelTurns": result.get("modelTurns"),
         "tokens": tokens,
@@ -437,8 +432,7 @@ def self_check(suite, offline: bool) -> int:
 def write_report(out: Path, meta: dict, reports: list[dict]) -> None:
     out.mkdir(parents=True, exist_ok=True)
     passed = sum(1 for report in reports if report["pass"])
-    pairs = comparison_pairs(reports) if meta["lsp"] is None else None
-    aggregates = aggregate_results(reports, pairs)
+    aggregates = aggregate_results(reports)
     lines = [
         "# Refactor baseline",
         "",
@@ -446,13 +440,12 @@ def write_report(out: Path, meta: dict, reports: list[dict]) -> None:
         f"- model: {meta['model']}",
         f"- suite: {meta['suite']}",
         f"- image: {meta['image']}",
-        f"- LSP: {meta.get('lspPolicy', 'on' if meta['lsp'] else 'off')}",
         f"- started: {meta['started']}",
         f"- attempts: {len(reports)}",
         f"- passed: {passed}/{len(reports)}",
         "",
-        "| scenario | mode | patch pass | task pass | infra errors | timed samples | median agent s (range) | token samples | median tokens |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| scenario | patch pass | task pass | infra errors | timed samples | median agent s (range) | token samples | median tokens |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for item in aggregates:
         elapsed = item["median"]["seconds"]
@@ -463,25 +456,15 @@ def write_report(out: Path, meta: dict, reports: list[dict]) -> None:
             time_range = f"{elapsed:g} ({low:g}–{high:g})"
         tokens = item["median"]["tokens"]
         lines.append(
-            f"| {item['id']} | {item['mode']} | {item['patchPasses']}/{item['scored']} "
+            f"| {item['id']} | {item['patchPasses']}/{item['scored']} "
             f"| {item['taskPasses']}/{item['scored']} | {item['infrastructureErrors']} "
             f"| {item['timedSamples']} | {time_range} | {item['tokenSamples']} "
             f"| {tokens if tokens is not None else '—'} |"
         )
-    if pairs is not None:
-        complete = sum(pair["complete"] for pair in pairs)
-        lines += ["", f"Complete pairs for timing and phase metrics: {complete}/{len(pairs)}."]
-        incomplete = [pair for pair in pairs if not pair["complete"]]
-        if incomplete:
-            lines += ["", "### Incomplete pairs", "", "| scenario | attempt | text | lsp |",
-                      "| --- | ---: | --- | --- |"]
-            for pair in incomplete:
-                modes = pair["modes"]
-                lines.append(f"| {pair['id']} | {pair['attempt']} | {modes['text']} | {modes['lsp']} |")
     lines += [
         "",
-        "| scenario | mode | attempt | result | patch | LSP lookups | refactor tools (edits/calls) | agent s | model ms | tools ms | LSP startup ms | grading ms | tokens | turns | calls | changed |",
-        "| --- | --- | ---: | --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| scenario | attempt | result | patch | refactor tools (edits/calls) | agent s | model ms | tools ms | grading ms | tokens | turns | calls | changed |",
+        "| --- | ---: | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for report in reports:
         status = "infra error" if report["infrastructureError"] else "pass" if report["pass"] else "FAIL"
@@ -489,23 +472,21 @@ def write_report(out: Path, meta: dict, reports: list[dict]) -> None:
         refactors = ", ".join(
             f"{name} {counts['edits']}/{counts['calls']}"
             for name, counts in report["toolUsage"].items()
-            if name in ("code_rename", "code_action", "code_extract_function")
+            if name in ("code_extract_function",)
         ) or "—"
         details = " | ".join(
             str(report[key]) if report[key] is not None else "—"
-            for key in (
-                "seconds", "modelMs", "toolMs", "lspStartupMs", "gradingMs", "tokens", "modelTurns"
-            )
+            for key in ("seconds", "modelMs", "toolMs", "gradingMs", "tokens", "modelTurns")
         )
         lines.append(
-            f"| {report['id']} | {report['mode']} | {report['attempt']} | {status} | {patch_status} "
-            f"| {report['lspQueries']} | {refactors} "
-            f"| {details} | {report['toolCalls']} | {len(report['changed'])} |"
+            f"| {report['id']} | {report['attempt']} | {status} | {patch_status} "
+            f"| {refactors} | {details} "
+            f"| {report['toolCalls']} | {len(report['changed'])} |"
         )
     for report in reports:
         if report["pass"]:
             continue
-        lines += ["", f"## {report['id']} ({report['mode']}, attempt {report['attempt']})",
+        lines += ["", f"## {report['id']} (attempt {report['attempt']})",
                   "", f"Trap: {report['trap']}", ""]
         if report["infrastructureError"]:
             lines.append(f"- infrastructure: {report['infrastructureError']}")
@@ -529,65 +510,28 @@ def write_report(out: Path, meta: dict, reports: list[dict]) -> None:
             lines += ["", "Final reply:", "", "```", report["final"].strip(), "```"]
     (out / "summary.md").write_text("\n".join(lines) + "\n")
     (out / "summary.json").write_text(
-        json.dumps({"meta": meta, "aggregates": aggregates, "pairs": pairs, "scenarios": reports}, indent=2) + "\n"
+        json.dumps({"meta": meta, "aggregates": aggregates, "scenarios": reports}, indent=2) + "\n"
     )
     print(f"{passed}/{len(reports)} passed")
     print(f"report: {out / 'summary.md'}")
 
 
-def comparison_pairs(reports: list[dict]) -> list[dict]:
-    groups: dict[tuple[str, int], dict[str, dict]] = {}
+def aggregate_results(reports: list[dict]) -> list[dict]:
+    groups: dict[str, list[dict]] = {}
     for report in reports:
-        groups.setdefault((report["id"], report["attempt"]), {})[report["mode"]] = report
-    pairs = []
-    for (scenario_id, attempt), reports_by_mode in groups.items():
-        modes = {}
-        for mode in ("text", "lsp"):
-            report = reports_by_mode.get(mode)
-            if report is None:
-                modes[mode] = "missing run"
-            elif report["infrastructureError"]:
-                modes[mode] = "infrastructure error"
-            elif report["modelMs"] is None:
-                modes[mode] = "missing timing"
-            else:
-                modes[mode] = "scored"
-        complete = all(status == "scored" for status in modes.values())
-        pairs.append({
-            "id": scenario_id,
-            "attempt": attempt,
-            "modes": modes,
-            "complete": complete,
-            "tokensComparable": complete and all(report["tokens"] is not None for report in reports_by_mode.values()),
-        })
-    return pairs
-
-
-def aggregate_results(reports: list[dict], pairs: list[dict] | None) -> list[dict]:
-    complete = {(pair["id"], pair["attempt"]) for pair in pairs or [] if pair["complete"]}
-    token_pairs = {(pair["id"], pair["attempt"]) for pair in pairs or [] if pair["tokensComparable"]}
-    groups: dict[tuple[str, str], list[dict]] = {}
-    for report in reports:
-        groups.setdefault((report["id"], report["mode"]), []).append(report)
+        groups.setdefault(report["id"], []).append(report)
     aggregates = []
-    for (scenario_id, mode), attempts in groups.items():
+    for scenario_id, attempts in groups.items():
         scored = [report for report in attempts if not report["infrastructureError"]]
-        timed = [
-            report for report in scored
-            if report["modelMs"] is not None and (pairs is None or (scenario_id, report["attempt"]) in complete)
-        ]
-        tokens = [
-            report["tokens"] for report in timed
-            if report["tokens"] is not None and (pairs is None or (scenario_id, report["attempt"]) in token_pairs)
-        ]
+        timed = [report for report in scored if report["modelMs"] is not None]
+        tokens = [report["tokens"] for report in timed if report["tokens"] is not None]
         metrics = {}
-        for key in ("seconds", "modelMs", "toolMs", "lspStartupMs", "gradingMs"):
+        for key in ("seconds", "modelMs", "toolMs", "gradingMs"):
             values = [report[key] for report in timed if report[key] is not None]
             metrics[key] = statistics.median(values) if values else None
         elapsed = [report["seconds"] for report in timed]
         aggregates.append({
             "id": scenario_id,
-            "mode": mode,
             "attempts": len(attempts),
             "scored": len(scored),
             "patchPasses": sum(report["gradingPass"] for report in scored),
@@ -603,13 +547,8 @@ def aggregate_results(reports: list[dict], pairs: list[dict] | None) -> list[dic
 
 def schedule(selected: list[dict], args):
     for attempt in range(1, args.repeat + 1):
-        for index, scenario in enumerate(selected):
-            if args.compare_lsp:
-                start_with_lsp = (attempt + index) % 2 == 0
-                yield scenario, attempt, start_with_lsp
-                yield scenario, attempt, not start_with_lsp
-            else:
-                yield scenario, attempt, args.lsp
+        for scenario in selected:
+            yield scenario, attempt
 
 
 def run_benchmark(suite, selected, label, args) -> int:
@@ -630,8 +569,6 @@ def run_benchmark(suite, selected, label, args) -> int:
         "model": config["model"],
         "suite": label,
         "image": image,
-        "lsp": None if args.compare_lsp else args.lsp,
-        "lspPolicy": "paired off/on, normal tool sets" if args.compare_lsp else "on, normal tool set" if args.lsp else "off",
         "repeat": args.repeat,
         "maxSteps": args.max_steps,
         "timeout": args.timeout,
@@ -641,15 +578,14 @@ def run_benchmark(suite, selected, label, args) -> int:
         meta["fixtureSha256"] = real_suite.SHA256
     reports = []
     attempts = list(schedule(selected, args))
-    for index, (scenario, attempt, lsp) in enumerate(attempts, 1):
-        mode = "lsp" if lsp else "text"
+    for index, (scenario, attempt) in enumerate(attempts, 1):
         run_out = out
-        if args.repeat > 1 or args.compare_lsp:
-            run_out = out / "runs" / scenario["id"] / str(attempt) / mode
-        print(f"[{index}/{len(attempts)}] {scenario['id']} {mode} #{attempt} ...", flush=True)
+        if args.repeat > 1:
+            run_out = out / "runs" / scenario["id"] / str(attempt)
+        print(f"[{index}/{len(attempts)}] {scenario['id']} #{attempt} ...", flush=True)
         with tempfile.TemporaryDirectory(prefix="oaklet-bench-") as directory:
-            report = run_scenario(scenario, suite, config, run_out, args, image, Path(directory), lsp=lsp)
-        report.update(attempt=attempt, mode=mode, runDir=run_out.relative_to(out).as_posix())
+            report = run_scenario(scenario, suite, config, run_out, args, image, Path(directory))
+        report.update(attempt=attempt, runDir=run_out.relative_to(out).as_posix())
         status = "infra error" if report["infrastructureError"] else "pass" if report["pass"] else "FAIL"
         tokens = f"{report['tokens']} tokens" if report["tokens"] is not None else "tokens unavailable"
         print(f"    {status} {report['seconds']}s {tokens} {report['toolCalls']} calls", flush=True)
@@ -674,10 +610,7 @@ def main() -> int:
     suites.add_argument("--regression", action="store_true", help="use the bundled small fixtures")
     parser.add_argument("--image", help="reuse a local benchmark image built for this checkout")
     parser.add_argument("--keep", action="store_true", help="keep each scenario workspace")
-    parser.add_argument("--repeat", type=int, default=1, help="number of fresh runs per scenario and mode")
-    modes = parser.add_mutually_exclusive_group()
-    modes.add_argument("--lsp", action="store_true", help="enable LSP with the normal tool set")
-    modes.add_argument("--compare-lsp", action="store_true", help="run paired text and LSP attempts in alternating order")
+    parser.add_argument("--repeat", type=int, default=1, help="number of fresh runs per scenario")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--self-check", action="store_true", help="verify fixture and checks only")
     args = parser.parse_args()

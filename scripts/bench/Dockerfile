@@ -3,7 +3,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential git pkg-config python3 libwebkit2gtk-4.1-dev libssl-dev \
     libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
     && rm -rf /var/lib/apt/lists/*
-RUN rustup component add rust-analyzer rust-src
 
 FROM toolchain AS worker-build
 WORKDIR /build

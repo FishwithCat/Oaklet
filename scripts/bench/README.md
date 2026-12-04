@@ -12,29 +12,6 @@ add a hidden test for each task.
 | `regex-reorder-printer-args` | reorder the HIR printer's arguments | HIR display, AST printer argument order, and round trips |
 | `regex-extract-unicode-bytes` | extract symbolic-name buffer preparation to a sibling function | checked UTF-8 conversion and Unicode property aliases |
 
-### Read-only localization
-
-Build the core library test executable with `cargo test --lib --no-run` in
-`packages/core`. Pass the executable path printed by Cargo to this command
-from the repository root.
-
-```sh
-python3 scripts/bench/localization.py --worker /absolute/path/to/oaklet_lib-test-executable
-```
-
-The check uses the pinned regex-syntax fixture and rust-analyzer on PATH. It
-runs a text search and a grouped semantic query in fresh workers, then repeats
-the semantic query in the same worker. It uses no model API. The JSON reports
-definitions, reference bindings, enclosing functions, output size, per-query
-time and LSP startup time. Both semantic queries must find both definitions
-and all four expected references in the right groups.
-
-Four behavior-only questions run in fresh workers with LSP disabled. They
-have no symbol hints or path filters. The report records each expected
-declaration's rank plus recall in the first five and eight candidates. The
-check requires all expected declarations in the first eight. Pass
-`--behavior-only` to run just these queries without rust-analyzer.
-
 ## Small regression fixtures
 
 Use `--regression` to run the original suite. Its scenarios exercise targeted
@@ -100,13 +77,13 @@ running Linux containers.
 
 ```sh
 python3 scripts/bench/run.py --all
-python3 scripts/bench/run.py --compare-lsp --repeat 5
+python3 scripts/bench/run.py --repeat 5
 python3 scripts/bench/run.py --regression --all
 ```
 
 Docker builds and loads the benchmark image from this checkout and reuses its
 build cache. The first build downloads the Rust toolchain and dependencies.
-The host runs Python. Docker provides Cargo, rust-analyzer, and the native build
+The host runs Python. Docker provides Cargo and the native build
 dependencies. The host prepares the pinned source from Cargo's archive cache
 or downloads it from crates.io to `.data/bench/fixtures/`. `--image TAG` reuses a
 trusted local image. Use an image built with the current Dockerfile for the
@@ -119,9 +96,9 @@ uses `baseUrl`, `apiKey`, and `model`. The host Python probe owns the API key,
 model connection, and transcript.
 
 ```sh
-# list the default scenarios and run a named case with LSP enabled
+# list the default scenarios and run a named case
 python3 scripts/bench/run.py --list
-python3 scripts/bench/run.py --scenario regex-rename-unicode-range --lsp
+python3 scripts/bench/run.py --scenario regex-rename-unicode-range
 python3 scripts/bench/run.py --regression --list
 
 # check fixtures and grading rules with host Cargo
@@ -134,21 +111,14 @@ OAKLET_BENCH_TEST_DOCKER=1 python3 scripts/bench/test_isolation.py
 
 `--no-offline` only applies to the host `--self-check`.
 
-Use `--compare-lsp --repeat 5` to pair LSP off and LSP on against the same model,
-image, task prompt, workspace snapshot, and turn budget. Pair order alternates
-between scenarios and repeats. Each attempt has fresh worker and grading containers.
+Each attempt has fresh worker and grading containers. The worker uses the
+production workspace tool registry, schemas and guidance. The model chooses
+inspection, editing and verification calls from that registry, including
+`explore_context` for text search and behavior candidates, `file_outline` for
+declarations and `code_extract_function` for structural Rust extraction.
 
-The worker uses the production workspace tool registry, schemas and guidance.
-Every turn receives the same available tools. With LSP enabled, the model can
-use bound references through `explore_context` and choose `code_rename` or
-`code_action` when they fit. Structural Rust extraction is available in both
-modes. The model chooses inspection, editing and verification calls from the
-registry. The runner grades the resulting patch separately in both modes.
-
-The report lists completed LSP lookups and attempted refactor calls and edits.
 The JSON records the available tools and the number of calls, dispatches,
-successes and edits for each tool. Compare results from this protocol with
-other runs using the same LSP policy.
+successes and edits for each tool.
 
 The worker runs offline with only that scenario's
 copy of the project mounted. The host checkout, scoring files, and model
@@ -171,7 +141,7 @@ with additional dependencies need a benchmark image with those dependencies cach
 `.data/bench/<timestamp>/` contains:
 
 - `summary.md` / `summary.json` — fixture and run settings, per-attempt results,
-  and per-scenario and mode aggregates with patch and task pass counts, agent
+  and per-scenario aggregates with patch and task pass counts, agent
   time ranges, and medians;
 - `results/<id>.json` — the raw agent trace with per-request elapsed time,
   offered tool count, reported token usage, and transport errors in
@@ -180,17 +150,15 @@ with additional dependencies need a benchmark image with those dependencies cach
 - `specs/<id>.json` — the prompt, model settings, and worker container ID;
 - `work/<id>/` — the validated candidate edits when using `--keep`.
 
-Repeated and paired runs put these traces, specs, and kept workspaces under
-`runs/<id>/<attempt>/<mode>/`. Infrastructure errors have their own count and
-are excluded from the pass-rate denominators. Paired timing medians use
-attempts where both modes have timing data and neither had an infrastructure
-error. Token medians also require usage from both modes. Reports list incomplete
-pairs and the sample counts for each median.
+Repeated runs put these traces, specs, and kept workspaces under
+`runs/<id>/<attempt>/`. Infrastructure errors have their own count and
+are excluded from the pass-rate denominators. Timing and token medians use
+scored attempts with reported usage. Reports list the sample counts for each
+median.
 
 The semantic edit column records whether the scoped tool applied an edit,
 was never dispatched, made no edit, or was followed by a fallback that passed
-grading. Model and tool times come from the probe trace. LSP startup, including
-the initial indexing wait, is part of tool time. Independent grading time covers
+grading. Model and tool times come from the probe trace. Independent grading time covers
 candidate validation, staging, Cargo tests and structural checks.
 
 A patch passes when Cargo tests and the scenario's structural checks pass. A

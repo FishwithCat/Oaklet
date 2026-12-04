@@ -358,12 +358,6 @@ fn requested_argument(args: &[String]) -> Option<PathBuf> {
     None
 }
 
-fn close_lsp(state: &AppState, workspace: &std::path::Path) {
-    let lsp = state.lsp.clone();
-    let workspace = workspace.to_path_buf();
-    tauri::async_runtime::spawn(async move { lsp.close_workspace(&workspace).await });
-}
-
 fn cleanup_window(state: &AppState, label: &str) {
     let workspace = state
         .windows
@@ -382,7 +376,6 @@ fn cleanup_window(state: &AppState, label: &str) {
     state.jobs.close_workspace(&workspace);
     state.jobs.kill_window(label);
     tools::shutdown_workspace(&workspace);
-    close_lsp(state, &workspace);
     if let Ok(paths) = state.chat.store().project_worktree_paths(&workspace) {
         for path in paths {
             if state
@@ -394,7 +387,6 @@ fn cleanup_window(state: &AppState, label: &str) {
             }
             architecture::cancel_workspace(state, &path);
             tools::shutdown_workspace(&path);
-            close_lsp(state, &path);
         }
     }
 }

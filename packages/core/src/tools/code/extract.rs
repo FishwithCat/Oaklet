@@ -2,13 +2,12 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use futures_util::future::BoxFuture;
-use lsp_types::Position;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tree_sitter::{Node, Tree};
 
-use crate::lsp::documents;
 use crate::syntax::{Grammar, MAX_SOURCE_BYTES};
+use crate::text::{self, Position};
 use crate::tools::{
     Cancel, Tool, ToolContext, ToolError, ToolOutput, compute_diffs, parse_args, write_atomic,
 };
@@ -81,7 +80,7 @@ impl Tool for ExtractFunction {
     }
 
     fn guidance(&self) -> &str {
-        "For other extraction shapes, use an LSP code action or edit the source."
+        "For other extraction shapes, edit the source directly."
     }
 
     fn summary(&self, args: &Value) -> String {
@@ -101,11 +100,11 @@ impl Tool for ExtractFunction {
             {
                 return Err(invalid("Expected an existing Rust source file."));
             }
-            let source = documents::read(ctx.workspace.root(), &path)
+            let source = text::read(ctx.workspace.root(), &path)
                 .await
                 .map_err(super::failure)?;
             let updated = extract(&source, &args, &ctx.cancel)?;
-            if documents::read(ctx.workspace.root(), &path)
+            if text::read(ctx.workspace.root(), &path)
                 .await
                 .map_err(super::failure)?
                 != source
@@ -170,7 +169,7 @@ fn enclosing_function(mut node: Node<'_>) -> Option<Node<'_>> {
 }
 
 fn tail_selection_error(source: &str, tail: Node<'_>) -> ToolError {
-    let end = documents::end(&source[..tail.end_byte()], "utf-32");
+    let end = text::end(&source[..tail.end_byte()], "utf-32");
     invalid(&format!(
         "For the function tail, use end_line {} and exclusive end_column {}. Start at the first whole statement to move inside the function body. For a let initializer, select only its complete value.",
         end.line + 1,
@@ -252,7 +251,7 @@ fn extract(source: &str, args: &Args, cancel: &Cancel) -> Result<String, ToolErr
                 && parent.child_by_field_name("value") == Some(selection)
                 && parent.parent() == Some(body)
         });
-    // shortcut: move whole statements only at the tail to avoid exporting locals; use LSP data flow for middle statements.
+    // shortcut: move whole statements only at the tail to avoid exporting locals; middle statements need manual extraction.
     let selected: Vec<_> = if initializer {
         vec![selection]
     } else {
@@ -337,7 +336,7 @@ fn position(source: &str, line: u32, column: u32) -> Result<usize, ToolError> {
     if line == 0 || column == 0 {
         return Err(invalid("Lines and columns are 1-based."));
     }
-    documents::offset(source, Position::new(line - 1, column - 1), "utf-32").map_err(super::failure)
+    text::offset(source, Position::new(line - 1, column - 1), "utf-32").map_err(super::failure)
 }
 
 fn indentation(source: &str, offset: usize) -> &str {
@@ -512,7 +511,7 @@ fn capture_edits<'a>(
                     root.trim_start_matches("r#") == name.trim_start_matches("r#")
                 })
             }) {
-                let line = documents::end(&source[..node.start_byte()], "utf-32").line + 1;
+                let line = text::end(&source[..node.start_byte()], "utf-32").line + 1;
                 return Err(invalid(&format!(
                     "The selected code still uses `{name}` on line {line}, but only fields of it are passed to the helper. Keep the statement in the caller or add the needed parameter."
                 )));
