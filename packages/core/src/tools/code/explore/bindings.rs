@@ -7,7 +7,7 @@ use regex::Regex;
 use tree_sitter::{Point, Tree};
 
 use super::{
-    Args, ExploreContext, IDENTIFIER, Intent, LSP_BUDGET, candidates, identifier_at, search,
+    Args, ExploreContext, Intent, LSP_BUDGET, candidates, identifier_at, is_identifier, search,
     text_fallback,
 };
 use crate::lsp::{Data, Location, LspError, Query, QueryResult, documents};
@@ -147,7 +147,7 @@ impl ExploreContext {
                 }
                 if locations.len() > MAX_REFERENCES {
                     output.push_str(
-                        "  … use this definition's position with references=true for more.\n",
+                        "  … use this definition's position with intent=references for more.\n",
                     );
                 }
             }
@@ -230,12 +230,6 @@ async fn find_declarations(
 
 fn leaf(name: &str) -> &str {
     name.rsplit("::").next().unwrap_or(name)
-}
-
-fn is_identifier(text: &str) -> bool {
-    IDENTIFIER
-        .find(text)
-        .is_some_and(|hit| hit.as_str() == text)
 }
 
 fn symbol_hints(

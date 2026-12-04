@@ -394,12 +394,12 @@ finds `invoke(...)` calls in JavaScript or TypeScript and functions marked
 with `#[tauri::command]` or `#[test]` in Rust.
 
 `explore_context` uses the configured language server to find definitions
-by exact name and list symbols in a file. To find references, pass an exact
-`query` with `references: true` and a declaration path if known. When
-several definitions match, use the intended path, line, and column from
-the candidates to select a binding. Positions use 1-based lines and
-Unicode character columns. A query supplied with a position verifies the
-identifier there.
+by exact name and list symbols in a file. For a specific symbol, pass its
+`path`, `line`, and `column` with `intent: "references"` or
+`intent: "definitions"`. Positions use 1-based lines and Unicode character
+columns. An optional `query` verifies the identifier at that position,
+such as `print` in `Printer::print`. Existing calls can use `references: true`
+with an exact name or position.
 
 Describe behavior in `query` when the symbol and file are unknown. A question
 such as `Where are backslashes added so supplied text can be matched literally?`

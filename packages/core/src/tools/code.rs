@@ -621,20 +621,42 @@ mod tests {
                 .contains("Showing 2 of 4 across 2 of 3 file(s).")
         );
 
-        let positioned = registry
+        for args in [
+            json!({"query": "old_name", "references": true}),
+            json!({"query": "old_name", "intent": "references"}),
+            json!({"query": "crate::old_name", "intent": "references", "references": true}),
+            json!({"intent": "references"}),
+        ] {
+            let mut args = args;
+            args["path"] = json!("src/lib.rs");
+            args["line"] = json!(1);
+            args["column"] = json!(4);
+            let positioned = registry
+                .execute(&ctx, &Allow, "explore_context", "position", args)
+                .await;
+            assert!(positioned.ok, "{}", positioned.output);
+            assert!(
+                positioned
+                    .output
+                    .contains("LSP references: 4 in 3 file(s)."),
+                "{}",
+                positioned.output
+            );
+        }
+        let positioned_definition = registry
             .execute(
                 &ctx,
                 &Allow,
                 "explore_context",
-                "position",
-                json!({"query": "old_name", "path": "src/lib.rs", "line": 1, "column": 4, "references": true}),
+                "position-definition",
+                json!({"query": "crate::old_name", "path": "src/call.rs", "line": 1, "column": 12, "intent": "definitions"}),
             )
             .await;
-        assert!(positioned.ok, "{}", positioned.output);
+        assert!(positioned_definition.ok, "{}", positioned_definition.output);
         assert!(
-            positioned
+            positioned_definition
                 .output
-                .contains("LSP references: 4 in 3 file(s).")
+                .contains("LSP definitions: 1 in 1 file(s).")
         );
 
         let mismatch = registry
@@ -643,7 +665,7 @@ mod tests {
                 &Allow,
                 "explore_context",
                 "mismatch",
-                json!({"query": "caller", "path": "src/lib.rs", "line": 1, "column": 4, "references": true}),
+                json!({"query": "crate::caller", "path": "src/lib.rs", "line": 1, "column": 4, "intent": "references"}),
             )
             .await;
         assert!(!mismatch.ok);
@@ -782,6 +804,7 @@ mod tests {
         for args in [
             json!({"query": "old_name", "references": true}),
             json!({"query": "old_name", "path": "source.ts", "line": 1, "column": 6, "references": true}),
+            json!({"query": "source::old_name", "path": "source.ts", "line": 1, "column": 6, "intent": "references"}),
         ] {
             let output = tool.execute(&ctx, args).await.unwrap().text;
             assert!(output.contains("unverified symbol bindings"));

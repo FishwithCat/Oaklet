@@ -59,22 +59,22 @@ impl Tool for ExploreContext {
     }
 
     fn description(&self) -> &'static str {
-        "Find code evidence from a behavior description or an exact symbol. Use intent=references to group known Rust definitions with their references. A file alone lists symbols. Set mode for regex searches."
+        "Find code evidence from behavior, a symbol or a source position. Use intent=references with a position to find bound uses, or with a Rust symbol to group references by declaration. A file alone lists symbols. Set mode for regex searches."
     }
 
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "query": {"type": "string", "minLength": 1, "description": "Plain-language behavior to locate, an exact symbol for navigation, or a regex with mode."},
+                "query": {"type": "string", "minLength": 1, "description": "Plain-language behavior, an exact symbol, or a regex with mode. Optional with a position. If supplied there, checks the final identifier of the name, e.g. print in Printer::print."},
                 "path": {"type": "string", "description": "File or directory scope. Use a file for line and column."},
                 "include": {"type": "string", "description": "Filter candidate paths by glob (e.g. *.rs)."},
                 "mode": {"type": "string", "enum": ["content", "files", "count"], "description": "Text results: ranked file cards with defining lines first, unique files, or counts per file. Omit for LSP."},
                 "line": {"type": "integer", "minimum": 1, "description": "1-based symbol line."},
                 "column": {"type": "integer", "minimum": 1, "description": "1-based Unicode character column."},
-                "references": {"type": "boolean", "description": "Find bound references across the workspace by name or position."},
-                "intent": {"type": "string", "enum": ["candidates", "definitions", "references"], "description": "Rank candidate code from behavior, or group Rust evidence by known symbol. Replaces mode, position, and references."},
-                "symbols": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "string"}, "description": "Optional Rust symbol hints with definitions or references, for example [\"Printer::print\"]. Names in backticks or using :: also count as hints."},
+                "references": {"type": "boolean", "description": "Find references by name or position. With intent=references this flag is optional."},
+                "intent": {"type": "string", "enum": ["candidates", "definitions", "references"], "description": "Use candidates for behavior. Use definitions or references with path, line and column for one symbol, or with a Rust symbol name to group results. Use mode separately for regex searches."},
+                "symbols": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "string"}, "description": "Optional Rust symbol hints for definitions or references without a position, for example [\"Printer::print\"]. Names in backticks or using :: also count as hints."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Maximum preview locations. Behavior searches show 8 by default and cap at 12."}
             },
             "additionalProperties": false
@@ -82,7 +82,7 @@ impl Tool for ExploreContext {
     }
 
     fn guidance(&self) -> &'static str {
-        "Prefer explore_context over shell grep or rg. Describe the behavior using the vocabulary of the source, even when you have no symbol or path. For known Rust symbols, use intent=references to compare bindings or use a candidate's position to resolve one binding."
+        "Prefer explore_context over shell grep or rg. Describe the behavior in source vocabulary when you have no symbol or path. Before changing a signature or its callers, use intent=references with the declaration's path, line and column. For same-name Rust symbols, use intent=references with a symbol name to compare bindings. If bound references are unavailable, inspect text matches."
     }
 
     fn summary(&self, args: &Value) -> String {
@@ -133,22 +133,39 @@ impl ExploreContext {
             }
         };
 
-        if let Some(intent) = args.intent {
-            if args.mode.is_some() || position.is_some() || args.references {
+        let references = if let Some(intent) = args.intent {
+            if args.mode.is_some() {
                 return Err(ToolError::InvalidArguments(
-                    "Use intent without mode, position, or references.".into(),
+                    "Use mode for regex searches or intent for code lookup.".into(),
                 ));
             }
-            if matches!(intent, Intent::Candidates) {
-                if args.symbols.is_some() {
+            if args.references && !matches!(intent, Intent::References) {
+                return Err(ToolError::InvalidArguments(
+                    "Use intent=references with references=true.".into(),
+                ));
+            }
+            match intent {
+                Intent::Candidates => {
+                    if position.is_some() || args.symbols.is_some() {
+                        return Err(ToolError::InvalidArguments(
+                            "Use intent=definitions or intent=references for positions or symbol hints."
+                                .into(),
+                        ));
+                    }
+                    return candidates::search(ctx, args).await;
+                }
+                _ if position.is_none() => return self.bindings(ctx, args, intent).await,
+                _ if args.symbols.is_some() => {
                     return Err(ToolError::InvalidArguments(
-                        "Use symbols with definitions or references.".into(),
+                        "Use query to check a symbol at a position.".into(),
                     ));
                 }
-                return candidates::search(ctx, args).await;
+                Intent::Definitions => false,
+                Intent::References => true,
             }
-            return self.bindings(ctx, args, intent).await;
-        }
+        } else {
+            args.references
+        };
         if args.symbols.is_some() {
             return Err(ToolError::InvalidArguments(
                 "Use symbols with intent.".into(),
@@ -156,7 +173,7 @@ impl ExploreContext {
         }
 
         if let Some(mode) = args.mode {
-            if position.is_some() || args.references {
+            if position.is_some() || references {
                 return Err(ToolError::InvalidArguments(
                     "Text mode accepts a query without a position or references.".into(),
                 ));
@@ -178,12 +195,15 @@ impl ExploreContext {
             .await;
         }
 
-        if let Some(name) = &args.query {
-            if !IDENTIFIER.find(name).is_some_and(|m| m.as_str() == name) {
-                if position.is_none()
-                    && !args.references
-                    && name.split_whitespace().nth(1).is_some()
-                {
+        let name = match (position, args.query.as_deref()) {
+            (Some(_), Some(name)) if name.split("::").all(is_identifier) => {
+                name.rsplit("::").next()
+            }
+            (_, name) => name,
+        };
+        if let Some(name) = name {
+            if !is_identifier(name) {
+                if position.is_none() && !references && name.split_whitespace().nth(1).is_some() {
                     return candidates::search(ctx, args).await;
                 }
                 return Err(ToolError::InvalidArguments(
@@ -196,20 +216,20 @@ impl ExploreContext {
                     .symbol(
                         ctx,
                         GrepArgs {
-                            pattern: name.clone(),
+                            pattern: name.to_owned(),
                             path: args.path,
                             include: args.include,
                             mode: GrepMode::Content,
                             whole_identifier: true,
                             limit: Some(limit),
                         },
-                        args.references,
+                        references,
                         limit,
                     )
                     .await;
             }
         }
-        if args.include.is_some() || (args.references && position.is_none()) {
+        if args.include.is_some() || (references && position.is_none()) {
             return Err(ToolError::InvalidArguments(
                 "Use include with a search query. References require a symbol name or a position."
                     .into(),
@@ -225,15 +245,15 @@ impl ExploreContext {
 
         let query = match position {
             Some((line, column)) => {
-                if let Some(name) = &args.query {
+                if let Some(name) = name {
                     let actual = identifier_at(ctx, &file, line, column).await?;
-                    if actual.as_ref() != Some(name) {
+                    if actual.as_deref() != Some(name) {
                         return Err(ToolError::InvalidArguments(format!(
                             "Expected {name:?} at {path}:{line}:{column}. Check the name and position."
                         )));
                     }
                 }
-                if args.references {
+                if references {
                     Query::References { line, column }
                 } else {
                     Query::Definition { line, column }
@@ -261,8 +281,8 @@ impl ExploreContext {
                     }
                     return Ok(output);
                 }
-                Data::Locations(locations) if args.references || !locations.is_empty() => {
-                    return render_locations(ctx, locations, limit, args.references).await;
+                Data::Locations(locations) if references || !locations.is_empty() => {
+                    return render_locations(ctx, locations, limit, references).await;
                 }
                 _ => "The language server returned no results.".to_owned(),
             },
@@ -276,8 +296,8 @@ impl ExploreContext {
             return Ok(format!("{reason}\n{}", outline.text));
         };
 
-        let symbol = match args.query {
-            Some(name) => Some(name),
+        let symbol = match name {
+            Some(name) => Some(name.to_owned()),
             None => identifier_at(ctx, &file, line, column).await?,
         };
         let Some(symbol) = symbol else {
@@ -547,6 +567,12 @@ fn collect_declarations(
         }
         collect_declarations(symbol.children, name, path, locations);
     }
+}
+
+fn is_identifier(text: &str) -> bool {
+    IDENTIFIER
+        .find(text)
+        .is_some_and(|hit| hit.as_str() == text)
 }
 
 async fn identifier_at(
