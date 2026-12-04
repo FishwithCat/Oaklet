@@ -1,4 +1,5 @@
 mod bindings;
+mod candidates;
 mod output;
 
 use std::collections::BTreeMap;
@@ -28,6 +29,14 @@ static IDENTIFIER: LazyLock<Regex> =
 
 pub(in crate::tools) struct ExploreContext(pub Option<Arc<Lsp>>);
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Intent {
+    Candidates,
+    Definitions,
+    References,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Args {
@@ -39,7 +48,7 @@ struct Args {
     column: Option<u32>,
     #[serde(default)]
     references: bool,
-    intent: Option<bindings::Intent>,
+    intent: Option<Intent>,
     symbols: Option<Vec<String>>,
     limit: Option<usize>,
 }
@@ -50,30 +59,30 @@ impl Tool for ExploreContext {
     }
 
     fn description(&self) -> &'static str {
-        "Find code evidence. Use intent=references to group same-name definitions with their own references and source. A file alone lists symbols. Set mode for text searches."
+        "Find code evidence from a behavior description or an exact symbol. Use intent=references to group known Rust definitions with their references. A file alone lists symbols. Set mode for regex searches."
     }
 
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "query": {"type": "string", "minLength": 1, "description": "A question with intent, an exact symbol for navigation, or a Rust regex with mode."},
+                "query": {"type": "string", "minLength": 1, "description": "Plain-language behavior to locate, an exact symbol for navigation, or a regex with mode."},
                 "path": {"type": "string", "description": "File or directory scope. Use a file for line and column."},
                 "include": {"type": "string", "description": "Filter candidate paths by glob (e.g. *.rs)."},
                 "mode": {"type": "string", "enum": ["content", "files", "count"], "description": "Text results: ranked file cards with defining lines first, unique files, or counts per file. Omit for LSP."},
                 "line": {"type": "integer", "minimum": 1, "description": "1-based symbol line."},
                 "column": {"type": "integer", "minimum": 1, "description": "1-based Unicode character column."},
                 "references": {"type": "boolean", "description": "Find bound references across the workspace by name or position."},
-                "intent": {"type": "string", "enum": ["definitions", "references"], "description": "Explore a Rust question, grouping evidence by definition. Replaces mode, position, and references."},
-                "symbols": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "string"}, "description": "Optional symbol hints with intent, for example [\"Printer::print\"]. Otherwise infer names quoted in backticks or using :: in query."},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Maximum preview locations (default 12 for symbol queries and fallback)."}
+                "intent": {"type": "string", "enum": ["candidates", "definitions", "references"], "description": "Rank candidate code from behavior, or group Rust evidence by known symbol. Replaces mode, position, and references."},
+                "symbols": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "string"}, "description": "Optional Rust symbol hints with definitions or references, for example [\"Printer::print\"]. Names in backticks or using :: also count as hints."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Maximum preview locations. Behavior searches show 8 by default and cap at 12."}
             },
             "additionalProperties": false
         })
     }
 
     fn guidance(&self) -> &'static str {
-        "Prefer explore_context over shell grep or rg. Use intent=references to compare same-name Rust bindings, or scope a single binding by path and position."
+        "Prefer explore_context over shell grep or rg. Describe the behavior using the vocabulary of the source, even when you have no symbol or path. For known Rust symbols, use intent=references to compare bindings or use a candidate's position to resolve one binding."
     }
 
     fn summary(&self, args: &Value) -> String {
@@ -130,6 +139,14 @@ impl ExploreContext {
                     "Use intent without mode, position, or references.".into(),
                 ));
             }
+            if matches!(intent, Intent::Candidates) {
+                if args.symbols.is_some() {
+                    return Err(ToolError::InvalidArguments(
+                        "Use symbols with definitions or references.".into(),
+                    ));
+                }
+                return candidates::search(ctx, args).await;
+            }
             return self.bindings(ctx, args, intent).await;
         }
         if args.symbols.is_some() {
@@ -163,6 +180,12 @@ impl ExploreContext {
 
         if let Some(name) = &args.query {
             if !IDENTIFIER.find(name).is_some_and(|m| m.as_str() == name) {
+                if position.is_none()
+                    && !args.references
+                    && name.split_whitespace().nth(1).is_some()
+                {
+                    return candidates::search(ctx, args).await;
+                }
                 return Err(ToolError::InvalidArguments(
                     "Supply an exact symbol name or set mode for text and regular expressions."
                         .into(),

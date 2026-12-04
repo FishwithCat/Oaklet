@@ -401,6 +401,16 @@ the candidates to select a binding. Positions use 1-based lines and
 Unicode character columns. A query supplied with a position verifies the
 identifier there.
 
+Describe behavior in `query` when the symbol and file are unknown. A question
+such as `Where are backslashes added so supplied text can be matched literally?`
+returns ranked code candidates with locations, matching terms and source
+excerpts. Use `intent: "candidates"` to select this search explicitly. It
+reads saved Rust, JavaScript, JSX, TypeScript, TSX, Python and Java source,
+honors `path`, `include` and repository ignore rules, and runs without a
+language server. Use vocabulary shared with the source identifiers or
+comments. The scan is bounded and reports when it was incomplete. Pass a
+candidate's `path`, `line` and `column` for LSP navigation or reference lookup.
+
 For Rust, pass `intent: "references"` to get each declaration and its own
 bound references with source windows in one call. Pass a symbol hint such as
 `Printer::print` in `symbols`, or include it in the question. The tool can

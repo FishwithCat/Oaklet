@@ -4,10 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde::Deserialize;
 use tree_sitter::{Point, Tree};
 
-use super::{Args, ExploreContext, IDENTIFIER, LSP_BUDGET, identifier_at, search, text_fallback};
+use super::{
+    Args, ExploreContext, IDENTIFIER, Intent, LSP_BUDGET, candidates, identifier_at, search,
+    text_fallback,
+};
 use crate::lsp::{Data, Location, LspError, Query, QueryResult, documents};
 use crate::paths::relative_text;
 use crate::syntax::{self, Grammar};
@@ -26,13 +28,6 @@ static SYMBOL_HINT: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum Intent {
-    Definitions,
-    References,
-}
-
 struct Declaration {
     file: PathBuf,
     symbol: syntax::Symbol,
@@ -46,6 +41,9 @@ impl ExploreContext {
         intent: Intent,
     ) -> Result<String, ToolError> {
         let names = symbol_hints(args.symbols.take(), args.query.as_deref())?;
+        if names.is_empty() {
+            return candidates::search(ctx, args).await;
+        }
         let (declarations, incomplete) = find_declarations(ctx, &args, &names).await?;
         if declarations.is_empty() {
             let pattern = names
@@ -244,6 +242,7 @@ fn symbol_hints(
     symbols: Option<Vec<String>>,
     query: Option<&str>,
 ) -> Result<Vec<String>, ToolError> {
+    let explicit = symbols.is_some();
     let mut names = symbols.unwrap_or_else(|| {
         let query = query.unwrap_or_default().trim();
         if is_identifier(query) {
@@ -258,7 +257,7 @@ fn symbol_hints(
     });
     names.sort_unstable();
     names.dedup();
-    if names.is_empty()
+    if (explicit && names.is_empty())
         || names.len() > MAX_DEFINITIONS
         || names
             .iter()

@@ -732,6 +732,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn explore_ranks_behavior_with_scope_and_fresh_source_without_lsp() {
+        let (ctx, root, _owner) = context("explore-behavior");
+        let source = concat!(
+            "// Keep pending work until the timer fires.\n",
+            "export function retryAfterTimeout() { return scheduleWork(); }\n",
+            "export function getTimeout() { return 30; }\n",
+        );
+        std::fs::create_dir(root.join("queue")).unwrap();
+        std::fs::write(root.join("queue/worker.ts"), source).unwrap();
+        std::fs::write(root.join(".gitignore"), "ignored.ts\n").unwrap();
+        std::fs::write(root.join("ignored.ts"), source).unwrap();
+        std::fs::write(
+            root.join("unrelated.rs"),
+            "fn pending_work_timer_timeout() {}\n",
+        )
+        .unwrap();
+
+        let tool = ExploreContext(None);
+        let args = json!({"query": "Where is pending work kept until a timer fires after a timeout?",
+            "include": "*.ts", "limit": 1});
+        let result = tool.execute(&ctx, args.clone()).await.unwrap();
+        assert!(
+            result.text.contains("Candidate queue/worker.ts:2:17"),
+            "{}",
+            result.text
+        );
+        assert!(result.text.contains("L1 | // Keep pending work"));
+        assert_eq!(result.text.matches("\nCandidate ").count(), 1);
+        assert!(result.diffs.is_empty());
+
+        for intent in ["candidates", "definitions", "references"] {
+            let mut scoped = args.clone();
+            scoped["intent"] = json!(intent);
+            scoped["path"] = json!("queue");
+            let result = tool.execute(&ctx, scoped).await.unwrap();
+            assert!(result.text.contains("Candidate queue/worker.ts:2:17"));
+        }
+        std::fs::write(root.join("queue/worker.ts"), format!("\n{source}")).unwrap();
+        let result = tool.execute(&ctx, args).await.unwrap();
+        assert!(result.text.contains("Candidate queue/worker.ts:3:17"));
+        let ignored = tool
+            .execute(
+                &ctx,
+                json!({"query": "Where is pending work kept until the timer fires?",
+            "include": "ignored.ts"}),
+            )
+            .await
+            .unwrap();
+        assert!(ignored.text.starts_with("No code candidates matched"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
     async fn explore_labels_text_fallback_without_lsp() {
         let (ctx, root, _owner) = context("explore-fallback");
         std::fs::write(
