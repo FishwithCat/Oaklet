@@ -362,13 +362,24 @@ fn grep_blocking(
                     continue;
                 };
                 hits.total += 1;
-                if hits.lines.len() < budget {
-                    hits.lines.push(MatchedLine {
-                        number: index + 1,
-                        text: line.chars().take(MAX_LINE_CHARS).collect(),
-                        declares: declaration_line(line, found.start()),
-                    });
+                if budget == 0 {
+                    continue;
                 }
+                let declares = declaration_line(line, found.start());
+                if hits.lines.len() == budget {
+                    let Some(ordinary) = declares
+                        .then(|| hits.lines.iter().rposition(|hit| !hit.declares))
+                        .flatten()
+                    else {
+                        continue;
+                    };
+                    hits.lines.remove(ordinary);
+                }
+                hits.lines.push(MatchedLine {
+                    number: index + 1,
+                    text: line.chars().take(MAX_LINE_CHARS).collect(),
+                    declares,
+                });
             }
             if hits.total == 0 {
                 return true;
@@ -652,7 +663,11 @@ mod tests {
     async fn grep_content_mode_caps_matches_per_file() {
         let (ctx, root, _handle) = context("grep-per-file");
         seed(&root);
-        std::fs::write(root.join("many.rs"), "alpha\n".repeat(25)).unwrap();
+        std::fs::write(
+            root.join("many.rs"),
+            format!("{}fn alpha() {{}}\n", "alpha\n".repeat(24)),
+        )
+        .unwrap();
         let output = ExploreContext(None)
             .execute(
                 &ctx,
@@ -661,7 +676,8 @@ mod tests {
             .await
             .unwrap();
         assert!(output.text.starts_with("25 match(es) in 1 file(s):"));
-        assert_eq!(output.text.matches(": alpha").count(), 3);
+        assert!(output.text.contains("L25: fn alpha() {}"));
+        assert_eq!(output.text.matches(": alpha").count(), 2);
         assert!(output.text.contains("[+22 more match(es)]"));
         std::fs::remove_dir_all(&root).ok();
     }
