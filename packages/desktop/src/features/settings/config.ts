@@ -5,6 +5,14 @@ export const DEFAULT_SEARCH_URL = "https://api.deepseek.com/v1/tools/search";
 
 export type ProxyMode = "system" | "env" | "direct";
 
+export type ToolPruneMode = "off" | "propose";
+
+export type EconomizerConfig = {
+  loopGuard: boolean;
+  toolPrune: ToolPruneMode;
+  microSkills: boolean;
+};
+
 export type AppConfig = {
   baseUrl: string;
   apiKey: string;
@@ -19,5 +27,6 @@ export type AppConfig = {
   allowAllCommands: boolean;
   keepWorktreesOnArchive: boolean;
   mcpServers: McpServers;
+  economizer: EconomizerConfig;
   workspace: string;
 };

@@ -10,6 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { CloseRegular } from "@mingcute/react/core-regular";
 import { errorText } from "../../shared/error-text";
 import { DataSettings } from "./DataSettings";
+import { EconomizerSettings } from "./EconomizerSettings";
 import { McpSettings } from "./McpSettings";
 import { ModelSettings, type TestStatus } from "./ModelSettings";
 import { UpdatesSettings } from "./UpdatesSettings";
@@ -32,6 +33,7 @@ type SettingsTab =
   | "network"
   | "web"
   | "commands"
+  | "agent"
   | "mcp"
   | "appearance"
   | "data"
@@ -51,6 +53,7 @@ const TABS: { id: SettingsTab; label: string }[] = [
   { id: "network", label: "Network" },
   { id: "web", label: "Web Search" },
   { id: "commands", label: "Commands" },
+  { id: "agent", label: "Agent" },
   { id: "mcp", label: "MCP" },
   { id: "appearance", label: "Appearance" },
   { id: "data", label: "Data" },
@@ -62,6 +65,8 @@ const SUBTITLES: Record<SettingsTab, string> = {
   network: "Choose how Oaklet reaches the network.",
   web: "Choose the key and endpoint the web_search tool uses.",
   commands: "Choose whether the agent asks before running commands.",
+  agent:
+    "Review what this workspace actually uses and control the cost-saving guard, tool pruning, and learned command facts.",
   mcp: "Connect MCP servers and choose which ones the agent can use.",
   appearance: "Choose how Oaklet looks. Auto follows your system appearance.",
   data: "Review the history stored on this machine and delete what you no longer need.",
@@ -105,6 +110,7 @@ export function SettingsPanel({
     network: null,
     web: null,
     commands: null,
+    agent: null,
     mcp: null,
     appearance: null,
     data: null,
@@ -293,6 +299,8 @@ export function SettingsPanel({
                 <WebSearchSettings draft={draft} onChange={updateDraft} />
               ) : tab === "commands" ? (
                 <CommandSettings draft={draft} onChange={updateDraft} />
+              ) : tab === "agent" ? (
+                <EconomizerSettings draft={draft} onChange={updateDraft} />
               ) : tab === "mcp" ? (
                 <McpSettings
                   text={draft.mcpText}
