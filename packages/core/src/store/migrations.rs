@@ -157,6 +157,17 @@ mod tests {
         assert_eq!(applied, MIGRATIONS.len() as i64);
         assert!(crate::store::has_table(&conn, "session_events").unwrap());
         assert!(crate::store::has_table(&conn, "archived_messages").unwrap());
+        for table in [
+            "repo_facts",
+            "fact_evidence",
+            "pruned_tools",
+            "session_prefix",
+        ] {
+            assert!(
+                crate::store::has_table(&conn, table).unwrap(),
+                "missing {table}"
+            );
+        }
         let segments: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sessions') \
@@ -193,6 +204,44 @@ mod tests {
                 )
                 .unwrap();
             assert!(exists, "missing runs.{column}");
+        }
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, latest_version());
+    }
+
+    #[test]
+    fn upgrades_a_v2_database_to_the_economizer_schema() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE schema_migrations (
+               version INTEGER PRIMARY KEY, name TEXT NOT NULL,
+               checksum TEXT NOT NULL, applied_at INTEGER NOT NULL
+             );",
+        )
+        .unwrap();
+        for migration in super::MIGRATIONS
+            .iter()
+            .filter(|migration| migration.version <= 2)
+        {
+            let tx = conn.unchecked_transaction().unwrap();
+            tx.execute_batch(migration.sql).unwrap();
+            super::record(&tx, migration, 0).unwrap();
+            tx.commit().unwrap();
+        }
+        assert!(!crate::store::has_table(&conn, "repo_facts").unwrap());
+        super::migrate(&conn).unwrap();
+        for table in [
+            "repo_facts",
+            "fact_evidence",
+            "pruned_tools",
+            "session_prefix",
+        ] {
+            assert!(
+                crate::store::has_table(&conn, table).unwrap(),
+                "missing {table}"
+            );
         }
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))

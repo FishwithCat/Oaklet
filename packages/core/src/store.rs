@@ -6,6 +6,7 @@
 //! model-only replacements while preserving the original transcript. The UI reads bounded windows;
 //! a run start reads only the post-compaction model tail.
 
+mod economizer;
 mod events;
 mod history;
 mod maintenance;
@@ -23,6 +24,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension};
 
+pub use economizer::{EconomizerStats, NewFact, PrunedTool, RepoFact, SessionPrefix, ToolUsage};
 #[cfg(test)]
 pub(crate) use events::tool_trims;
 pub(crate) use events::{checkpoint, is_checkpoint};
