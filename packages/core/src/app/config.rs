@@ -172,13 +172,32 @@ fn is_true(value: &bool) -> bool {
     *value
 }
 
+/// Where the app opens before a workspace is configured. Never the home
+/// directory: a workspace at `$HOME` makes every recursive search walk
+/// `~/Music`, `~/Library`, and the other folders macOS protects, which raises
+/// consent prompts nobody asked for.
 pub(crate) fn default_workspace() -> String {
+    usable_workspace(std::env::current_dir().ok(), home_dir())
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
-        .or_else(|| std::env::current_dir().ok())
-        .map(|path| path.to_string_lossy().into_owned())
-        .unwrap_or_default()
+}
+
+/// A launch directory only makes a useful default when it is a project folder:
+/// `/` (a Finder launch) and `$HOME` itself are not.
+fn usable_workspace(cwd: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    let cwd = cwd?;
+    if cwd.parent().is_none()
+        || home.is_some_and(|home| crate::shared::paths::same_workspace(&home, &cwd))
+    {
+        return None;
+    }
+    Some(cwd)
 }
 
 impl Default for AppConfig {
@@ -479,6 +498,26 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn default_workspace_never_falls_back_to_home_or_the_filesystem_root() {
+        let home = PathBuf::from("/Users/me");
+        let project = home.join("Workspace/app");
+
+        assert_eq!(usable_workspace(None, Some(home.clone())), None);
+        assert_eq!(
+            usable_workspace(Some(home.clone()), Some(home.clone())),
+            None
+        );
+        assert_eq!(
+            usable_workspace(Some(PathBuf::from("/")), Some(home.clone())),
+            None
+        );
+        assert_eq!(
+            usable_workspace(Some(project.clone()), Some(home)),
+            Some(project)
+        );
     }
 
     #[test]

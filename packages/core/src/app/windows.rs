@@ -100,6 +100,9 @@ pub(crate) fn workspace_for_window(state: &AppState, label: &str) -> Result<Path
         && let Some(workspace) = windows.workspace(label)
     {
         let workspace = workspace.clone();
+        if workspace.as_os_str().is_empty() {
+            return Err("Choose a workspace to start.".into());
+        }
         if !workspace.is_dir() {
             return Err(format!(
                 "Workspace is unavailable: {}",

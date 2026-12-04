@@ -364,7 +364,7 @@ function App() {
         <p>{workspaceError || "Opening workspace..."}</p>
         {workspaceError && (
           <button type="button" onClick={chooseWorkspace} disabled={browsingWorkspace}>
-            Open another workspace
+            Choose a workspace
           </button>
         )}
       </div>
