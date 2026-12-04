@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run one Oaklet build against the refactor fixtures in offline containers."""
+"""Run Oaklet refactor benchmarks in offline containers."""
 
 from __future__ import annotations
 
@@ -19,7 +19,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-import scenarios as public_suite
+import real_suite
+import scenarios as regression_suite
 
 BENCH = Path(__file__).resolve().parent
 ROOT = BENCH.parents[1]
@@ -33,8 +34,6 @@ class InfrastructureError(RuntimeError):
 
 
 def load_suite(path):
-    if path is None:
-        return public_suite
     spec = importlib.util.spec_from_file_location("oaklet_bench_suite", path / "scenarios.py")
     suite = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(suite)
@@ -194,7 +193,9 @@ def container(image: str, work: Path, command: list[str], *, writable=False, sem
         docker("rm", "--force", container_id)
 
 
-def candidate_changes(before: dict, after: dict, work: Path, fixture: dict) -> list[str]:
+def candidate_changes(
+    before: dict, after: dict, work: Path, fixture: dict, source_paths: list[str] | None = None
+) -> list[str]:
     crate_roots = {Path(name).parent for name in before if Path(name).name == "Cargo.toml"}
     test_dirs = {root / "tests" for root in crate_roots}
     paths = []
@@ -210,6 +211,8 @@ def candidate_changes(before: dict, after: dict, work: Path, fixture: dict) -> l
             continue
         elif path.suffix != ".rs" or not any((crate / "src") in path.parents for crate in crate_roots):
             raise ValueError(f"change outside fixture Rust source: {name}")
+        elif source_paths is not None and name not in source_paths:
+            raise ValueError(f"change outside scenario source paths: {name}")
         paths.append(name)
     return paths
 
@@ -273,7 +276,9 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
     verification_args = fixture["cargo"]
     if (
         not semantic_tool
-        or verification_args not in (["test"], ["test", "--workspace"], ["check"], ["check", "--workspace"])
+        or verification_args not in (
+            ["test"], ["test", "--workspace"], ["test", "--locked"], ["check"], ["check", "--workspace"]
+        )
         or not re.search(
             rf"(?:^|[.\n])\s*Run `cargo {re.escape(' '.join(verification_args))}`(?: when you are done)?(?:[.\n]|$)",
             scenario["prompt"],
@@ -325,7 +330,7 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
     changes = []
     if infrastructure_error is None and not agent_error:
         try:
-            changes = candidate_changes(before, snapshot(work), work, fixture)
+            changes = candidate_changes(before, snapshot(work), work, fixture, scenario.get("sourcePaths"))
             grading = stage / "grade"
             prepare_grading(scenario, suite, fixture, work, grading, changes)
             cargo_ok, cargo_tail = grade(fixture, grading, image, args.timeout)
@@ -461,47 +466,12 @@ def write_report(out: Path, meta: dict, reports: list[dict]) -> None:
     print(f"report: {out / 'summary.md'}")
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scenario", action="append", default=[], help="scenario id; repeatable")
-    parser.add_argument("--all", action="store_true", help="run every scenario (default)")
-    parser.add_argument("--config", type=Path, default=platform_config())
-    parser.add_argument("--out", type=Path)
-    parser.add_argument("--max-steps", type=int, default=40)
-    parser.add_argument("--timeout", type=int, default=900, help="seconds per agent run")
-    parser.add_argument("--no-offline", action="store_true", help="allow Cargo network access during --self-check")
-    parser.add_argument("--suite", type=Path, help="trusted private suite directory containing scenarios.py")
-    parser.add_argument("--image", help="reuse a local benchmark image built for this checkout")
-    parser.add_argument("--keep", action="store_true", help="keep each scenario workspace")
-    parser.add_argument(
-        "--lsp",
-        action="store_true",
-        help="give supported refactor tasks an operation-specific semantic tool",
-    )
-    parser.add_argument("--list", action="store_true")
-    parser.add_argument("--self-check", action="store_true", help="verify fixture and checks only")
-    args = parser.parse_args()
-    suite = load_suite(args.suite)
-
-    if args.list:
-        for scenario in suite.SCENARIOS:
-            print(f"{scenario['id']:24} {scenario['op']:16} {scenario['trap']}")
-        return 0
-    if args.self_check:
-        return self_check(suite, not args.no_offline)
-    if args.no_offline:
-        parser.error("--no-offline requires --self-check; benchmark containers run offline")
-
-    selected = [suite.by_id(name) for name in args.scenario] if args.scenario else suite.SCENARIOS
+def run_benchmark(suite, selected, label, args) -> int:
     config = load_config(args.config)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     out = (args.out or (ROOT / ".data" / "bench" / stamp)).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    try:
-        image = build_image(args.image)
-    except (InfrastructureError, OSError, ValueError, subprocess.TimeoutExpired) as error:
-        print(f"benchmark infrastructure: {error}", file=sys.stderr)
-        return 2
+    image = build_image(args.image)
 
     meta = {
         "version": re.search(
@@ -510,12 +480,14 @@ def main() -> int:
         "commit": git("rev-parse", "--short", "HEAD"),
         "dirty": bool(git("status", "--porcelain")),
         "model": config["model"],
-        "suite": "private" if args.suite else "public",
+        "suite": label,
         "image": image,
         "lsp": args.lsp,
         "lspPolicy": "operation-scoped" if args.lsp else "off",
         "started": stamp,
     }
+    if label == real_suite.PACKAGE:
+        meta["fixtureSha256"] = real_suite.SHA256
     reports = []
     for index, scenario in enumerate(selected, 1):
         print(f"[{index}/{len(selected)}] {scenario['id']} ...", flush=True)
@@ -531,6 +503,59 @@ def main() -> int:
     if any(report["infrastructureError"] for report in reports):
         return 2
     return 0 if all(report["pass"] for report in reports) else 1
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scenario", action="append", default=[], help="scenario id; repeatable")
+    parser.add_argument("--all", action="store_true", help="run every scenario (default)")
+    parser.add_argument("--config", type=Path, default=platform_config())
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--max-steps", type=int, default=40)
+    parser.add_argument("--timeout", type=int, default=900, help="seconds per agent run")
+    parser.add_argument("--no-offline", action="store_true", help="allow Cargo network access during --self-check")
+    suites = parser.add_mutually_exclusive_group()
+    suites.add_argument("--suite", type=Path, help="trusted private suite directory containing scenarios.py")
+    suites.add_argument("--regression", action="store_true", help="use the bundled small fixtures")
+    parser.add_argument("--image", help="reuse a local benchmark image built for this checkout")
+    parser.add_argument("--keep", action="store_true", help="keep each scenario workspace")
+    parser.add_argument("--lsp", action="store_true", help="give supported tasks an operation-specific semantic tool")
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--self-check", action="store_true", help="verify fixture and checks only")
+    args = parser.parse_args()
+    if args.no_offline and not args.self_check:
+        parser.error("--no-offline requires --self-check; benchmark containers run offline")
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="oaklet-bench-suite-") as directory:
+            real_path = Path(directory) / real_suite.PACKAGE
+            legacy_ids = {scenario["id"] for scenario in regression_suite.SCENARIOS}
+            if args.suite:
+                suite, label = load_suite(args.suite), "private"
+            elif args.regression or (args.scenario and legacy_ids.issuperset(args.scenario)):
+                suite, label = regression_suite, "regression"
+            else:
+                suite, label = real_suite.suite_at(real_path), real_suite.PACKAGE
+            if args.list:
+                for scenario in suite.SCENARIOS:
+                    print(f"{scenario['id']:29} {scenario['op']:16} {scenario['trap']}")
+                return 0
+
+            selected = suite.SCENARIOS
+            if args.scenario:
+                try:
+                    selected = [suite.by_id(name) for name in dict.fromkeys(args.scenario)]
+                except KeyError as error:
+                    parser.error(f"unknown scenario for {label}: {error.args[0]}")
+            if label == real_suite.PACKAGE:
+                real_suite.prepare_fixture(real_path, ROOT / ".data" / "bench" / "fixtures")
+                snapshot(real_path)
+            if args.self_check:
+                return self_check(suite, not args.no_offline)
+            return run_benchmark(suite, selected, label, args)
+    except (InfrastructureError, OSError, ValueError, subprocess.TimeoutExpired) as error:
+        print(f"benchmark infrastructure: {error}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

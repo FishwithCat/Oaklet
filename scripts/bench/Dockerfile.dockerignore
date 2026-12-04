@@ -8,5 +8,6 @@
 !packages/core/migrations
 !packages/core/src
 !scripts/bench/fixtures/hard-lab
+!scripts/bench/real_suite.py
 **/target
 **/.DS_Store

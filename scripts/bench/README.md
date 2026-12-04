@@ -1,14 +1,22 @@
-# Refactor baseline
+# Refactor benchmark
 
-A fixed suite of refactoring tasks for one Oaklet build. Run it on each version
-and compare `summary.json` yourself; the suite does not run A/B arms and does
-not compute significance.
+The default suite runs against the published `regex-syntax 0.8.11` crate. The
+source archive has 34 Rust files and roughly 58,500 lines, including Unicode
+tables. The runner verifies its SHA-256 and preserves the upstream lockfile.
+Fixture preparation enables Cargo integration test discovery so the grader can
+add a hidden test for each task.
 
-The design follows the Rider evaluation's useful part: every task has a defined
-target, a defined result, and a trap that plain text search gets wrong. The
-fixture is hermetic, so a run costs one model conversation and a `cargo test`.
+| id | operation | preserved behavior |
+| --- | --- | --- |
+| `regex-rename-unicode-range` | rename a type across four modules | the debug label and byte range type |
+| `regex-reorder-printer-args` | reorder the HIR printer's arguments | HIR display, AST printer argument order, and round trips |
+| `regex-extract-unicode-bytes` | extract symbolic-name buffer preparation to a sibling function | checked UTF-8 conversion and Unicode property aliases |
 
-## Scenarios
+## Small regression fixtures
+
+Use `--regression` to run the original suite. Its scenarios exercise targeted
+refactoring edge cases with short builds. Selecting an existing ID with
+`--scenario` also selects the regression suite.
 
 | id | operation | trap |
 | --- | --- | --- |
@@ -65,16 +73,20 @@ and a prompt that mentioned the turn budget.
 ## Running
 
 From the Oaklet checkout, run this with Python 3.10+ and a local Docker daemon
-running Linux containers:
+running Linux containers.
 
 ```sh
 python3 scripts/bench/run.py --all
+python3 scripts/bench/run.py --regression --all
 ```
 
 Docker builds and loads the benchmark image from this checkout and reuses its
 build cache. The first build downloads the Rust toolchain and dependencies.
 The host runs Python. Docker provides Cargo, rust-analyzer, and the native build
-dependencies. `--image TAG` optionally reuses an existing trusted image.
+dependencies. The host prepares the pinned source from Cargo's archive cache
+or downloads it from crates.io to `.data/bench/fixtures/`. `--image TAG` reuses a
+trusted local image. Use an image built with the current Dockerfile for the
+default suite's locked dependencies.
 
 The runner reads the Oaklet desktop configuration when available. On another
 machine, pass `--config /path/to/config.json` or set `OAKLET_BENCH_BASE_URL`,
@@ -83,12 +95,14 @@ uses `baseUrl`, `apiKey`, and `model`. The host Python probe owns the API key,
 model connection, and transcript.
 
 ```sh
-# list scenarios, then run a named case with the image's rust-analyzer
+# list the default scenarios and run a named case with semantic tools
 python3 scripts/bench/run.py --list
-python3 scripts/bench/run.py --scenario hard-rename-node --lsp
+python3 scripts/bench/run.py --scenario regex-rename-unicode-range --lsp
+python3 scripts/bench/run.py --regression --list
 
 # check fixtures and grading rules with host Cargo
-python3 scripts/bench/run.py --self-check
+python3 scripts/bench/run.py --self-check --no-offline
+python3 scripts/bench/run.py --regression --self-check
 
 # run the Docker integration test with a scripted model and no real API key
 OAKLET_BENCH_TEST_DOCKER=1 python3 scripts/bench/test_isolation.py
@@ -151,13 +165,14 @@ with additional dependencies need a benchmark image with those dependencies cach
 A scenario passes when the agent ran, Cargo tests pass, and the scenario check
 finds the expected semantic result. Candidate changes are limited to Rust source
 in the fixture's crates, with Cargo manifests and build configuration fixed.
+The real scenarios declare the source files involved in each refactor.
 The behavior tests use only stable wrappers and constructors, so the agent can
 change internals without touching the frozen contract. The agent can append to a
 behavior test or add a Rust integration test at a crate's tests directory for
 local verification. The grading copy uses the original tests and any hidden
 tests supplied by the suite.
 
-## Adding a scenario
+## Adding a regression scenario
 
 1. Add the symbol and trap to `fixtures/refactor-lab/src/`.
 2. Keep `tests/behavior.rs` stable: call a constructor or wrapper whose name
@@ -169,10 +184,7 @@ tests supplied by the suite.
 
 - The probe bypasses the Tauri run loop, compaction, approvals, MCP servers,
   and Skills. It measures the built-in toolset, not a full product session.
-- One model, one sample per scenario. This is a regression baseline; use several
-  runs or more scenarios before drawing a performance conclusion.
-- The three wide scenarios are still small enough for a careful reader. They
-  raise the cost of reading every site; they are not a substitute for a
-  multi-hundred-reference real repository.
+- A run samples each scenario once with one model. Provider load and prompt
+  cache state can vary. Repeat runs before drawing a performance conclusion.
 - The checks are structural and specific to this fixture. They are not a
   general refactoring oracle; `cargo test` is the behavioral oracle.

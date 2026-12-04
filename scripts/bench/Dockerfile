@@ -21,6 +21,9 @@ RUN TAURI_CONFIG='{"bundle":{"externalBin":null,"resources":null}}' \
 FROM toolchain AS fixture-deps
 COPY scripts/bench/fixtures/hard-lab /fixture
 RUN cargo fetch --locked --manifest-path /fixture/Cargo.toml
+COPY scripts/bench/real_suite.py /real_suite.py
+RUN python3 /real_suite.py /fixture-regex /tmp/archives \
+    && cargo fetch --locked --manifest-path /fixture-regex/Cargo.toml
 
 FROM toolchain
 COPY --from=worker-build /tool-worker /usr/local/bin/oaklet-bench-worker

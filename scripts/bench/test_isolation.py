@@ -289,6 +289,13 @@ class CandidateTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unsupported workspace entry"):
                 run.snapshot(work)
 
+    def test_real_scenario_rejects_changes_outside_its_source_paths(self):
+        fixture = scenarios.FIXTURES["lab"]
+        before = {"Cargo.toml": "manifest", "src/lib.rs": "original"}
+        after = {**before, "src/lib.rs": "changed"}
+        with self.assertRaisesRegex(ValueError, "change outside scenario source paths"):
+            run.candidate_changes(before, after, fixture["path"], fixture, ["src/api.rs"])
+
     def test_hidden_tests_are_added_only_to_the_grading_copy(self):
         scenario = scenarios.by_id("hard-wire-compat")
         fixture = scenarios.fixture_of(scenario)
