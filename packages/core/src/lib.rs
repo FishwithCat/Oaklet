@@ -2,6 +2,7 @@ mod agent;
 mod app;
 mod chat;
 mod compaction;
+mod economizer;
 mod shared;
 mod store;
 mod terminal;
@@ -9,7 +10,7 @@ mod tools;
 mod workspace;
 
 pub use agent::approval::PendingApproval;
-pub use app::config::{AppConfig, McpServerConfig, McpTransport};
+pub use app::config::{AppConfig, EconomizerConfig, McpServerConfig, McpTransport, ToolPruneMode};
 pub use app::windows::WindowRegistry;
 pub use app::{AppState, SharedState};
 pub use terminal::TerminalSession;
@@ -37,6 +38,11 @@ pub fn run() {
             app::update::install_update,
             app::storage::storage_usage,
             app::storage::storage_purge,
+            app::economizer::economizer_status,
+            app::economizer::economizer_apply_tools,
+            app::economizer::economizer_restore_tools,
+            app::economizer::economizer_forget_fact,
+            app::economizer::economizer_refresh_prefix,
             chat::commands::session_create,
             chat::commands::session_list,
             chat::commands::session_get,

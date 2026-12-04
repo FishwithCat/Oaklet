@@ -18,6 +18,43 @@ pub enum ProxyMode {
     Direct,
 }
 
+/// How aggressively the economizer may prune unused tools.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolPruneMode {
+    /// Never hide tools automatically or propose candidates.
+    Off,
+    /// Offer candidates in Settings; the user applies them explicitly.
+    #[default]
+    Propose,
+}
+
+/// The three TokenEconomizer strategies and their cold-boundary switches.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EconomizerConfig {
+    /// Result-aware loop guard, default on.
+    #[serde(default = "default_true")]
+    pub loop_guard: bool,
+    /// Tool pruning mode. The first release supports off and propose only.
+    #[serde(default)]
+    pub tool_prune: ToolPruneMode,
+    /// LLM-free command-form facts, default off until a workspace proves the
+    /// same environment error repeats across sessions.
+    #[serde(default)]
+    pub micro_skills: bool,
+}
+
+impl Default for EconomizerConfig {
+    fn default() -> Self {
+        Self {
+            loop_guard: true,
+            tool_prune: ToolPruneMode::Propose,
+            micro_skills: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
@@ -55,6 +92,9 @@ pub struct AppConfig {
     pub keep_worktrees_on_archive: bool,
     #[serde(default, deserialize_with = "deserialize_mcp_servers")]
     pub mcp_servers: BTreeMap<String, McpServerConfig>,
+    /// TokenEconomizer behavior, nested so the three switches stay together.
+    #[serde(default)]
+    pub economizer: EconomizerConfig,
     /// Last opened workspace. Each window's active workspace lives in
     /// `WindowRegistry`; this value only chooses what the next launch opens.
     #[serde(default = "default_workspace")]
@@ -216,6 +256,7 @@ impl Default for AppConfig {
             allow_all_commands: true,
             keep_worktrees_on_archive: false,
             mcp_servers: BTreeMap::new(),
+            economizer: EconomizerConfig::default(),
             workspace: default_workspace(),
         }
     }
@@ -645,6 +686,30 @@ mod tests {
         let value = serde_json::to_value(config).unwrap();
         assert_eq!(value["mcpServers"]["remote"]["type"], "streamableHttp");
         assert!(value["mcpServers"]["remote"].get("enabled").is_none());
+    }
+
+    #[test]
+    fn economizer_defaults_are_on_propose_and_off() {
+        let config: AppConfig = serde_json::from_str(r#"{"model":"m"}"#).unwrap();
+        assert!(config.economizer.loop_guard);
+        assert_eq!(config.economizer.tool_prune, ToolPruneMode::Propose);
+        assert!(!config.economizer.micro_skills);
+    }
+
+    #[test]
+    fn economizer_switches_round_trip_in_camel_case() {
+        let config = AppConfig {
+            economizer: EconomizerConfig {
+                loop_guard: false,
+                tool_prune: ToolPruneMode::Off,
+                micro_skills: true,
+            },
+            ..AppConfig::default()
+        };
+        let value = serde_json::to_value(&config).unwrap();
+        assert_eq!(value["economizer"]["loopGuard"], false);
+        assert_eq!(value["economizer"]["toolPrune"], "off");
+        assert_eq!(value["economizer"]["microSkills"], true);
     }
 
     #[test]

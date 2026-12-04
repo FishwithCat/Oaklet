@@ -1,5 +1,6 @@
 pub(crate) mod config;
 pub(crate) mod connection;
+pub(crate) mod economizer;
 pub(crate) mod shutdown;
 pub(crate) mod storage;
 pub(crate) mod update;
@@ -126,6 +127,14 @@ pub(crate) fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         ids: AtomicU64::new(0),
     });
     app.manage(state.clone());
+    let initial_workspace = state
+        .config
+        .lock()
+        .map(|config| PathBuf::from(&config.workspace))
+        .unwrap_or_default();
+    if initial_workspace.is_dir() {
+        economizer::learn_workspace(&state, &initial_workspace);
+    }
     // A settled background job reports to the session that started it;
     // the write and the possible new run must not block the job task.
     let notice_app = app.handle().clone();

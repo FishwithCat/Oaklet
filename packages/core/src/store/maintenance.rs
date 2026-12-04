@@ -89,6 +89,38 @@ impl Store {
             params![workspace],
         )
         .map_err(|error| format!("Could not delete the saved history: {error}"))?;
+        // Facts and tool deny lists are derived from the deleted history. Keep
+        // them while any checkout of the same Git repository still has sessions.
+        match workspace {
+            Some(workspace) => {
+                let repo = crate::economizer::repo::repo_key(std::path::Path::new(workspace));
+                let mut statement = conn
+                    .prepare("SELECT DISTINCT workspace FROM sessions")
+                    .map_err(|error| format!("Could not read remaining workspaces: {error}"))?;
+                let rows = statement
+                    .query_map([], |row| row.get::<_, String>(0))
+                    .map_err(|error| format!("Could not read remaining workspaces: {error}"))?;
+                let mut still_used = false;
+                for remaining in rows {
+                    let remaining = remaining
+                        .map_err(|error| format!("Could not read remaining workspaces: {error}"))?;
+                    if crate::economizer::repo::repo_key(std::path::Path::new(&remaining)) == repo {
+                        still_used = true;
+                        break;
+                    }
+                }
+                if !still_used {
+                    conn.execute("DELETE FROM repo_facts WHERE workspace = ?1", [&repo])
+                        .map_err(|error| format!("Could not delete learned facts: {error}"))?;
+                    conn.execute("DELETE FROM pruned_tools WHERE workspace = ?1", [&repo])
+                        .map_err(|error| format!("Could not delete tool policies: {error}"))?;
+                }
+            }
+            None => {
+                conn.execute_batch("DELETE FROM repo_facts; DELETE FROM pruned_tools;")
+                    .map_err(|error| format!("Could not delete learned facts: {error}"))?;
+            }
+        }
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;")
             .map_err(|error| format!("Could not reclaim the database file: {error}"))?;
         Ok(ids)

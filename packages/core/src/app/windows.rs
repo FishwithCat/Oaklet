@@ -239,6 +239,7 @@ fn open_workspace_window(
         return Err("Oaklet is quitting.".into());
     }
     state.jobs.open_workspace(&workspace);
+    crate::app::economizer::learn_workspace(state, &workspace);
     let existing = state
         .windows
         .lock()
