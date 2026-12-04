@@ -2,17 +2,21 @@ import http.server
 import io
 import json
 import os
+import ssl
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.error import URLError
 
 import probe
+import real_suite
 import run
 import scenarios
 
@@ -200,6 +204,7 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual([request["turn"] for request in requests], [1, 2, 3])
         self.assertEqual([request["toolCount"] for request in requests], [2, 0, 0])
         self.assertEqual([request["promptTokens"] for request in requests], [7, 0, 4])
+        self.assertEqual([request["usageReported"] for request in requests], [True, False, True])
         self.assertEqual([request["completionTokens"] for request in requests], [2, 0, 1])
         self.assertEqual(result["usage"]["total"], 14)
         check = result["steps"][1]
@@ -264,6 +269,67 @@ class ProbeTests(unittest.TestCase):
 
 
 class CandidateTests(unittest.TestCase):
+    def test_transport_error_preserves_requests_and_completed_tool_calls(self):
+        suite = real_suite.suite_at(scenarios.FIXTURES["lab"]["path"])
+        scenario = suite.by_id("regex-rename-unicode-range")
+        names = ("code_rename", "read_file", "apply_patch", "run_command")
+        ready = {"system": "", "semanticTool": "code_rename",
+                 "tools": [{"function": {"name": name}} for name in names]}
+        worker = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
+            probe.FRAME + json.dumps(ready).encode() + b"\n"
+            + probe.FRAME + b'{"ok":true,"output":"source"}\n'
+        ))
+        responses = [
+            {"choices": [{"message": {"tool_calls": [
+                {"id": "read", "function": {"name": "read_file", "arguments": "{}"}},
+            ]}}], "usage": {"prompt_tokens": 10, "completion_tokens": 5}},
+            URLError(ssl.SSLEOFError(8, "unexpected EOF")),
+        ]
+
+        def run_probe(command, **_kwargs):
+            spec = json.loads(Path(command[-1]).read_text())
+            result = probe.converse(spec, "", worker)
+            Path(spec["out"]).write_text(json.dumps(result))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(run, "container", return_value=nullcontext("worker")),
+            patch.object(run.subprocess, "run", side_effect=run_probe),
+            patch.object(probe, "post_turn", side_effect=responses),
+            patch.object(run, "grade") as grade,
+        ):
+            out = Path(directory) / "out"
+            result = run.run_scenario(
+                scenario, suite, {"api_key": "", "base_url": "", "model": "scripted"}, out,
+                SimpleNamespace(max_steps=5, timeout=900), "test-image", Path(directory) / "work", lsp=True,
+            )
+            trace_path = out / "results" / f"{scenario['id']}.json"
+            trace = json.loads(trace_path.read_text())
+        grade.assert_not_called()
+        self.assertIn("unexpected EOF", result["infrastructureError"])
+        self.assertIsNone(result["agentError"])
+        self.assertEqual(result["transportError"]["type"], "SSLEOFError")
+        self.assertEqual(result["modelTurns"], 2)
+        self.assertEqual(result["tokens"], 15)
+        self.assertEqual(result["semanticOutcome"], "not called")
+        self.assertEqual(result["modelMs"], sum(request["ms"] for request in trace["modelRequests"]))
+        self.assertEqual(len(trace["steps"]), 1)
+        self.assertEqual(trace["modelRequests"][1]["transportError"], result["transportError"])
+        self.assertEqual([json.loads(line)["name"] for line in worker.stdin.getvalue().splitlines()], ["read_file"])
+
+    def test_semantic_outcome_distinguishes_dispatch_from_an_applied_edit(self):
+        tool = "code_extract_function"
+        rejected = {"tool": tool, "dispatched": False, "ok": False, "changed": False}
+        failed = {**rejected, "dispatched": True}
+        unchanged = {**failed, "ok": True}
+        applied = {**unchanged, "changed": True}
+        self.assertIsNone(run.semantic_edit_outcome(None, [], True))
+        self.assertEqual(run.semantic_edit_outcome(tool, [rejected], True), "not called")
+        self.assertEqual(run.semantic_edit_outcome(tool, [failed], True), "fallback")
+        self.assertEqual(run.semantic_edit_outcome(tool, [unchanged], False), "no edit")
+        self.assertEqual(run.semantic_edit_outcome(tool, [failed, applied], False), "applied")
+
     def test_copies_source_edits_and_rejects_build_changes_and_links(self):
         fixture = scenarios.FIXTURES["lab"]
         with tempfile.TemporaryDirectory() as directory:
@@ -325,7 +391,7 @@ class RepeatTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             args = SimpleNamespace(
                 config=None, image="test-image", out=Path(directory), lsp=False,
-                compare_lsp=True, repeat=2, max_steps=40, timeout=900,
+                compare_lsp=True, repeat=3, max_steps=40, timeout=900,
             )
             modes = []
 
@@ -333,12 +399,15 @@ class RepeatTests(unittest.TestCase):
                 modes.append(lsp)
                 out.mkdir(parents=True)
                 (out / "trace.json").write_text("{}")
+                infrastructure_error = "TLS EOF" if len(modes) == 1 else None
+                tokens = None if len(modes) in (1, 3) else len(modes)
                 return {
-                    "id": scenario["id"], "trap": scenario["trap"], "gradingPass": True,
+                    "id": scenario["id"], "trap": scenario["trap"], "gradingPass": infrastructure_error is None,
                     "pass": lsp, "cargoOk": True, "stepLimitReached": not lsp, "maxSteps": 40,
-                    "infrastructureError": None, "agentError": None, "checkFailures": [],
+                    "infrastructureError": infrastructure_error, "agentError": None, "checkFailures": [],
+                    "semanticOutcome": "applied" if lsp else None, "transportError": None,
                     "cargoTail": "", "changed": ["core/src/ticket.rs"], "final": "",
-                    "seconds": float(len(modes)), "tokens": len(modes), "toolCalls": 1,
+                    "seconds": float(len(modes)), "tokens": tokens, "toolCalls": 1,
                     "modelTurns": 1, "modelMs": 1, "toolMs": 2, "lspStartupMs": 0, "gradingMs": 3,
                 }
 
@@ -348,17 +417,24 @@ class RepeatTests(unittest.TestCase):
                 patch.object(run, "run_scenario", side_effect=run_attempt),
                 patch("sys.stdout", new_callable=io.StringIO),
             ):
-                self.assertEqual(run.run_benchmark(scenarios, [scenario], "regression", args), 1)
-            self.assertEqual(modes, [False, True, True, False])
+                self.assertEqual(run.run_benchmark(scenarios, [scenario], "regression", args), 2)
+            self.assertEqual(modes, [False, True, True, False, False, True])
             report = json.loads((args.out / "summary.json").read_text())
             paths = {item["runDir"] for item in report["scenarios"]}
-            self.assertEqual(len(paths), 4)
+            self.assertEqual(len(paths), 6)
             self.assertTrue(all((args.out / path / "trace.json").is_file() for path in paths))
+            self.assertEqual([pair["complete"] for pair in report["pairs"]], [False, True, True])
+            self.assertEqual([pair["tokensComparable"] for pair in report["pairs"]], [False, False, True])
             text, lsp = report["aggregates"]
             self.assertEqual((text["patchPasses"], text["taskPasses"]), (2, 0))
-            self.assertEqual((lsp["patchPasses"], lsp["taskPasses"]), (2, 2))
-            self.assertEqual(text["secondsRange"], [1.0, 4.0])
-            self.assertEqual(text["median"]["seconds"], 2.5)
+            self.assertEqual((lsp["patchPasses"], lsp["taskPasses"]), (3, 3))
+            self.assertEqual(text["secondsRange"], [4.0, 5.0])
+            self.assertEqual(lsp["secondsRange"], [3.0, 6.0])
+            self.assertEqual(text["median"]["seconds"], 4.5)
+            self.assertEqual((text["median"]["tokens"], lsp["median"]["tokens"]), (5, 6))
+            markdown = (args.out / "summary.md").read_text()
+            self.assertIn("Complete pairs for timing and phase metrics: 2/3", markdown)
+            self.assertIn("| wide-rename | 1 | infrastructure error | scored |", markdown)
 
 
 @unittest.skipUnless(os.environ.get("OAKLET_BENCH_TEST_DOCKER"), "requires a local Docker daemon")

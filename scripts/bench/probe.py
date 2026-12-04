@@ -5,8 +5,9 @@ import os
 import subprocess
 import sys
 import time
+from http.client import HTTPException
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 FRAME = b"OAKLET_BENCH "
@@ -79,12 +80,15 @@ def run(spec, api_key):
     with subprocess.Popen(command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
         try:
             result = converse(spec, api_key, worker)
-            send(worker, {"stop": True})
-            worker.stdin.close()
-            while worker.stdout.read(65536):
-                pass
-            if status := worker.wait():
-                raise ValueError(f"benchmark worker exited with status {status}")
+            try:
+                send(worker, {"stop": True})
+                worker.stdin.close()
+                while worker.stdout.read(65536):
+                    pass
+                if status := worker.wait():
+                    result["workerError"] = f"benchmark worker exited with status {status}"
+            except OSError as error:
+                result["workerError"] = str(error)
             return result
         finally:
             if worker.poll() is None:
@@ -174,12 +178,22 @@ def converse(spec, api_key, worker):
         except HTTPError as failure:
             request["httpStatus"] = failure.code
             with failure:
-                error = f"HTTP {failure.code}: {failure.read(2000).decode('utf-8', errors='replace')}"
+                try:
+                    detail = failure.read(2000).decode("utf-8", errors="replace")
+                except (OSError, HTTPException) as read_error:
+                    detail = str(read_error)
+            error = f"HTTP {failure.code}: {detail}"
+            break
+        except (OSError, HTTPException) as failure:
+            reason = failure.reason if isinstance(failure, URLError) else failure
+            error = str(failure) or type(reason).__name__
+            request["transportError"] = {"type": type(reason).__name__, "message": str(reason)}
             break
         finally:
             request["ms"] = int((time.monotonic() - request_started) * 1000)
             model_requests.append(request)
         usage = response.get("usage") or {}
+        request["usageReported"] = usage.get("prompt_tokens") is not None and usage.get("completion_tokens") is not None
         request["promptTokens"] = usage.get("prompt_tokens") or 0
         request["completionTokens"] = usage.get("completion_tokens") or 0
         prompt_tokens += request["promptTokens"]
@@ -210,6 +224,7 @@ def converse(spec, api_key, worker):
             call_started = time.monotonic()
             timings = {}
             changed = False
+            dispatched = False
             if instruction and name not in offered:
                 choices = ", ".join(sorted(offered))
                 next_step = f"Choose from {choices}." if choices else "Reply with the result."
@@ -220,6 +235,7 @@ def converse(spec, api_key, worker):
                 except json.JSONDecodeError as failure:
                     ok, output = False, f"Invalid tool arguments: {failure}"
                 else:
+                    dispatched = True
                     ok, output, changed = execute(worker, name, call_id, args, timings=timings)
             if name == semantic_tool:
                 evidence.append({"tool": name, "arguments": raw, "ok": ok, "output": output})
@@ -229,6 +245,7 @@ def converse(spec, api_key, worker):
             if name == "explore_context" and ok:
                 lookup_turn = turns
             steps.append({"step": turns - 1, "tool": name, "args": raw, "ok": ok,
+                          "dispatched": dispatched, "changed": changed,
                           "ms": int((time.monotonic() - call_started) * 1000),
                           "outputChars": len(output), "outputHead": output[:600], **timings})
             messages.append({"role": "tool", "tool_call_id": call_id, "content": output})

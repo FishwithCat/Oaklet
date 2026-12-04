@@ -165,17 +165,24 @@ with additional dependencies need a benchmark image with those dependencies cach
   and per-scenario and mode aggregates with patch and task pass counts, agent
   time ranges, and medians;
 - `results/<id>.json` — the raw agent trace with per-request elapsed time,
-  offered tool count, and token usage in `modelRequests`, and individual tool
-  timings in `steps`;
+  offered tool count, reported token usage, and transport errors in
+  `modelRequests`, and individual tool timings in `steps`. A transport error
+  preserves the recorded requests and tool calls from that attempt;
 - `specs/<id>.json` — the prompt, model settings, and worker container ID;
 - `work/<id>/` — the validated candidate edits when using `--keep`.
 
 Repeated and paired runs put these traces, specs, and kept workspaces under
 `runs/<id>/<attempt>/<mode>/`. Infrastructure errors have their own count and
-are excluded from the pass-rate denominators and medians. Model and tool times
-come from the probe trace. LSP startup, including the initial indexing wait, is
-also reported inside tool time. Independent grading time covers candidate
-validation, staging, Cargo tests and structural checks.
+are excluded from the pass-rate denominators. Paired timing medians use
+attempts where both modes have timing data and neither had an infrastructure
+error. Token medians also require usage from both modes. Reports list incomplete
+pairs and the sample counts for each median.
+
+The semantic edit column records whether the scoped tool applied an edit,
+was never dispatched, made no edit, or was followed by a fallback that passed
+grading. Model and tool times come from the probe trace. LSP startup, including
+the initial indexing wait, is part of tool time. Independent grading time covers
+candidate validation, staging, Cargo tests and structural checks.
 
 A patch passes when Cargo tests and the scenario's structural checks pass. A
 task pass also requires a completed agent run within the turn budget. Candidate

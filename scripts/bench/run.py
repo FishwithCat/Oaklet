@@ -326,6 +326,14 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
     seconds = round(time.monotonic() - started, 1)
     agent_error = result.get("error")
     requests = result.get("modelRequests", [])
+    transport_error = next(
+        (request["transportError"] for request in requests if "transportError" in request), None
+    )
+    if transport_error:
+        infrastructure_error = agent_error or transport_error["message"] or transport_error["type"]
+        agent_error = None
+    if result.get("workerError") and not infrastructure_error:
+        infrastructure_error = result["workerError"]
     if any(
         status in (401, 403, 408, 429) or status >= 500
         for request in requests if (status := request.get("httpStatus")) is not None
@@ -358,10 +366,16 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
     steps = result.get("steps", [])
     startup = [step["lspStartupMs"] for step in steps if "lspStartupMs" in step]
     grading_pass = cargo_ok and not failures and infrastructure_error is None
+    semantic_outcome = semantic_edit_outcome(semantic_tool, steps, grading_pass and bool(changes))
+    responses = [request for request in requests if "httpStatus" not in request and "transportError" not in request]
+    tokens = result.get("usage", {}).get("total")
+    if not responses or not all(request.get("usageReported") for request in responses):
+        tokens = None
     report = {
         "id": scenario_id,
         "op": scenario["op"],
         "semanticTool": semantic_tool,
+        "semanticOutcome": semantic_outcome,
         "trap": scenario["trap"],
         "pass": bool(
             grading_pass
@@ -377,6 +391,7 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
         "cargoTail": cargo_tail if not cargo_ok else "",
         "agentError": agent_error,
         "infrastructureError": infrastructure_error,
+        "transportError": transport_error,
         "stepLimitReached": result.get("stepLimitReached", False),
         "invalidFinalReply": result.get("invalidFinalReply", False),
         "seconds": seconds,
@@ -385,14 +400,25 @@ def run_scenario(scenario: dict, suite, config: dict, out: Path, args, image: st
         "toolMs": sum(step["ms"] for step in steps) if "steps" in result else None,
         "lspStartupMs": max(startup, default=None),
         "gradingMs": grading_ms,
-        "modelTurns": result.get("modelTurns", 0),
-        "tokens": result.get("usage", {}).get("total", 0),
+        "modelTurns": result.get("modelTurns"),
+        "tokens": tokens,
         "toolCalls": len(steps),
         "failedToolCalls": sum(1 for step in steps if not step.get("ok", True)),
         "changed": changes,
         "final": result.get("final", "")[-1200:],
     }
     return report
+
+
+def semantic_edit_outcome(tool: str | None, steps: list[dict], graded_edit: bool) -> str | None:
+    if tool is None:
+        return None
+    calls = [step for step in steps if step["tool"] == tool and step.get("dispatched")]
+    if any(step["ok"] and step.get("changed") for step in calls):
+        return "applied"
+    if not calls:
+        return "not called"
+    return "fallback" if graded_edit else "no edit"
 
 
 def self_check(suite, offline: bool) -> int:
@@ -430,7 +456,8 @@ def self_check(suite, offline: bool) -> int:
 def write_report(out: Path, meta: dict, reports: list[dict]) -> None:
     out.mkdir(parents=True, exist_ok=True)
     passed = sum(1 for report in reports if report["pass"])
-    aggregates = aggregate_results(reports)
+    pairs = comparison_pairs(reports) if meta["lsp"] is None else None
+    aggregates = aggregate_results(reports, pairs)
     lines = [
         "# Refactor baseline",
         "",
@@ -443,8 +470,8 @@ def write_report(out: Path, meta: dict, reports: list[dict]) -> None:
         f"- attempts: {len(reports)}",
         f"- passed: {passed}/{len(reports)}",
         "",
-        "| scenario | mode | patch pass | task pass | infra errors | median agent s (range) | median tokens |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
+        "| scenario | mode | patch pass | task pass | infra errors | timed samples | median agent s (range) | token samples | median tokens |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for item in aggregates:
         elapsed = item["median"]["seconds"]
@@ -457,24 +484,36 @@ def write_report(out: Path, meta: dict, reports: list[dict]) -> None:
         lines.append(
             f"| {item['id']} | {item['mode']} | {item['patchPasses']}/{item['scored']} "
             f"| {item['taskPasses']}/{item['scored']} | {item['infrastructureErrors']} "
-            f"| {time_range} | {tokens if tokens is not None else '—'} |"
+            f"| {item['timedSamples']} | {time_range} | {item['tokenSamples']} "
+            f"| {tokens if tokens is not None else '—'} |"
         )
+    if pairs is not None:
+        complete = sum(pair["complete"] for pair in pairs)
+        lines += ["", f"Complete pairs for timing and phase metrics: {complete}/{len(pairs)}."]
+        incomplete = [pair for pair in pairs if not pair["complete"]]
+        if incomplete:
+            lines += ["", "### Incomplete pairs", "", "| scenario | attempt | text | lsp |",
+                      "| --- | ---: | --- | --- |"]
+            for pair in incomplete:
+                modes = pair["modes"]
+                lines.append(f"| {pair['id']} | {pair['attempt']} | {modes['text']} | {modes['lsp']} |")
     lines += [
         "",
-        "| scenario | mode | attempt | result | patch | agent s | model ms | tools ms | LSP startup ms | grading ms | tokens | turns | calls | changed |",
-        "| --- | --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| scenario | mode | attempt | result | patch | semantic edit | agent s | model ms | tools ms | LSP startup ms | grading ms | tokens | turns | calls | changed |",
+        "| --- | --- | ---: | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for report in reports:
         status = "infra error" if report["infrastructureError"] else "pass" if report["pass"] else "FAIL"
         patch_status = "—" if report["infrastructureError"] else "pass" if report["gradingPass"] else "FAIL"
-        timing = " | ".join(
+        details = " | ".join(
             str(report[key]) if report[key] is not None else "—"
-            for key in ("modelMs", "toolMs", "lspStartupMs", "gradingMs")
+            for key in (
+                "semanticOutcome", "seconds", "modelMs", "toolMs", "lspStartupMs", "gradingMs", "tokens", "modelTurns"
+            )
         )
         lines.append(
             f"| {report['id']} | {report['mode']} | {report['attempt']} | {status} | {patch_status} "
-            f"| {report['seconds']} | {timing} | {report['tokens']} | {report['modelTurns']} | {report['toolCalls']} "
-            f"| {len(report['changed'])} |"
+            f"| {details} | {report['toolCalls']} | {len(report['changed'])} |"
         )
     for report in reports:
         if report["pass"]:
@@ -483,6 +522,8 @@ def write_report(out: Path, meta: dict, reports: list[dict]) -> None:
                   "", f"Trap: {report['trap']}", ""]
         if report["infrastructureError"]:
             lines.append(f"- infrastructure: {report['infrastructureError']}")
+        if report["transportError"]:
+            lines.append(f"- model request transport error: {report['transportError']['type']}")
         if report["agentError"]:
             lines.append(f"- agent: {report['agentError'].splitlines()[-1]}")
         if report.get("invalidFinalReply"):
@@ -501,22 +542,59 @@ def write_report(out: Path, meta: dict, reports: list[dict]) -> None:
             lines += ["", "Final reply:", "", "```", report["final"].strip(), "```"]
     (out / "summary.md").write_text("\n".join(lines) + "\n")
     (out / "summary.json").write_text(
-        json.dumps({"meta": meta, "aggregates": aggregates, "scenarios": reports}, indent=2) + "\n"
+        json.dumps({"meta": meta, "aggregates": aggregates, "pairs": pairs, "scenarios": reports}, indent=2) + "\n"
     )
     print(f"{passed}/{len(reports)} passed")
     print(f"report: {out / 'summary.md'}")
 
 
-def aggregate_results(reports: list[dict]) -> list[dict]:
+def comparison_pairs(reports: list[dict]) -> list[dict]:
+    groups: dict[tuple[str, int], dict[str, dict]] = {}
+    for report in reports:
+        groups.setdefault((report["id"], report["attempt"]), {})[report["mode"]] = report
+    pairs = []
+    for (scenario_id, attempt), reports_by_mode in groups.items():
+        modes = {}
+        for mode in ("text", "lsp"):
+            report = reports_by_mode.get(mode)
+            if report is None:
+                modes[mode] = "missing run"
+            elif report["infrastructureError"]:
+                modes[mode] = "infrastructure error"
+            elif report["modelMs"] is None:
+                modes[mode] = "missing timing"
+            else:
+                modes[mode] = "scored"
+        complete = all(status == "scored" for status in modes.values())
+        pairs.append({
+            "id": scenario_id,
+            "attempt": attempt,
+            "modes": modes,
+            "complete": complete,
+            "tokensComparable": complete and all(report["tokens"] is not None for report in reports_by_mode.values()),
+        })
+    return pairs
+
+
+def aggregate_results(reports: list[dict], pairs: list[dict] | None) -> list[dict]:
+    complete = {(pair["id"], pair["attempt"]) for pair in pairs or [] if pair["complete"]}
+    token_pairs = {(pair["id"], pair["attempt"]) for pair in pairs or [] if pair["tokensComparable"]}
     groups: dict[tuple[str, str], list[dict]] = {}
     for report in reports:
         groups.setdefault((report["id"], report["mode"]), []).append(report)
     aggregates = []
     for (scenario_id, mode), attempts in groups.items():
         scored = [report for report in attempts if not report["infrastructureError"]]
-        timed = [report for report in scored if report["modelMs"] is not None]
+        timed = [
+            report for report in scored
+            if report["modelMs"] is not None and (pairs is None or (scenario_id, report["attempt"]) in complete)
+        ]
+        tokens = [
+            report["tokens"] for report in timed
+            if report["tokens"] is not None and (pairs is None or (scenario_id, report["attempt"]) in token_pairs)
+        ]
         metrics = {}
-        for key in ("seconds", "tokens", "modelMs", "toolMs", "lspStartupMs", "gradingMs"):
+        for key in ("seconds", "modelMs", "toolMs", "lspStartupMs", "gradingMs"):
             values = [report[key] for report in timed if report[key] is not None]
             metrics[key] = statistics.median(values) if values else None
         elapsed = [report["seconds"] for report in timed]
@@ -528,7 +606,9 @@ def aggregate_results(reports: list[dict]) -> list[dict]:
             "patchPasses": sum(report["gradingPass"] for report in scored),
             "taskPasses": sum(report["pass"] for report in scored),
             "infrastructureErrors": len(attempts) - len(scored),
-            "median": metrics,
+            "timedSamples": len(timed),
+            "tokenSamples": len(tokens),
+            "median": {**metrics, "tokens": statistics.median(tokens) if tokens else None},
             "secondsRange": [min(elapsed), max(elapsed)] if elapsed else None,
         })
     return aggregates
@@ -584,10 +664,8 @@ def run_benchmark(suite, selected, label, args) -> int:
             report = run_scenario(scenario, suite, config, run_out, args, image, Path(directory), lsp=lsp)
         report.update(attempt=attempt, mode=mode, runDir=run_out.relative_to(out).as_posix())
         status = "infra error" if report["infrastructureError"] else "pass" if report["pass"] else "FAIL"
-        print(
-            f"    {status} {report['seconds']}s {report['tokens']} tokens {report['toolCalls']} calls",
-            flush=True,
-        )
+        tokens = f"{report['tokens']} tokens" if report["tokens"] is not None else "tokens unavailable"
+        print(f"    {status} {report['seconds']}s {tokens} {report['toolCalls']} calls", flush=True)
         reports.append(report)
     write_report(out, meta, reports)
     if any(report["infrastructureError"] for report in reports):
