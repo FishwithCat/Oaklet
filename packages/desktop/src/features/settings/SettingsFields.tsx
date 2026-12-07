@@ -1,4 +1,7 @@
+import { invoke } from "@tauri-apps/api/core";
+import { useState } from "react";
 import { detectPlatform, type ShortcutPlatform } from "../../app/shortcuts";
+import { errorText } from "../../shared/error-text";
 import { DEFAULT_SEARCH_URL, type AppConfig, type ProxyMode } from "./config";
 import type { Theme } from "./theme";
 
@@ -112,7 +115,42 @@ export function CommandSettings({ draft, onChange }: {
           <span className="field-hint">Keep the checkout and its files after archiving a chat.</span>
         </span>
       </label>
+      {detectPlatform() === "mac" && <ShellCommandSettings />}
     </>
+  );
+}
+
+function ShellCommandSettings() {
+  const [status, setStatus] = useState<
+    "installing" | "installed" | { error: string } | null
+  >(null);
+
+  async function install() {
+    setStatus("installing");
+    try {
+      await invoke("install_cli");
+      setStatus("installed");
+    } catch (error) {
+      setStatus({ error: errorText(error) });
+    }
+  }
+
+  return (
+    <div className="shell-command-settings">
+      <button type="button" onClick={install} disabled={status === "installing"}>
+        {status === "installing" ? "Installing..." : "Install oak command"}
+      </button>
+      <p className="field-hint">
+        Installs to <code>~/.local/bin</code>. Add that directory to your shell's PATH
+        if needed, then run <code>oak .</code> from a project folder.
+      </p>
+      {status === "installed" && (
+        <p className="field-hint" role="status">Command installed.</p>
+      )}
+      {status && typeof status === "object" && (
+        <p className="error-text" role="alert">{status.error}</p>
+      )}
+    </div>
   );
 }
 

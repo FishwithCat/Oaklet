@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+pub(crate) mod cli;
 pub(crate) mod config;
 pub(crate) mod connection;
 pub(crate) mod economizer;

@@ -147,6 +147,10 @@ jobs:
           if (-not $installer) {
             throw "No NSIS installer was produced in $bundle"
           }
+          $cli = Join-Path "packages/core/target/$env:TARGET/release" "oak.exe"
+          if (-not (Test-Path $cli -PathType Leaf)) {
+            throw "No oak command was built."
+          }
 
           if ($env:WINDOWS_CERTIFICATE) {
             if (-not $env:WINDOWS_CERTIFICATE_THUMBPRINT) {
@@ -155,6 +159,7 @@ jobs:
             $expected = $env:WINDOWS_CERTIFICATE_THUMBPRINT.Replace(" ", "").ToUpperInvariant()
             $binaries = @(
               (Join-Path "packages/core/target/$env:TARGET/release" "oaklet.exe"),
+              $cli,
               (Join-Path "packages/core/target/$env:TARGET/release" "oaklet-node.exe")
             )
             foreach ($file in @($installer.FullName) + $binaries) {

@@ -25,6 +25,20 @@ Download the installer for your computer from [GitHub Releases](https://github.c
 If macOS or Windows blocks the installer or first launch, see
 [installer troubleshooting](CONTRIBUTING.md#installer-troubleshooting).
 
+### Open a workspace from the terminal
+
+- **macOS** — In **Settings → Commands**, click **Install oak command**.
+  The command is installed in `~/.local/bin`. If that directory is missing from
+  your `PATH`, add `export PATH="$HOME/.local/bin:$PATH"` to your shell's startup
+  file (`~/.zshrc` for zsh), then open a new terminal. If you move Oaklet.app,
+  remove the old link at `~/.local/bin/oak` and install the command again.
+- **Windows** — Add the folder containing `oak.exe` to your user `Path` in
+  **Edit environment variables for your account**, then open a new terminal.
+- **Ubuntu** — The `.deb` package puts `oak` on your `PATH`.
+
+Run `oak .` in your project, or run `oak "/path/to/My Project"` to open
+another folder. Oaklet focuses the workspace window if it's already open.
+
 ## Start your first chat
 
 1. On first launch, enter the API key from your model provider in

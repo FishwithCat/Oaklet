@@ -5,6 +5,7 @@ description = "Oaklet local code agent"
 authors = ["you"]
 license = "Apache-2.0"
 edition = "2024"
+default-run = "oaklet"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 

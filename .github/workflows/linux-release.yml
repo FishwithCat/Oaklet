@@ -132,6 +132,10 @@ jobs:
           done
 
           contents="$(dpkg-deb -c "$deb")"
+          if ! grep -qE '/usr/bin/oak$' <<< "$contents"; then
+            echo "::error::The package has no oak command"
+            exit 1
+          fi
           case "$contents" in
             *usr/share/applications/*.desktop*) ;;
             *)

@@ -37,6 +37,8 @@ pub fn run() {
         })
         .setup(app::setup)
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")]
+            app::cli::install_cli,
             app::config::load_config,
             app::windows::window_workspace,
             app::windows::open_workspace,

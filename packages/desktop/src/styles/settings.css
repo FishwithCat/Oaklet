@@ -59,6 +59,13 @@
   margin-top: 14px;
 }
 
+.shell-command-settings {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  margin-top: 20px;
+}
+
 .settings-check input {
   margin: 2px 0 0;
   accent-color: var(--accent);
