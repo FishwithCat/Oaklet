@@ -7,10 +7,12 @@ import {
 import { openUrl } from "@tauri-apps/plugin-opener";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { inlineCodeFile } from "./file-link";
+import { inlineCodeFile, workspaceFileTarget, type FileTarget } from "./file-link";
 
 const InCodeBlock = createContext(false);
 const InLink = createContext(false);
+
+type OpenFile = (target: FileTarget) => void;
 
 function MarkdownPre({ children }: ComponentPropsWithoutRef<"pre">) {
   return (
@@ -25,23 +27,23 @@ function MarkdownCode({
   children,
   onOpenFile,
 }: ComponentPropsWithoutRef<"code"> & {
-  onOpenFile?: (href: string) => void;
+  onOpenFile?: OpenFile;
 }) {
   const block = useContext(InCodeBlock);
   const linked = useContext(InLink);
-  const path =
+  const target =
     block || linked || !onOpenFile || typeof children !== "string"
       ? null
       : inlineCodeFile(children);
-  if (!path) return <code className={className}>{children}</code>;
+  if (!target) return <code className={className}>{children}</code>;
   return (
     <a
-      href={path}
+      href={target.path}
       className="file-link"
-      title={`Open ${path}`}
+      title={`Open ${target.path}`}
       onClick={(event) => {
         event.preventDefault();
-        onOpenFile?.(path);
+        onOpenFile?.(target);
       }}
     >
       <code className={className}>{children}</code>
@@ -54,7 +56,7 @@ function MarkdownLink({
   children,
   onOpenFile,
 }: ComponentPropsWithoutRef<"a"> & {
-  onOpenFile?: (href: string) => void;
+  onOpenFile?: OpenFile;
 }) {
   return (
     <a
@@ -65,7 +67,8 @@ function MarkdownLink({
           void openUrl(href).catch(() => {});
           return;
         }
-        if (href) onOpenFile?.(href);
+        const target = href ? workspaceFileTarget(href) : null;
+        if (target) onOpenFile?.(target);
       }}
     >
       <InLink.Provider value>{children}</InLink.Provider>
@@ -80,7 +83,7 @@ export const MarkdownText = memo(function MarkdownText({
 }: {
   text: string;
   compact?: boolean;
-  onOpenFile?: (href: string) => void;
+  onOpenFile?: OpenFile;
 }) {
   return (
     <div className={compact ? "markdown compact" : "markdown"}>

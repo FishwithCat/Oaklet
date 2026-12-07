@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { DownSmallRegular } from "@mingcute/react/core-regular";
 import { MarkdownText } from "../../shared/Markdown";
 import { errorText } from "../../shared/error-text";
+import type { FileTarget } from "../../shared/file-link";
 import {
   canConfirmPlan,
   confirmLabel,
@@ -151,7 +152,7 @@ export function PlanCard({
   running: boolean;
   onConfirm: (version: number) => Promise<boolean>;
   onRevise: () => void;
-  onOpenFile: (href: string) => void;
+  onOpenFile: (target: FileTarget) => void;
   onCheckBaseline: (version: number) => Promise<PlanBaseline>;
   onLoadCompare: (version: number, viewId: string) => Promise<PlanCompareData>;
 }) {

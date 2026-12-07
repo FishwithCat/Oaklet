@@ -23,6 +23,13 @@ test("inline code that names a file renders as a file link", () => {
   assert.match(html, /<a href="TECH_STACK\.md" class="file-link"/);
 });
 
+test("inline code with a line range renders as a file link", () => {
+  const html = render("`Sources/Meoshot.swift:117-121`", () => {});
+
+  assert.match(html, /<a href="Sources\/Meoshot\.swift" class="file-link"/);
+  assert.match(html, /<code>Sources\/Meoshot\.swift:117-121<\/code>/);
+});
+
 test("a fenced block stays code even when its content is a file name", () => {
   const html = render("```\nTECH_STACK.md\n```", () => {});
 

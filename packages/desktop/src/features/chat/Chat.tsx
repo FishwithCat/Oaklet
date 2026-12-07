@@ -37,6 +37,7 @@ import type {
 } from "./session-model";
 import { SelectionActionButton } from "../../shared/SelectionActionButton";
 import { useSelectionAction } from "../../shared/useSelectionAction";
+import type { FileTarget } from "../../shared/file-link";
 
 export type ChatHandle = {
   prefill: (prompt: string) => void;
@@ -126,7 +127,7 @@ export function Chat({
     viewId: string,
   ) => Promise<PlanCompareData>;
   onSendToTerminal: (text: string) => void;
-  onOpenFile: (href: string) => void;
+  onOpenFile: (target: FileTarget) => void;
   checkoutControl?: ((retry: (keepRequest: boolean, text: string) => void) => ReactNode) | null;
   worktrees?: Record<string, WorktreeInfo>;
 }) {

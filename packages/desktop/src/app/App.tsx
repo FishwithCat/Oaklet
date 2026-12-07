@@ -25,7 +25,7 @@ import { agentShortcut } from "./shortcuts";
 import { Sidebar, type AppView } from "./Sidebar";
 import { useWorkspaceConfig } from "./useWorkspaceConfig";
 import { useWindowWorkspace } from "./useWindowWorkspace";
-import { workspaceFileLink } from "../shared/file-link";
+import type { FileTarget } from "../shared/file-link";
 import { errorText } from "../shared/error-text";
 import { createWindowCloseHandler } from "./close-window";
 import type { AppConfig } from "../features/settings/config";
@@ -41,7 +41,7 @@ function App() {
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [view, setView] = useState<AppView>("chat");
   const [filesOpened, setFilesOpened] = useState(false);
-  const [pendingFile, setPendingFile] = useState<{ path: string; workspace: string } | null>(null);
+  const [pendingFile, setPendingFile] = useState<(FileTarget & { workspace: string }) | null>(null);
   const [fileWorkspaces, setFileWorkspaces] = useState<string[]>([]);
   const filesRefs = useRef(new Map<string, FilesHandle>());
   const [architectureOpened, setArchitectureOpened] = useState(false);
@@ -221,11 +221,10 @@ function App() {
     setView("chat");
   } : undefined;
 
-  const openFileLink = useCallback((href: string) => {
-    const path = workspaceFileLink(href);
-    if (!path || !viewWorkspace) return;
+  const openFileLink = useCallback((target: FileTarget) => {
+    if (!viewWorkspace) return;
     setFilesOpened(true);
-    setPendingFile({ path, workspace: viewWorkspace });
+    setPendingFile({ ...target, workspace: viewWorkspace });
     setView("files");
   }, [viewWorkspace]);
 
@@ -241,7 +240,7 @@ function App() {
     if (!pendingFile) return;
     const files = filesRefs.current.get(pendingFile.workspace);
     if (!files) return;
-    files.open(pendingFile.path);
+    files.open(pendingFile.path, pendingFile.line, pendingFile.endLine);
     setPendingFile(null);
   }, [fileWorkspaces, pendingFile]);
 

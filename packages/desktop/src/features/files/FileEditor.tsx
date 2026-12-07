@@ -13,12 +13,13 @@ import { FileFindPanel } from "./find-panel";
 // Keep the keymap off basicSetup so the panel and its keys share one search extension.
 const BASIC_SETUP = { searchKeymap: false };
 
-export default function FileEditor({ path, value, syntax, readOnly, marks, onChange, onQuote }: {
+export default function FileEditor({ path, value, syntax, readOnly, marks, reveal, onChange, onQuote }: {
   path: string;
   value: string;
   syntax: Extension;
   readOnly: boolean;
   marks: readonly ChangedLine[];
+  reveal: { line: number; endLine: number } | null;
   onChange: (content: string) => void;
   onQuote?: (quote: string) => void;
 }) {
@@ -64,6 +65,25 @@ export default function FileEditor({ path, value, syntax, readOnly, marks, onCha
     view.current?.dispatch({ effects: setChangedLines.of(marks) });
   }, [marks]);
 
+  const revealLines = useCallback((editor: EditorView) => {
+    if (!reveal) return;
+    const lastLine = editor.state.doc.lines;
+    const first = Math.min(Math.max(reveal.line, 1), lastLine);
+    const last = Math.min(Math.max(reveal.endLine, first), lastLine);
+    const from = editor.state.doc.line(first).from;
+    const to = editor.state.doc.line(last).to;
+    editor.dispatch({
+      selection: { anchor: from, head: to },
+      effects: EditorView.scrollIntoView(from, { y: "center" }),
+    });
+    editor.focus();
+  }, [reveal]);
+
+  useEffect(() => {
+    const editor = view.current;
+    if (editor) revealLines(editor);
+  }, [revealLines]);
+
   return (
     <>
       <CodeMirror
@@ -81,6 +101,7 @@ export default function FileEditor({ path, value, syntax, readOnly, marks, onCha
           contentRef.current = editor.contentDOM;
           // The view can be created a commit after this component's effect runs.
           editor.dispatch({ effects: setChangedLines.of(marks) });
+          revealLines(editor);
         }}
         onChange={(_, update) => onChange(update.state.sliceDoc())}
       />

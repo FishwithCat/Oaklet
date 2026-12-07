@@ -3,6 +3,7 @@ import { CloseRegular, FileRegular, PencilRegular } from "@mingcute/react/core-r
 import { ImageLightbox } from "../../shared/ImageLightbox";
 import { MarkdownText } from "../../shared/Markdown";
 import { errorText } from "../../shared/error-text";
+import type { FileTarget } from "../../shared/file-link";
 import type { SentAttachment } from "./attachments";
 import type { PendingInput } from "./session-model";
 import { ProcessGroup } from "./Process";
@@ -121,7 +122,7 @@ export function ChatThread({
     version: number,
     viewId: string,
   ) => Promise<PlanCompareData>;
-  onOpenFile: (href: string) => void;
+  onOpenFile: (target: FileTarget) => void;
 }) {
   const [preview, setPreview] = useState<ImageAttachment | null>(null);
   const [edit, setEdit] = useState<{ seq: number; text: string; error: string } | null>(null);

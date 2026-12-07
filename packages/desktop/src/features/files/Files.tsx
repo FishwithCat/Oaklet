@@ -37,12 +37,13 @@ const NO_CHANGES: readonly ChangedLine[] = [];
 export type FilesHandle = {
   canLeave: () => Promise<boolean>;
   hasUnsaved: () => boolean;
-  open: (path: string) => void;
+  open: (path: string, line?: number, endLine?: number) => void;
   closeDocument: () => void;
   quickOpen: () => void;
 };
 type Document = { path: string; original: string; content: string };
 type ImageDocument = { path: string; src: string };
+type LineReveal = { path: string; line: number; endLine: number };
 
 export default function Files({ ref, active, workspace, refreshToken, changes, onRefresh, onSaved, onQuote }: {
   ref?: Ref<FilesHandle>;
@@ -68,6 +69,7 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
   const [browserWidth, setBrowserWidth] = useState(300);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [revealToken, setRevealToken] = useState(0);
+  const [reveal, setReveal] = useState<LineReveal | null>(null);
   const busyRef = useRef(false);
   const dirty = document !== null && document.content !== editorText(document.original);
   const dirtyRef = useRef(dirty);
@@ -80,6 +82,7 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
     setImage(null);
     setEnlarged(false);
     setPreview(false);
+    setReveal(null);
     dirtyRef.current = false;
   }
 
@@ -102,7 +105,7 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
   useImperativeHandle(ref, () => ({
     canLeave,
     hasUnsaved: () => dirtyRef.current || busyRef.current,
-    open: (path) => { void openFile(path, isMarkdownPath(path)); },
+    open: (path, line, endLine) => { void openFile(path, isMarkdownPath(path), line, endLine); },
     closeDocument,
     quickOpen: () => setSearchOpen(true),
   }));
@@ -158,7 +161,7 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
     return () => { cancelled = true; };
   }, [document?.path, dirty, changes]);
 
-  async function openFile(path: string, previewMarkdown = false) {
+  async function openFile(path: string, previewMarkdown = false, line?: number, endLine?: number) {
     if (!await canLeave()) return;
     busyRef.current = true;
     setBusy(true);
@@ -170,13 +173,16 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
         setEnlarged(false);
         setDocument(null);
         setPreview(false);
+        setReveal(null);
         dirtyRef.current = false;
       } else {
         const content = await invoke<string>("files_read", { workspace, path });
         setDocument({ path, original: content, content: editorText(content) });
         setImage(null);
         dirtyRef.current = false;
-        setPreview(previewMarkdown);
+        // A line reference is only meaningful in the source view.
+        setPreview(previewMarkdown && line === undefined);
+        setReveal(line === undefined ? null : { path, line, endLine: endLine ?? line });
       }
     } catch (err) { setError(errorText(err)); }
     finally { busyRef.current = false; setBusy(false); }
@@ -326,6 +332,7 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
                 : <div className="files-preview" style={{ "--files-preview-font-size": `${previewFontSize}px` } as CSSProperties}><MarkdownText text={document.content} /></div>) :
                 <Suspense fallback={<div className="files-editor" />}>
                   <FileEditor key={document.path} path={document.path} value={document.content} syntax={syntax} readOnly={busy}
+                    reveal={reveal?.path === document.path ? reveal : null}
                     onQuote={active ? onQuote : undefined}
                     marks={lineMarks?.path === document.path ? lineMarks.marks : NO_CHANGES}
                     onChange={(content) => {
