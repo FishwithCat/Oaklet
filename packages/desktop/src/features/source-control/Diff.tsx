@@ -5,10 +5,9 @@ import { DiffLineView } from "../../shared/DiffLineView";
 import { ImageLightbox } from "../../shared/ImageLightbox";
 import { QuoteToChatButton } from "../../shared/SelectionActionButton";
 import { errorText } from "../../shared/error-text";
-import type { SourceSymbol } from "../../shared/source-symbol";
 import { readTextRange, useSelectionAction } from "../../shared/useSelectionAction";
 import {
-  affectedSymbols, contextGap, hunkOffsets, isImagePath, pageHunks, parseDiff,
+  contextGap, hunkOffsets, isImagePath, pageHunks, parseDiff,
   type ContextRange, type DiffFile, type DiffLine,
 } from "./git-diff";
 import { quoteDiffSelection, readDiffSelection } from "./diff-selection";
@@ -24,7 +23,6 @@ type Snapshot = { fileHeader: string; indexLine: string };
 type ReviewDetails = {
   oldLines: number;
   newLines: number;
-  symbols: { old: SourceSymbol[]; new: SourceSymbol[] };
 };
 type GapState = { lines: DiffLine[]; pending: boolean; error: string };
 
@@ -217,10 +215,6 @@ function FileDiff({ target, files, landing, onPreviousFile, onNextFile, onQuote 
     return () => { cancelled = true; };
   }, [target, snapshot, hunks.length]);
 
-  const hunkSymbols = useMemo(() => details
-    ? affectedSymbols(hunks, details.symbols.old, details.symbols.new)
-    : [], [hunks, details]);
-
   useLayoutEffect(() => {
     const viewport = scroll.current;
     if (!viewport) return;
@@ -323,7 +317,6 @@ function FileDiff({ target, files, landing, onPreviousFile, onNextFile, onQuote 
             <div className="diff-hunk">
               <div className="diff-hunk-head" data-hunk={hunk.index} tabIndex={-1}>
                 {hunk.header}
-                {hunkSymbols[hunk.index]?.length > 0 && <span className="diff-hunk-symbols">{hunkSymbols[hunk.index].join(", ")}</span>}
               </div>
               <DiffRows lines={hunk.lines} path={target.path} />
             </div>

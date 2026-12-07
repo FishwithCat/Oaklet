@@ -1,14 +1,11 @@
 //! Resolve patch paths against the workspace and check every hunk before
 //! anything is written.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-
-use tree_sitter::Tree;
 
 use super::apply::{apply_hunks, mismatch_message, normalize_lf};
 use super::parse::PatchOperation;
-use crate::tools::diagnostics::{new_warnings, parse_source};
 use crate::tools::fs::MAX_FILE_BYTES;
 use crate::tools::{Cancel, ToolContext, ToolError};
 
@@ -169,79 +166,13 @@ enum Simulated {
 
 struct Preflight {
     states: HashMap<PathBuf, Simulated>,
-    edits: BTreeMap<PathBuf, Edit>,
-}
-
-struct Edit {
-    original: Option<Original>,
-    tree: Tree,
-    display: String,
-}
-
-struct Original {
-    path: String,
-    text: String,
 }
 
 impl Preflight {
     fn new() -> Self {
         Self {
             states: HashMap::new(),
-            edits: BTreeMap::new(),
         }
-    }
-
-    fn record_edit(
-        &mut self,
-        operation: &ResolvedPatch,
-        before: Option<&str>,
-        after: &str,
-    ) -> Result<(), String> {
-        let display = operation.destination_display();
-        let tree = parse_source(display, after)?;
-        let prior = self.edits.remove(&operation.source);
-        if let Some(tree) = tree {
-            let original = match prior {
-                Some(edit) => edit.original,
-                None => before.map(|text| Original {
-                    path: operation.source_display.clone(),
-                    text: text.into(),
-                }),
-            };
-            let target = operation
-                .destination
-                .as_ref()
-                .map_or(&operation.source, |(path, _)| path);
-            self.edits.insert(
-                target.clone(),
-                Edit {
-                    original,
-                    tree,
-                    display: display.into(),
-                },
-            );
-        }
-        Ok(())
-    }
-
-    fn warnings(&self) -> Vec<String> {
-        let mut warnings = Vec::new();
-        for (path, edit) in &self.edits {
-            if let Some(Simulated::File(after)) = self.states.get(path) {
-                warnings.extend(new_warnings(
-                    &edit.display,
-                    edit.original
-                        .as_ref()
-                        .map(|original| (original.path.as_str(), original.text.as_str())),
-                    after,
-                    Some(&edit.tree),
-                ));
-                if warnings.len() > 6 {
-                    break;
-                }
-            }
-        }
-        warnings
     }
 
     fn state(&mut self, path: &Path, display: &str) -> Result<Simulated, String> {
@@ -276,7 +207,6 @@ impl Preflight {
             PatchOperation::Add { content, .. } => {
                 match self.state(&operation.source, &operation.source_display)? {
                     Simulated::Missing => {
-                        self.record_edit(operation, None, content)?;
                         self.states
                             .insert(operation.source.clone(), Simulated::File(content.clone()));
                         Ok(())
@@ -294,7 +224,6 @@ impl Preflight {
             PatchOperation::Delete { .. } => {
                 match self.state(&operation.source, &operation.source_display)? {
                     Simulated::File(_) => {
-                        self.edits.remove(&operation.source);
                         self.states
                             .insert(operation.source.clone(), Simulated::Missing);
                         Ok(())
@@ -331,7 +260,6 @@ impl Preflight {
                 };
                 let after = apply_hunks(&before, hunks)
                     .map_err(|failure| mismatch_message(&operation.source_display, &failure))?;
-                self.record_edit(operation, Some(&before), &after)?;
                 self.states
                     .insert(operation.source.clone(), Simulated::File(after));
                 Ok(())
@@ -382,7 +310,6 @@ impl Preflight {
                 }
                 let after = apply_hunks(&before, hunks)
                     .map_err(|failure| mismatch_message(&operation.source_display, &failure))?;
-                self.record_edit(operation, Some(&before), &after)?;
                 self.states
                     .insert(destination.clone(), Simulated::File(after));
                 self.states
@@ -393,7 +320,7 @@ impl Preflight {
     }
 }
 
-pub(super) fn preflight(plan: &[ResolvedPatch], cancel: &Cancel) -> Result<Vec<String>, ToolError> {
+pub(super) fn preflight(plan: &[ResolvedPatch], cancel: &Cancel) -> Result<(), ToolError> {
     let mut check = Preflight::new();
     let mut refusals = Vec::new();
     for operation in plan {
@@ -409,7 +336,7 @@ pub(super) fn preflight(plan: &[ResolvedPatch], cancel: &Cancel) -> Result<Vec<S
         }
     }
     if refusals.is_empty() {
-        Ok(check.warnings())
+        Ok(())
     } else {
         Err(ToolError::Failed(format!(
             "Patch rejected before any change ({} problems):\n{}",

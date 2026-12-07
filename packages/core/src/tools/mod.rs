@@ -7,7 +7,6 @@
 
 mod access;
 mod context;
-mod diagnostics;
 mod diff;
 mod fs;
 pub(crate) mod history;

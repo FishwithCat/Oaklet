@@ -126,8 +126,6 @@
   border-top: 1px solid var(--border);
 }
 
-.diff-hunk-symbols { margin-left: 10px; font-weight: 600; color: var(--text); }
-
 .diff-hunk-head {
   overflow: hidden;
   text-overflow: ellipsis;

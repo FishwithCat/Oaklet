@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fileLanguage } from "../src/features/files/file-language.ts";
 
-test("file editor parses the languages supported by the source outline", async () => {
+test("file editor parses supported source languages", async () => {
   const samples = [
     [["js", "mjs", "cjs"], "const answer = 42;"],
     [["jsx"], "const view = <main />;"],

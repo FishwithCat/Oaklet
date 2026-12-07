@@ -17,10 +17,7 @@ import { ImageLightbox } from "../../shared/ImageLightbox";
 import { MarkdownText } from "../../shared/Markdown";
 import { PaneResizer } from "../../shared/PaneResizer";
 import { errorText } from "../../shared/error-text";
-import { supportsOutline } from "../../shared/source-symbol";
-import { FileOutline } from "./FileOutline";
 import { HtmlPreview } from "./HtmlPreview";
-import type { FileEditorHandle } from "./FileEditor";
 import { fileLanguage } from "./file-language";
 import { previewFontShortcut } from "../../app/shortcuts";
 import { changedLines, isImagePath, parseDiff, type ChangedLine } from "../source-control/git-diff";
@@ -67,13 +64,11 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
   const [previewRevision, setPreviewRevision] = useState(0);
   const [previewFontSize, setPreviewFontSize] = useState(PREVIEW_FONT_SIZE_DEFAULT);
   const [syntax, setSyntax] = useState<Extension>([]);
-  const [editorReadyPath, setEditorReadyPath] = useState<string | null>(null);
   const [lineMarks, setLineMarks] = useState<{ path: string; marks: readonly ChangedLine[] } | null>(null);
   const [browserWidth, setBrowserWidth] = useState(300);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [revealToken, setRevealToken] = useState(0);
   const busyRef = useRef(false);
-  const editor = useRef<FileEditorHandle>(null);
   const dirty = document !== null && document.content !== editorText(document.original);
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
@@ -318,11 +313,6 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
                   : <CopyRegular size={14} aria-hidden="true" />}
               </button>
               <div className="files-actions">
-                {document && supportsOutline(document.path) && (
-                  <FileOutline key={document.path} workspace={workspace} path={document.path}
-                    source={document.original} dirty={dirty} busy={busy || editorReadyPath !== document.path}
-                    onJump={(line) => editor.current?.jumpToLine(line)} />
-                )}
                 {html && preview
                   ? <button className="ghost icon-button" aria-label="Reload preview" title="Reload preview" onClick={() => setPreviewRevision((revision) => revision + 1)}><Refresh3Regular size={14} /></button>
                   : <button className="ghost icon-button" disabled={busy} aria-label="Reload file" title="Reload file" onClick={() => void openFile(openPath)}><Refresh3Regular size={14} /></button>}
@@ -335,8 +325,7 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
                 ? active && <HtmlPreview key={`${document.path}:${previewRevision}`} workspace={workspace} path={document.path} content={document.content} />
                 : <div className="files-preview" style={{ "--files-preview-font-size": `${previewFontSize}px` } as CSSProperties}><MarkdownText text={document.content} /></div>) :
                 <Suspense fallback={<div className="files-editor" />}>
-                  <FileEditor key={document.path} ref={editor} path={document.path} value={document.content} syntax={syntax} readOnly={busy}
-                    onReadyChange={setEditorReadyPath}
+                  <FileEditor key={document.path} path={document.path} value={document.content} syntax={syntax} readOnly={busy}
                     onQuote={active ? onQuote : undefined}
                     marks={lineMarks?.path === document.path ? lineMarks.marks : NO_CHANGES}
                     onChange={(content) => {

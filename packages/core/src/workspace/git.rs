@@ -10,7 +10,6 @@ use crate::app::windows::workspace_for_window;
 use crate::shared::shell_env::ApplyEnvironment;
 
 pub(crate) mod review;
-mod symbols;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -295,15 +294,9 @@ fn worktree_patch(workspace: &Path, path: &str, review: bool) -> Result<String, 
         ],
     )?;
     let code = status.get(..2).unwrap_or_default();
-    let rename = code
-        .contains('A')
+    let rename = (review && code.contains('A'))
         .then(|| rename_source(workspace, path))
-        .flatten()
-        .filter(|original| {
-            review
-                || crate::shared::syntax::Grammar::for_path(path).is_some()
-                || crate::shared::syntax::Grammar::for_path(original).is_some()
-        });
+        .flatten();
 
     // `git diff HEAD` omits untracked files, and an added file has no HEAD
     // version to compare against. Compare those with an empty file instead.

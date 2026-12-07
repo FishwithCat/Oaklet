@@ -78,7 +78,6 @@ pub fn run() {
             workspace::files::files_list,
             workspace::files::files_find,
             workspace::files::files_read,
-            workspace::files::files_outline,
             workspace::files::files_read_dropped,
             workspace::files::files_read_image,
             workspace::files::files_save,

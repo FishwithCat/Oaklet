@@ -387,9 +387,6 @@ The registry includes `read_file`, `read_image`, `write_file`, `edit_file`,
 configuration and session state, it also exposes
 `skill`, external MCP tools, `web_search`, and `history_read`.
 
-File edits can report suspected syntax errors in Rust, JavaScript, JSX,
-TypeScript, TSX, Python, and Java after writing.
-
 `grep` searches saved text files with a Rust regular expression. Pass
 `pattern`, plus `path` and `include` to scope it, and `mode` (`content`,
 `files`, or `count`) to choose the result shape. It honors repository ignore
@@ -421,7 +418,7 @@ owns the turn loop, `app/` owns Tauri lifecycle, config, windows and updates,
 the tool registry, and `workspace/` owns files, Git, worktrees, instruction
 files and architecture discovery. Cross-cutting infrastructure such as logging,
 paths, HTTP, the login-shell environment, process trees, spill storage, token
-accounting and syntax parsing lives in `shared/`.
+accounting lives in `shared/`.
 
 The Rust side owns sessions and runs. A session's model history and rendered
 transcript live in a SQLite database under the app data directory, and every run
@@ -486,13 +483,12 @@ pending-request state.
   File edits from `write_file`, `edit_file`, and `apply_patch` show an inline
   diff with added and removed line counts. In addition to **Files**, the
   terminal and source-control diffs support **Quote in Chat**.
-- **Files** previews Markdown and offers **File outline** for supported saved
-  source files. Save with **⌘S** on macOS or **Ctrl+S** on Windows and Linux.
+- **Files** previews Markdown. Save with **⌘S** on macOS or **Ctrl+S** on
+  Windows and Linux.
   The copy button next to the path copies the absolute path.
 - **Terminal** uses a PTY for each tab and keeps 5,000 lines of scrollback.
 - **Source control** shows uncommitted changes and the last 100 commits. Diff
-  previews are limited to 1 MiB and paginated at 200 lines. When source versions
-  are available, changed symbols link to their first hunk. The branch menu
+  previews are limited to 1 MiB and paginated at 200 lines. The branch menu
   refreshes on open and can refresh on demand. Switching branches is disabled
   during a run, prompts before carrying uncommitted changes, and closes the
   open file.

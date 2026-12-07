@@ -8,12 +8,12 @@ use tauri::{State, WebviewWindow};
 
 use crate::SharedState;
 use crate::shared::shell_env::ApplyEnvironment;
-use crate::shared::syntax::MAX_SOURCE_BYTES;
 use crate::tools::{Workspace, image};
 
+use super::worktree_patch;
 use super::{run_git, run_git_bytes, run_patch, status_name, valid_hash, valid_relative_path};
-use super::{symbols, worktree_patch};
 
+const MAX_SOURCE_BYTES: usize = 2_000_000;
 const COMMIT_DIFF: &[&str] = &[
     "diff-tree",
     "--root",
@@ -285,7 +285,6 @@ fn load_blob(
 pub(crate) struct ReviewDetails {
     old_lines: usize,
     new_lines: usize,
-    symbols: symbols::DiffSymbols,
 }
 
 fn details(
@@ -299,12 +298,6 @@ fn details(
     Ok(ReviewDetails {
         old_lines: old.split_terminator('\n').count(),
         new_lines: new.split_terminator('\n').count(),
-        symbols: symbols::outlines(
-            section.old_path.as_deref(),
-            &old,
-            section.new_path.as_deref(),
-            &new,
-        ),
     })
 }
 
@@ -588,14 +581,6 @@ mod tests {
         );
         let patch = target(small, &initial).patch(&workspace).unwrap();
         assert!(patch.contains("+fn before() {}"));
-        assert_eq!(
-            details(&workspace, &target(small, &initial), &snapshot(&patch))
-                .unwrap()
-                .symbols
-                .new[0]
-                .name,
-            "before"
-        );
         assert!(
             target(file("large.txt"), &initial)
                 .patch(&workspace)
@@ -679,8 +664,6 @@ mod tests {
         let version = snapshot(&patch);
         let read = details(&root, &working, &version).unwrap();
         assert_eq!((read.old_lines, read.new_lines), (42, 42));
-        assert_eq!(read.symbols.old[0].name, "old");
-        assert_eq!(read.symbols.new[0].name, "updated");
         let range = ContextRange {
             old_start: 8,
             new_start: 8,
@@ -722,28 +705,6 @@ mod tests {
             context(&root, &committed, &version, &range).unwrap(),
             ["// unchanged"; 3]
         );
-        assert_eq!(
-            details(&root, &committed, &version).unwrap().symbols.new[0].name,
-            "updated"
-        );
-
-        save("worker.py", "def run():\n    return 1\n");
-        save(
-            "Service.java",
-            "class Service {\n    int run() { return 1; }\n}\n",
-        );
-        for path in ["worker.py", "Service.java"] {
-            let target = Target {
-                path: path.into(),
-                hash: None,
-                old_path: None,
-                status: "untracked".into(),
-            };
-            let patch = target.patch(&root).unwrap();
-            let symbols = details(&root, &target, &snapshot(&patch)).unwrap().symbols;
-            assert!(symbols.old.is_empty());
-            assert!(symbols.new.iter().any(|symbol| symbol.name == "run"));
-        }
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -784,21 +745,10 @@ mod tests {
             (target, patch)
         };
 
-        let (target, patch) = read("new.rs");
+        let (_, patch) = read("new.rs");
         assert!(patch.contains("+fn staged() {}"), "{patch}");
-        assert_eq!(
-            details(&root, &target, &snapshot(&patch))
-                .unwrap()
-                .symbols
-                .new[0]
-                .name,
-            "staged"
-        );
-        let (target, patch) = read("deleted.rs");
+        let (_, patch) = read("deleted.rs");
         assert!(patch.contains("-fn removed() {}"), "{patch}");
-        let detail = details(&root, &target, &snapshot(&patch)).unwrap();
-        assert_eq!(detail.symbols.old[0].name, "removed");
-        assert!(detail.symbols.new.is_empty());
         let (_, patch) = read("mode.txt");
         assert!(
             patch.contains("old mode") && !patch.contains("@@"),
