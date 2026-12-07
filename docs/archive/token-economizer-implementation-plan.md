@@ -10,11 +10,11 @@ Oaklet 不移植它的插件层。Oaklet 自己拥有 Rust agent loop 和结构�
 
 | TokenEconomizer | Oaklet 落点 | 现有数据 |
 | --- | --- | --- |
-| `plugin/` 的 hooks 与 launcher | 不需要。loop 在 [`agent.rs`](../packages/core/src/agent.rs) | — |
+| `plugin/` 的 hooks 与 launcher | 不需要。loop 在 [`agent.rs`](../../packages/core/src/agent.rs) | — |
 | `trace/` 的日志解析 | 不需要。事件已结构化 | `session_events.display.name`、`display.ok`、`display.outcome` |
 | Micro-skills | system prompt 末尾注入 | `session_events` 的命令与结果 |
-| Tool pruning | [`ToolRegistry`](../packages/core/src/tools/registry.rs) 投影层 | 工具调用记录、`sessions.turns` |
-| Loop guard | [`RepeatGuard`](../packages/core/src/agent/repeat.rs) 扩展 | 实时 `ToolOutcome`、`runs.model_steps` |
+| Tool pruning | [`ToolRegistry`](../../packages/core/src/tools/registry.rs) 投影层 | 工具调用记录、`sessions.turns` |
+| Loop guard | [`RepeatGuard`](../../packages/core/src/economizer/guard.rs) 扩展 | 实时 `ToolOutcome`、`runs.model_steps` |
 | 成本报告 | 可选 Settings 面板 | `runs` 的 prompt / completion / cache token |
 
 ## 0. 先量再裁
@@ -37,7 +37,7 @@ Oaklet 不移植它的插件层。Oaklet 自己拥有 Rust agent loop 和结构�
 
 ## 1. Loop guard
 
-现有的 [`RepeatGuard`](../packages/core/src/agent/repeat.rs) 只处理“连续 3/5/8 次参数完全相同的调用”。真实失败循环更常见的是参数不同、错误相同，例如反复改同一个测试、每次换命令但报同一个链接错误。这一层保留，并新增结果感知的失败层。
+现有的 [`RepeatGuard`](../../packages/core/src/economizer/guard.rs) 只处理“连续 3/5/8 次参数完全相同的调用”。真实失败循环更常见的是参数不同、错误相同，例如反复改同一个测试、每次换命令但报同一个链接错误。这一层保留，并新增结果感知的失败层。
 
 把 `repeat.rs` 扩展为 `economizer/guard.rs`，每 run 一个 `TurnGuard`。信号与动作：
 
@@ -205,9 +205,9 @@ pub struct EconomizerConfig {
 
 `ToolPruneMode` 首版只有 `off` 和 `propose` 两档，`auto` 不做，理由见第 2 节；以后要加，只需在 propose 的 Apply 路径上把用户点击换成直接写入。
 
-前端同步 [`config.ts`](../packages/desktop/src/features/settings/config.ts) 的类型和默认值，在 [`SettingsPanel`](../packages/desktop/src/features/settings/SettingsPanel.tsx) 增加一个 Agent 分区，展示第 0 步的数字、facts 和 pruned tools。按仓库 UI 约定，用标题、间距和现有 theme token 分隔，不要给普通设置行套卡片或边框。
+前端同步 [`config.ts`](../../packages/desktop/src/features/settings/config.ts) 的类型和默认值，在 [`SettingsPanel`](../../packages/desktop/src/features/settings/SettingsPanel.tsx) 增加一个 Agent 分区，展示第 0 步的数字、facts 和 pruned tools。按仓库 UI 约定，用标题、间距和现有 theme token 分隔，不要给普通设置行套卡片或边框。
 
-新增 Tauri command：`economizer_status`、`economizer_forget_fact`、`economizer_restore_tools`、`economizer_refresh_prefix`，在 [`lib.rs`](../packages/core/src/lib.rs) 注册。
+新增 Tauri command：`economizer_status`、`economizer_forget_fact`、`economizer_restore_tools`、`economizer_refresh_prefix`，在 [`lib.rs`](../../packages/core/src/lib.rs) 注册。
 
 ## 5. 缓存策略
 

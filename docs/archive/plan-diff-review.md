@@ -16,17 +16,17 @@
 - 复用 Source Control 左侧的可调宽度区域。**Changes** 显示文件列表，**Commits** 在同一区域内显示提交选择和所选提交的文件列表。按目录和路径稳定排序，支持按路径筛选。显示新增、修改、删除和重命名，重命名可查看原路径。已有可靠的增删行统计时在列表中显示。
 - **Changes** 复用现有状态列表和单文件 Diff。**Commits** 先取所选提交的变更文件元数据，再取选中文件的补丁。文件列表的加载与单个补丁的大小分开，单文件补丁继续应用现有大小上限。历史提交沿用现有的比较语义，合并提交以第一父提交为基线，根提交以空树为基线。
 - 保留当前选中的文件。刷新后若该文件仍存在，就继续选中它。如果文件已消失，选中列表中的相邻文件。按工作区、视图、提交和路径匹配请求结果，防止快速切换或刷新时显示过期内容。补丁超限、加载失败、二进制和只有文件元数据变化分别显示对应状态，文件列表仍可继续浏览。
-- 保留 Files 编辑器调用的 `git_diff` 接口及其行号行为。提交按文件取补丁后，符号查询和图片预览也使用该文件对应的版本。[Source Control](../packages/desktop/src/features/source-control/SourceControl.tsx) · [数据加载](../packages/desktop/src/features/source-control/useSourceControl.ts) · [Git 读取](../packages/core/src/workspace/git.rs)
+- 保留 Files 编辑器调用的 `git_diff` 接口及其行号行为。提交按文件取补丁后，符号查询和图片预览也使用该文件对应的版本。[Source Control](../../packages/desktop/src/features/source-control/SourceControl.tsx) · [数据加载](../../packages/desktop/src/features/source-control/useSourceControl.ts) · [Git 读取](../../packages/core/src/workspace/git.rs)
 
 ## 2. 按变更块导航
 
 - 继续使用统一 Diff 和新旧行号，在变更块标题里显示受影响的符号。文件列表支持方向键选择。Diff 提供上一个和下一个变更块入口，文件边界处可继续到相邻文件。使用 ⌥↑ 和 ⌥↓ 跳转，快捷键仅在 Diff 区域获得焦点时生效，输入筛选词时保留正常编辑行为。
-- 使用现有解析得到的变更块顺序。长文件按块分批渲染，跳转时直接渲染并聚焦目标块附近，保留现有的内容上限。按块加载前后内容时，校对行号及顺序，确保每一行都可到达。[Diff View](../packages/desktop/src/features/source-control/Diff.tsx) · [Diff 解析](../packages/desktop/src/features/source-control/git-diff.ts)
+- 使用现有解析得到的变更块顺序。长文件按块分批渲染，跳转时直接渲染并聚焦目标块附近，保留现有的内容上限。按块加载前后内容时，校对行号及顺序，确保每一行都可到达。[Diff View](../../packages/desktop/src/features/source-control/Diff.tsx) · [Diff 解析](../../packages/desktop/src/features/source-control/git-diff.ts)
 
 ## 3. 按需展开上下文
 
 - 根据变更块的新旧行范围，在文件首尾和块之间显示可展开的未改动行。每次请求有限的行数，复用 Diff 行的渲染。先用统一视图验收，再根据实际使用决定是否增加左右对照。
-- 上下文与生成当前补丁的文件版本绑定。历史提交从对应的 Git 对象读取。工作区新版本若需从磁盘读取，沿用窗口工作区校验，并核对内容与补丁记录的版本一致。文件在审阅期间变化时，提示刷新后再展开。对缺失版本、超限文件和不适用的文件类型，继续展示已有 Diff 或预览。[上下文与符号的版本校验](../packages/core/src/git/review.rs)
+- 上下文与生成当前补丁的文件版本绑定。历史提交从对应的 Git 对象读取。工作区新版本若需从磁盘读取，沿用窗口工作区校验，并核对内容与补丁记录的版本一致。文件在审阅期间变化时，提示刷新后再展开。对缺失版本、超限文件和不适用的文件类型，继续展示已有 Diff 或预览。[上下文与符号的版本校验](../../packages/core/src/workspace/git/review.rs)
 
 ## 验收
 

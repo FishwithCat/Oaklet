@@ -11,7 +11,7 @@
 //! the paper against Oaklet's own data model; no upstream plugin code was
 //! copied. Upstream commit history was not vendored, so future diffs should
 //! compare behavior against the upstream default thresholds noted in
-//! `docs/token-economizer-implementation-plan.md`.
+//! `docs/archive/token-economizer-implementation-plan.md`.
 
 pub(crate) mod command;
 pub(crate) mod facts;
