@@ -231,7 +231,6 @@ fn projects_every_tool_once() {
         names,
         vec![
             "read_file",
-            "file_outline",
             "read_image",
             "write_file",
             "edit_file",
@@ -276,7 +275,6 @@ fn plan_tools_appear_only_in_planning_runs() {
 fn only_read_only_tools_are_concurrency_safe() {
     let registry = ToolRegistry::new();
     assert!(registry.is_concurrency_safe("read_file"));
-    assert!(registry.is_concurrency_safe("file_outline"));
     assert!(registry.is_concurrency_safe("read_image"));
     assert!(registry.is_concurrency_safe("list_dir"));
     assert!(registry.is_concurrency_safe("glob"));
@@ -316,7 +314,6 @@ async fn planning_gate_hides_writes_and_never_opens_them() {
     for allowed in [
         "assess_change",
         "read_file",
-        "file_outline",
         "read_image",
         "list_dir",
         "glob",
@@ -614,7 +611,7 @@ async fn a_successful_process_keeps_the_tool_result_ok() {
 #[test]
 fn pruned_tools_disappear_from_schemas_and_guidance_but_stay_resolvable() {
     let mut registry = ToolRegistry::new();
-    registry.set_pruned(["file_outline".to_string()]);
+    registry.set_pruned(["grep".to_string()]);
 
     let schemas = registry.schemas();
     let names: Vec<&str> = schemas
@@ -623,30 +620,30 @@ fn pruned_tools_disappear_from_schemas_and_guidance_but_stay_resolvable() {
         .iter()
         .filter_map(|schema| schema.pointer("/function/name").and_then(Value::as_str))
         .collect();
-    assert!(!names.contains(&"file_outline"));
+    assert!(!names.contains(&"grep"));
     assert!(names.contains(&"read_file"));
     assert!(
         registry
             .guidance_named()
             .iter()
-            .all(|(name, _)| *name != "file_outline")
+            .all(|(name, _)| *name != "grep")
     );
     // `get` must stay unfiltered for ensure_history_tool and execute checks.
-    assert!(registry.get("file_outline").is_some());
+    assert!(registry.get("grep").is_some());
 }
 
 #[tokio::test]
 async fn a_pruned_tool_rejects_calls_from_old_history_without_running() {
     let mut registry = ToolRegistry::new();
-    registry.set_pruned(["file_outline".to_string()]);
+    registry.set_pruned(["read_image".to_string()]);
     let (ctx, root, _handle) = context("pruned");
     let outcome = registry
         .execute(
             &ctx,
             &Allow,
-            "file_outline",
+            "read_image",
             "call-old",
-            json!({ "path": "src/main.rs" }),
+            json!({ "path": "missing.png" }),
         )
         .await;
     assert!(!outcome.ok);

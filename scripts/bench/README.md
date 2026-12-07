@@ -114,7 +114,7 @@ OAKLET_BENCH_TEST_DOCKER=1 python3 scripts/bench/test_isolation.py
 Each attempt has fresh worker and grading containers. The worker uses the
 production workspace tool registry, schemas and guidance. The model chooses
 inspection, editing and verification calls from that registry, including
-`grep` for text search and `file_outline` for declarations.
+`grep` for text search and `read_file` for source.
 
 The JSON records the available tools and the number of calls, dispatches,
 successes and edits for each tool.

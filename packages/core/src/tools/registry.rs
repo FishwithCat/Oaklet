@@ -8,8 +8,8 @@ use tauri::Manager;
 use super::output::bound_output;
 use super::{
     Access, ApprovalDecision, Approver, Cancel, FileDiff, ProcessOutcome, Tool, ToolContext,
-    ToolError, ToolOutcome, fs, image, jobs, likec4, mcp, outline, patch, plan, plan_diff,
-    plan_present, search, shell, skill, web, web_fetch,
+    ToolError, ToolOutcome, fs, image, jobs, likec4, mcp, patch, plan, plan_diff, plan_present,
+    search, shell, skill, web, web_fetch,
 };
 
 /// All tools available to the agent, in model-visible order.
@@ -97,7 +97,6 @@ impl ToolRegistry {
                 Box::new(plan::AssessChange),
                 Box::new(plan_present::PresentPlan),
                 Box::new(fs::ReadFile),
-                Box::new(outline::FileOutline),
                 Box::new(image::ReadImage),
                 Box::new(fs::WriteFile),
                 Box::new(fs::EditFile),

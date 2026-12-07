@@ -131,7 +131,7 @@ mod snapshot_tests {
         let store = Store::in_memory().unwrap();
         store.create_session("s", "/work/a", 1).unwrap();
         store
-            .prune_tools("/repo", &["file_outline".to_string()], 2)
+            .prune_tools("/repo", &["read_image".to_string()], 2)
             .unwrap();
 
         let mut tools = ToolRegistry::new();
@@ -139,19 +139,19 @@ mod snapshot_tests {
             &store, "s", "m1", "/work/a", "/repo", &mut tools, false, true,
         )
         .unwrap();
-        assert!(!tools.visible_names().contains(&"file_outline".to_string()));
+        assert!(!tools.visible_names().contains(&"read_image".to_string()));
 
         // A later workspace prune must not change the frozen session.
         store
-            .prune_tools("/repo", &["read_image".to_string()], 3)
+            .prune_tools("/repo", &["glob".to_string()], 3)
             .unwrap();
         let mut same = ToolRegistry::new();
         prepare(
             &store, "s", "m1", "/work/a", "/repo", &mut same, false, true,
         )
         .unwrap();
-        assert!(!same.visible_names().contains(&"file_outline".to_string()));
-        assert!(same.visible_names().contains(&"read_image".to_string()));
+        assert!(!same.visible_names().contains(&"read_image".to_string()));
+        assert!(same.visible_names().contains(&"glob".to_string()));
 
         // A model change is a cold boundary and rebuilds the snapshot.
         let mut changed = ToolRegistry::new();
@@ -166,21 +166,13 @@ mod snapshot_tests {
             true,
         )
         .unwrap();
-        assert!(
-            !changed
-                .visible_names()
-                .contains(&"file_outline".to_string())
-        );
         assert!(!changed.visible_names().contains(&"read_image".to_string()));
+        assert!(!changed.visible_names().contains(&"glob".to_string()));
 
         // Refresh clears the snapshot even for the same model.
         store.clear_session_prefixes("/work/a").unwrap();
         store
-            .restore_tools(
-                "/repo",
-                &["file_outline".to_string(), "read_image".to_string()],
-                4,
-            )
+            .restore_tools("/repo", &["read_image".to_string(), "glob".to_string()], 4)
             .unwrap();
         let mut refreshed = ToolRegistry::new();
         prepare(
@@ -197,12 +189,8 @@ mod snapshot_tests {
         assert!(
             refreshed
                 .visible_names()
-                .contains(&"file_outline".to_string())
-        );
-        assert!(
-            refreshed
-                .visible_names()
                 .contains(&"read_image".to_string())
         );
+        assert!(refreshed.visible_names().contains(&"glob".to_string()));
     }
 }

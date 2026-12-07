@@ -32,7 +32,7 @@ const ALWAYS_KEEP: &[&str] = &[
 ];
 
 /// Built-ins that may be pruned after strong evidence.
-const OPTIONAL: &[&str] = &["web_search", "web_fetch", "file_outline", "read_image"];
+const OPTIONAL: &[&str] = &["web_search", "web_fetch", "read_image"];
 
 /// The plugin default: at least ten prompts across two sessions.
 const PROMPT_THRESHOLD: usize = 10;
