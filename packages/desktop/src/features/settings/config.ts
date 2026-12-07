@@ -26,6 +26,7 @@ export type AppConfig = {
   searchApiKey: string;
   allowAllCommands: boolean;
   keepWorktreesOnArchive: boolean;
+  programmaticToolCalling: boolean;
   mcpServers: McpServers;
   economizer: EconomizerConfig;
   workspace: string;

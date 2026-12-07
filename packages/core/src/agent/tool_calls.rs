@@ -205,7 +205,14 @@ impl ToolRun<'_> {
         let recorded_args = Ok(args.clone());
         let outcome = self
             .tools
-            .execute(self.tool_context, &approver, &call.name, &call.id, args)
+            .execute_with_touches(
+                self.tool_context,
+                &approver,
+                &call.name,
+                &call.id,
+                args,
+                &mut batch.instruction_touches,
+            )
             .await;
         let moved = outcome.ok && matches!(call.name.as_str(), "enter_worktree" | "exit_worktree");
         record(

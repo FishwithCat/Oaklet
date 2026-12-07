@@ -7,7 +7,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::diff::{FileDiff, compute_diffs};
-use super::{Tool, ToolAccess, ToolContext, ToolError, ToolOutput, Workspace, parse_args};
+use super::{
+    RegisteredCall, Tool, ToolAccess, ToolContext, ToolError, ToolOutput, Workspace, parse_args,
+};
 
 const DEFAULT_READ_LINES: usize = 400;
 const MAX_LIST_ENTRIES: usize = 500;
@@ -160,16 +162,31 @@ impl Tool for ReadFile {
         ctx: &'a ToolContext,
         args: Value,
     ) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
-        let workspace = ctx.workspace.clone();
-        let spill_root = ctx.spill_root.clone();
-        Box::pin(async move {
-            match tokio::task::spawn_blocking(move || read_file(&workspace, &spill_root, args))
-                .await
-            {
-                Ok(result) => result.map(ToolOutput::text),
-                Err(error) => Err(ToolError::Failed(format!("Read task failed: {error}"))),
-            }
-        })
+        Box::pin(read_file_output(ctx, args, true))
+    }
+
+    fn execute_registered<'a>(
+        &'a self,
+        ctx: &'a ToolContext,
+        args: Value,
+        call: RegisteredCall<'a>,
+    ) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        Box::pin(read_file_output(ctx, args, !call.nested))
+    }
+}
+
+async fn read_file_output(
+    ctx: &ToolContext,
+    args: Value,
+    allow_spill: bool,
+) -> Result<ToolOutput, ToolError> {
+    let workspace = ctx.workspace.clone();
+    let spill_root = allow_spill.then(|| ctx.spill_root.clone());
+    match tokio::task::spawn_blocking(move || read_file(&workspace, spill_root.as_deref(), args))
+        .await
+    {
+        Ok(result) => result.map(ToolOutput::text),
+        Err(error) => Err(ToolError::Failed(format!("Read task failed: {error}"))),
     }
 }
 
@@ -181,13 +198,20 @@ struct ReadFileArgs {
     limit: Option<usize>,
 }
 
-fn read_file(workspace: &Workspace, spill_root: &Path, args: Value) -> Result<String, ToolError> {
+fn read_file(
+    workspace: &Workspace,
+    spill_root: Option<&Path>,
+    args: Value,
+) -> Result<String, ToolError> {
     let args: ReadFileArgs = parse_args(args)?;
     let path = match workspace.resolve(&args.path) {
         Ok(path) => path,
         // Spill files live outside the workspace; allow only paths under the
         // app's spill root so the marker's retrieval instruction works.
         Err(error) => {
+            let Some(spill_root) = spill_root else {
+                return Err(error.into());
+            };
             let root = spill_root.canonicalize().map_err(|_| error.clone())?;
             let real = Path::new(&args.path)
                 .canonicalize()
@@ -546,7 +570,7 @@ mod tests {
 
         let page = read_file(
             &ctx.workspace,
-            &ctx.spill_root,
+            Some(&ctx.spill_root),
             json!({ "path": "src/hello.txt", "offset": 2, "limit": 1 }),
         )
         .unwrap();
@@ -659,12 +683,12 @@ mod tests {
         let (ctx, root, _handle) = context("args");
         let unknown = read_file(
             &ctx.workspace,
-            &ctx.spill_root,
+            Some(&ctx.spill_root),
             json!({ "path": "x", "nope": 1 }),
         )
         .unwrap_err();
         assert!(unknown.to_string().contains("unknown field"));
-        let missing = read_file(&ctx.workspace, &ctx.spill_root, json!({})).unwrap_err();
+        let missing = read_file(&ctx.workspace, Some(&ctx.spill_root), json!({})).unwrap_err();
         assert!(missing.to_string().contains("missing field"));
         std::fs::remove_dir_all(&root).ok();
     }
@@ -678,7 +702,7 @@ mod tests {
 
         let error = read_file(
             &ctx.workspace,
-            &ctx.spill_root,
+            Some(&ctx.spill_root),
             json!({ "path": secret.to_str().unwrap() }),
         )
         .unwrap_err();
@@ -688,7 +712,7 @@ mod tests {
             crate::shared::spill::save(&ctx.spill_root, "session", "out", "spill text").unwrap();
         let text = read_file(
             &ctx.workspace,
-            &ctx.spill_root,
+            Some(&ctx.spill_root),
             json!({ "path": spilled.path.to_str().unwrap() }),
         )
         .unwrap();

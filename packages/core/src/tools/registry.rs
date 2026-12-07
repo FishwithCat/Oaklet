@@ -5,11 +5,11 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use tauri::Manager;
 
-use super::output::bound_output;
+use super::output::{TOOL_OUTPUT_THRESHOLD_CHARS, bound_output};
 use super::{
-    Access, ApprovalDecision, Approver, Cancel, FileDiff, ProcessOutcome, Tool, ToolContext,
-    ToolError, ToolOutcome, fs, image, jobs, likec4, mcp, patch, plan, plan_diff, plan_present,
-    search, shell, skill, web, web_fetch,
+    Access, ApprovalDecision, Approver, Cancel, FileDiff, ProcessOutcome, RegisteredCall, Tool,
+    ToolContext, ToolError, ToolOutcome, fs, image, jobs, likec4, mcp, patch, plan, plan_diff,
+    plan_present, ptc, search, shell, skill, web, web_fetch,
 };
 
 /// All tools available to the agent, in model-visible order.
@@ -58,6 +58,16 @@ impl ToolRegistry {
             node: node.clone(),
             helper: helper.clone(),
         }));
+        if config.programmatic_tool_calling {
+            match node.as_deref().zip(helper.as_deref()).and_then(|(node, helper)| {
+                ptc::RunCode::from_helper(node, helper)
+            }) {
+                Some(tool) => registry.push(Box::new(tool)),
+                None => registry.warnings.push(
+                    "Programmatic tool calling runtime is unavailable. Reinstall Oaklet or rebuild its helper.".into(),
+                ),
+            }
+        }
         registry
             .tools
             .push(Box::new(plan_diff::ValidateDiff::new(node, helper)));
@@ -75,7 +85,11 @@ impl ToolRegistry {
             config.mcp_servers.len()
         ));
         registry.tools.extend(tools);
-        registry.warnings = warnings;
+        registry.warnings.extend(
+            warnings
+                .into_iter()
+                .map(|warning| format!("MCP warning: {warning}")),
+        );
         let search_key = if config.search_api_key.trim().is_empty() {
             config.api_key.trim()
         } else {
@@ -220,7 +234,7 @@ impl ToolRegistry {
             .collect()
     }
 
-    /// MCP servers that could not be started during discovery.
+    /// Optional tool capabilities that could not be started during discovery.
     pub fn warnings(&self) -> &[String] {
         &self.warnings
     }
@@ -270,6 +284,41 @@ impl ToolRegistry {
         call_id: &str,
         args: Value,
     ) -> ToolOutcome {
+        self.execute_with_touches(ctx, approver, name, call_id, args, &mut Vec::new())
+            .await
+    }
+
+    pub(crate) async fn execute_with_touches(
+        &self,
+        ctx: &ToolContext,
+        approver: &dyn Approver,
+        name: &str,
+        call_id: &str,
+        args: Value,
+        instruction_touches: &mut Vec<PathBuf>,
+    ) -> ToolOutcome {
+        self.execute_call(
+            ctx,
+            name,
+            args,
+            RegisteredCall {
+                registry: self,
+                approver,
+                id: call_id,
+                instruction_touches,
+                nested: false,
+            },
+        )
+        .await
+    }
+
+    pub(super) async fn execute_call(
+        &self,
+        ctx: &ToolContext,
+        name: &str,
+        args: Value,
+        call: RegisteredCall<'_>,
+    ) -> ToolOutcome {
         let Some(tool) = self.get(name) else {
             return ToolOutcome::failure(ToolError::Unknown(name.to_string()).to_string());
         };
@@ -300,7 +349,7 @@ impl ToolRegistry {
         }
 
         if let Some(request) = tool.approval(&args) {
-            match approver.approve(request).await {
+            match call.approver.approve(request).await {
                 ApprovalDecision::Allow => {}
                 ApprovalDecision::Deny => {
                     return ToolOutcome::failure_with_outcome(
@@ -317,12 +366,23 @@ impl ToolRegistry {
             }
         }
 
+        let call_id = call.id;
+        let nested = call.nested;
+        let bound = |text| {
+            if nested {
+                // Intermediate results stay in memory with the program.
+                super::cap(text, TOOL_OUTPUT_THRESHOLD_CHARS)
+            } else {
+                bound_output(ctx, name, call_id, text)
+            }
+        };
+        let execution = tool.execute_registered(ctx, args, call);
         let result = match tool.timeout() {
-            Some(limit) => match tokio::time::timeout(limit, tool.execute(ctx, args)).await {
+            Some(limit) => match tokio::time::timeout(limit, execution).await {
                 Ok(result) => result,
                 Err(_) => Err(ToolError::Timeout(limit)),
             },
-            None => tool.execute(ctx, args).await,
+            None => execution.await,
         };
 
         match result {
@@ -332,7 +392,7 @@ impl ToolRegistry {
                 let ok = !output.outcome.as_ref().is_some_and(ProcessOutcome::failed);
                 ToolOutcome {
                     ok,
-                    output: bound_output(ctx, name, call_id, output.text),
+                    output: bound(output.text),
                     images: output.images,
                     diffs: output.diffs,
                     outcome: output.outcome,
@@ -344,10 +404,7 @@ impl ToolRegistry {
                     ToolError::Cancelled => Some(ProcessOutcome::Cancelled),
                     _ => None,
                 };
-                ToolOutcome::failure_with_outcome(
-                    bound_output(ctx, name, call_id, error.to_string()),
-                    outcome,
-                )
+                ToolOutcome::failure_with_outcome(bound(error.to_string()), outcome)
             }
         }
     }

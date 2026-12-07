@@ -20,6 +20,7 @@ mod plan;
 mod plan_diff;
 mod plan_present;
 pub(crate) mod principles;
+mod ptc;
 mod registry;
 pub(crate) mod search;
 mod shell;
@@ -41,7 +42,7 @@ pub(crate) use output::{cap, spill_pointer};
 pub(crate) use plan_diff::draft_path;
 pub use registry::ToolRegistry;
 use tool::parse_args;
-pub use tool::{ApprovalDecision, ApprovalRequest, Approver, Tool, ToolError};
+pub use tool::{ApprovalDecision, ApprovalRequest, Approver, RegisteredCall, Tool, ToolError};
 pub use workspace::Workspace;
 
 /// Release process-wide tool resources during app shutdown.

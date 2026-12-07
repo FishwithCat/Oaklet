@@ -39,7 +39,7 @@ type EconomizerStatus = {
   prefixChanges: number;
 };
 
-type EconomizerFields = Pick<AppConfig, "economizer">;
+type AgentFields = Pick<AppConfig, "economizer" | "programmaticToolCalling">;
 
 // Status messages live next to the section whose action produced them, so a
 // click is confirmed where the user is looking.
@@ -59,8 +59,8 @@ export function EconomizerSettings({
   draft,
   onChange,
 }: {
-  draft: EconomizerFields;
-  onChange: (changes: Partial<EconomizerFields>) => void;
+  draft: AgentFields;
+  onChange: (changes: Partial<AgentFields>) => void;
 }) {
   const [status, setStatus] = useState<EconomizerStatus | null>(null);
   const [error, setError] = useState("");
@@ -186,6 +186,22 @@ export function EconomizerSettings({
   return (
     <div className="economizer-settings">
       <div className="agent-switch-list">
+        <label className="settings-check">
+          <input
+            type="checkbox"
+            checked={draft.programmaticToolCalling}
+            onChange={(event) =>
+              onChange({ programmaticToolCalling: event.target.checked })
+            }
+          />
+          <span>
+            <strong>Programmatic tool calling (experimental)</strong>
+            <span className="field-hint">
+              Lets the agent combine file searches and reads in one JavaScript
+              call and return selected results.
+            </span>
+          </span>
+        </label>
         <label className="settings-check">
           <input
             type="checkbox"

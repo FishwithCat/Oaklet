@@ -1,10 +1,19 @@
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 use futures_util::future::BoxFuture;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::{FileDiff, ToolAccess, ToolContext, ToolOutput};
+use super::{FileDiff, ToolAccess, ToolContext, ToolOutput, ToolRegistry};
+
+/// Registry services for a tool that dispatches calls to other tools.
+pub struct RegisteredCall<'a> {
+    pub(crate) registry: &'a ToolRegistry,
+    pub(crate) approver: &'a dyn Approver,
+    pub(crate) id: &'a str,
+    pub(crate) instruction_touches: &'a mut Vec<PathBuf>,
+    pub(crate) nested: bool,
+}
 
 /// One capability exposed to the model.
 pub trait Tool: Send + Sync {
@@ -54,6 +63,15 @@ pub trait Tool: Send + Sync {
         ctx: &'a ToolContext,
         args: Value,
     ) -> BoxFuture<'a, Result<ToolOutput, ToolError>>;
+
+    fn execute_registered<'a>(
+        &'a self,
+        ctx: &'a ToolContext,
+        args: Value,
+        _call: RegisteredCall<'a>,
+    ) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+        self.execute(ctx, args)
+    }
 }
 
 /// Human-facing details for one approval card.

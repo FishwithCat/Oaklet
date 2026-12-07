@@ -90,6 +90,8 @@ pub struct AppConfig {
     pub allow_all_commands: bool,
     #[serde(default)]
     pub keep_worktrees_on_archive: bool,
+    #[serde(default)]
+    pub programmatic_tool_calling: bool,
     #[serde(default, deserialize_with = "deserialize_mcp_servers")]
     pub mcp_servers: BTreeMap<String, McpServerConfig>,
     /// TokenEconomizer behavior, nested so the three switches stay together.
@@ -255,6 +257,7 @@ impl Default for AppConfig {
             search_api_key: String::new(),
             allow_all_commands: true,
             keep_worktrees_on_archive: false,
+            programmatic_tool_calling: false,
             mcp_servers: BTreeMap::new(),
             economizer: EconomizerConfig::default(),
             workspace: default_workspace(),
@@ -585,6 +588,15 @@ mod tests {
     fn configs_saved_before_allow_all_commands_default_to_allowed() {
         let config: AppConfig = serde_json::from_str(r#"{"model":"m"}"#).unwrap();
         assert!(config.allow_all_commands);
+    }
+
+    #[test]
+    fn programmatic_tool_calling_is_opt_in() {
+        let old: AppConfig = serde_json::from_str(r#"{"model":"m"}"#).unwrap();
+        assert!(!old.programmatic_tool_calling);
+        let enabled: AppConfig =
+            serde_json::from_str(r#"{"programmaticToolCalling":true}"#).unwrap();
+        assert!(enabled.programmatic_tool_calling);
     }
 
     #[test]

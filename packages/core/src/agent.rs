@@ -70,11 +70,11 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
     let tools_started = std::time::Instant::now();
     let mut tools = workspace_tools(&ctx, &config, &cancel).await;
     let tools_ms = tools_started.elapsed().as_millis();
-    // MCP startup warnings used to sit in the system prompt, which made a
+    // Discovery warnings used to sit in the system prompt, which made a
     // temporary server failure rewrite the cached prefix. They are user-facing
     // notices now; the model gets an unknown-tool result if it tries one.
     for warning in tools.warnings() {
-        ctx.record_notice(Tone::Muted, format!("MCP warning: {warning}"));
+        ctx.record_notice(Tone::Muted, warning.clone());
     }
     if cancel.is_cancelled() {
         crate::tools::shutdown_workspace(workspace.root());

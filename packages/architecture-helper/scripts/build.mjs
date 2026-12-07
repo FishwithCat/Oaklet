@@ -3,7 +3,7 @@
  * Builds the self-contained helper bundles that Tauri ships.
  *
  * The helper used to be packaged as `node_modules`, which added ~90 MB to the
- * app. Both entrypoints are now bundled with esbuild. `jiti/static` must be
+ * app. The entrypoints are bundled with esbuild. `jiti/static` must be
  * used instead of `jiti` so TypeScript LikeC4 configs still load from inside a
  * bundle; plain jiti resolves its Babel transform relative to `import.meta.url`
  * and silently falls back to the default project config when bundled.
@@ -22,9 +22,10 @@ const packageJson = JSON.parse(await readFile(join(helper, "package.json"), "utf
 await rm(dist, { recursive: true, force: true });
 await mkdir(dist, { recursive: true });
 
+const entries = ["src/compile.mjs", "src/mcp.mjs", "src/ptc.mjs"];
 const result = await build({
   absWorkingDir: helper,
-  entryPoints: ["src/compile.mjs", "src/mcp.mjs"],
+  entryPoints: entries,
   outdir: join(dist, "src"),
   bundle: true,
   splitting: true,
@@ -70,7 +71,7 @@ await writeFile(
     {
       format: 1,
       helperVersion: packageJson.version,
-      entries: ["src/compile.mjs", "src/mcp.mjs"],
+      entries,
       files,
     },
     null,
