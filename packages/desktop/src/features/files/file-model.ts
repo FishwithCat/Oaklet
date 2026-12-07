@@ -94,3 +94,7 @@ export function savedText(content: string, original: string): string {
 export function isMarkdownPath(path: string): boolean {
   return /\.(md|mdx)$/i.test(path);
 }
+
+export function isHtmlPath(path: string): boolean {
+  return /\.(html|htm)$/i.test(path);
+}

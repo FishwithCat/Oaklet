@@ -54,6 +54,7 @@ button.files-entry.selected, button.files-entry.selected:hover:not(:disabled) { 
 .files-editor .cm-editor .cm-selectionBackground { background: var(--accent-surface-hover) !important; }
 .files-editor .cm-editor .cm-cursor { border-left-color: var(--text); border-left-width: 2px; }
 .files-preview { flex: 1; min-height: 0; overflow: auto; padding: 20px; font-size: var(--files-preview-font-size, 12px); line-height: 1.7; }
+.files-html-preview { flex: 1; min-height: 0; width: 100%; border: 0; }
 .files-preview .markdown { max-width: 900px; margin: 0 auto; }
 .files-preview .markdown :is(h1, h2, h3, h4, h5, h6) { margin: 24px 0 12px; line-height: 1.35; font-weight: 600; }
 .files-preview .markdown h1 { font-size: calc(var(--files-preview-font-size, 12px) * 5 / 3); }

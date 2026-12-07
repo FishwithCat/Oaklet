@@ -9,7 +9,7 @@ use tauri::{State, WebviewWindow};
 use crate::shared::syntax::{self, Grammar, Outline};
 use crate::{SharedState, tools::Workspace};
 
-const MAX_BYTES: u64 = 2_000_000;
+pub(super) const MAX_BYTES: u64 = 2_000_000;
 /// Matches the composer's text attachment cap; larger drops keep their path.
 const MAX_DROP_TEXT_BYTES: u64 = 200_000;
 const MAX_FIND_RESULTS: usize = 20_000;
@@ -23,7 +23,7 @@ pub struct Entry {
     directory: bool,
 }
 
-fn workspace(
+pub(super) fn workspace(
     state: &SharedState,
     window: &WebviewWindow,
     expected: &str,
@@ -295,7 +295,7 @@ fn delete(root: &Workspace, input: &str) -> Result<(), String> {
     .map_err(|e| format!("Cannot delete item: {e}"))
 }
 
-fn resolve(root: &Workspace, input: &str) -> Result<PathBuf, String> {
+pub(super) fn resolve(root: &Workspace, input: &str) -> Result<PathBuf, String> {
     // The shared resolver trims tool input; never silently select a different file.
     if input.trim() != input {
         return Err("Paths with leading or trailing whitespace are not supported.".into());

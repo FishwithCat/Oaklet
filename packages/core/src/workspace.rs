@@ -6,4 +6,5 @@ pub(crate) mod architecture;
 pub(crate) mod files;
 pub(crate) mod git;
 pub(crate) mod instructions;
+pub(crate) mod preview;
 pub(crate) mod worktrees;

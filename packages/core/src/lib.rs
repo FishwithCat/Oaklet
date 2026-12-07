@@ -25,6 +25,16 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(workspace::preview::PreviewSessions::default())
+        .on_page_load(|webview, payload| {
+            use tauri::Manager;
+
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                webview
+                    .state::<workspace::preview::PreviewSessions>()
+                    .close_window(webview.label());
+            }
+        })
         .setup(app::setup)
         .invoke_handler(tauri::generate_handler![
             app::config::load_config,
@@ -72,6 +82,8 @@ pub fn run() {
             workspace::files::files_save,
             workspace::files::files_rename,
             workspace::files::files_delete,
+            workspace::preview::files_preview_start,
+            workspace::preview::files_preview_stop,
             workspace::git::git_log,
             workspace::git::git_switch,
             workspace::git::git_changes,

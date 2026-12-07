@@ -19,11 +19,12 @@ import { PaneResizer } from "../../shared/PaneResizer";
 import { errorText } from "../../shared/error-text";
 import { supportsOutline } from "../../shared/source-symbol";
 import { FileOutline } from "./FileOutline";
+import { HtmlPreview } from "./HtmlPreview";
 import type { FileEditorHandle } from "./FileEditor";
 import { fileLanguage } from "./file-language";
 import { previewFontShortcut } from "../../app/shortcuts";
 import { changedLines, isImagePath, parseDiff, type ChangedLine } from "../source-control/git-diff";
-import { absolutePath, breadcrumbParts, editorText, isMarkdownPath, pathWithin, savedText, type FileChange, type FileEntry } from "./file-model";
+import { absolutePath, breadcrumbParts, editorText, isHtmlPath, isMarkdownPath, pathWithin, savedText, type FileChange, type FileEntry } from "./file-model";
 
 import { FileTree } from "./FileTree";
 import { FileSearch } from "./FileSearch";
@@ -63,6 +64,7 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
   const [error, setError] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [preview, setPreview] = useState(false);
+  const [previewRevision, setPreviewRevision] = useState(0);
   const [previewFontSize, setPreviewFontSize] = useState(PREVIEW_FONT_SIZE_DEFAULT);
   const [syntax, setSyntax] = useState<Extension>([]);
   const [editorReadyPath, setEditorReadyPath] = useState<string | null>(null);
@@ -76,6 +78,7 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const openPath = document?.path ?? image?.path;
+  const html = document !== null && isHtmlPath(document.path);
 
   function closeDocument() {
     setDocument(null);
@@ -119,7 +122,7 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
   }, [document?.path]);
 
   useEffect(() => {
-    if (!active || !preview) return;
+    if (!active || !preview || html) return;
     function onKeyDown(event: KeyboardEvent) {
       const action = previewFontShortcut(event);
       if (action === 0) return;
@@ -132,7 +135,7 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, preview]);
+  }, [active, preview, html]);
 
   useEffect(() => {
     if (!active) setSearchOpen(false);
@@ -235,7 +238,7 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
         const next = renamed + affected.slice(path.length);
         setDocument((current) => current && { ...current, path: next });
         setImage((current) => current && { ...current, path: next });
-        if (!isMarkdownPath(next)) setPreview(false);
+        if (!isMarkdownPath(next) && !isHtmlPath(next)) setPreview(false);
       }
       return { path: renamed };
     } finally {
@@ -320,13 +323,17 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
                     source={document.original} dirty={dirty} busy={busy || editorReadyPath !== document.path}
                     onJump={(line) => editor.current?.jumpToLine(line)} />
                 )}
-                <button className="ghost icon-button" disabled={busy} aria-label="Reload file" title="Reload file" onClick={() => void openFile(openPath)}><Refresh3Regular size={14} /></button>
-                {document && isMarkdownPath(document.path) && <button className="ghost icon-button" aria-label="Preview" title={preview ? "Show source" : "Preview"} aria-pressed={preview} onClick={() => setPreview(!preview)}>{preview ? <CodeRegular size={14} /> : <EyeRegular size={14} />}</button>}
+                {html && preview
+                  ? <button className="ghost icon-button" aria-label="Reload preview" title="Reload preview" onClick={() => setPreviewRevision((revision) => revision + 1)}><Refresh3Regular size={14} /></button>
+                  : <button className="ghost icon-button" disabled={busy} aria-label="Reload file" title="Reload file" onClick={() => void openFile(openPath)}><Refresh3Regular size={14} /></button>}
+                {document && (html || isMarkdownPath(document.path)) && <button className="ghost icon-button" aria-label="Preview" title={preview ? "Show source" : "Preview"} aria-pressed={preview} onClick={() => setPreview(!preview)}>{preview ? <CodeRegular size={14} /> : <EyeRegular size={14} />}</button>}
                 <button className="ghost icon-button" disabled={busy} aria-label="Close file" title="Close file" onClick={async () => { if (await canLeave()) closeDocument(); }}><CloseRegular size={14} /></button>
               </div>
             </div>
             {image ? <div className="files-image"><button type="button" className="files-image-button" title="Enlarge image" aria-label={`Enlarge ${image.path}`} onClick={() => setEnlarged(true)}><img src={image.src} alt={image.path} /></button></div> :
-              document && (preview ? <div className="files-preview" style={{ "--files-preview-font-size": `${previewFontSize}px` } as CSSProperties}><MarkdownText text={document.content} /></div> :
+              document && (preview ? (html
+                ? active && <HtmlPreview key={`${document.path}:${previewRevision}`} workspace={workspace} path={document.path} content={document.content} />
+                : <div className="files-preview" style={{ "--files-preview-font-size": `${previewFontSize}px` } as CSSProperties}><MarkdownText text={document.content} /></div>) :
                 <Suspense fallback={<div className="files-editor" />}>
                   <FileEditor key={document.path} ref={editor} path={document.path} value={document.content} syntax={syntax} readOnly={busy}
                     onReadyChange={setEditorReadyPath}

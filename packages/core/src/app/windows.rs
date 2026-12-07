@@ -464,6 +464,9 @@ pub(crate) fn handle_window_event(window: &Window, event: &WindowEvent) {
         }
         WindowEvent::Destroyed => {
             cleanup_window(&state, window.label());
+            window
+                .state::<crate::workspace::preview::PreviewSessions>()
+                .close_window(window.label());
         }
         _ => {}
     }
