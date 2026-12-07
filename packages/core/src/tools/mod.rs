@@ -26,7 +26,6 @@ mod registry;
 pub(crate) mod search;
 mod shell;
 pub(crate) mod skill;
-mod structure;
 #[cfg(test)]
 pub(crate) mod test_support;
 mod tool;

@@ -382,16 +382,14 @@ Adding a tool does not touch the agent loop or the chat UI.
 ### Built-in tools
 
 The registry includes `read_file`, `file_outline`, `read_image`, `write_file`,
-`edit_file`, `apply_patch`, `list_dir`, `glob`, `grep`, `structural_search`,
-`run_command`, `job_list`, `job_output`, `job_kill`, `web_fetch`, and
-`likec4_mcp`. Depending on configuration and session state, it also exposes
+`edit_file`, `apply_patch`, `list_dir`, `glob`, `grep`, `run_command`,
+`job_list`, `job_output`, `job_kill`, `web_fetch`, and `likec4_mcp`. Depending
+on configuration and session state, it also exposes
 `skill`, external MCP tools, `web_search`, and `history_read`.
 
 `file_outline` returns declarations and line ranges in saved Rust,
 JavaScript, JSX, TypeScript, TSX, Python, and Java files. File edits can report
-suspected syntax errors in those languages after writing. `structural_search`
-finds `invoke(...)` calls in JavaScript or TypeScript and functions marked
-with `#[tauri::command]` or `#[test]` in Rust.
+suspected syntax errors in those languages after writing.
 
 `grep` searches saved text files with a Rust regular expression. Pass
 `pattern`, plus `path` and `include` to scope it, and `mode` (`content`,

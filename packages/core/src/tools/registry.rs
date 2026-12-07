@@ -9,7 +9,7 @@ use super::output::bound_output;
 use super::{
     Access, ApprovalDecision, Approver, Cancel, FileDiff, ProcessOutcome, Tool, ToolContext,
     ToolError, ToolOutcome, fs, image, jobs, likec4, mcp, outline, patch, plan, plan_diff,
-    plan_present, search, shell, skill, structure, web, web_fetch,
+    plan_present, search, shell, skill, web, web_fetch,
 };
 
 /// All tools available to the agent, in model-visible order.
@@ -105,7 +105,6 @@ impl ToolRegistry {
                 Box::new(fs::ListDir),
                 Box::new(search::Glob),
                 Box::new(search::Grep),
-                Box::new(structure::StructuralSearch),
                 Box::new(shell::RunCommand),
                 Box::new(jobs::JobList),
                 Box::new(jobs::JobOutput),

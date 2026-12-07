@@ -20,7 +20,6 @@ const ALWAYS_KEEP: &[&str] = &[
     "list_dir",
     "glob",
     "grep",
-    "structural_search",
     "run_command",
     "job_list",
     "job_output",
