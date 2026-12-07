@@ -132,7 +132,8 @@ jobs:
           done
 
           contents="$(dpkg-deb -c "$deb")"
-          if ! grep -qE '/usr/bin/oak$' <<< "$contents"; then
+          # Tauri stores paths relative to the package root, without a leading slash.
+          if ! grep -qE '[[:space:]](\./|/)?usr/bin/oak$' <<< "$contents"; then
             echo "::error::The package has no oak command"
             exit 1
           fi
