@@ -1,0 +1,201 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  blockedBy,
+  boardColumns,
+  filterTasks,
+  priorityLabel,
+  relativeTime,
+  shortSha,
+  sortTasks,
+  stepColumn,
+  stepFileLabel,
+  stepStatusLabel,
+  taskActions,
+  taskCounts,
+  taskProgress,
+  taskStatusLabel,
+} from "../src/features/queue/queue-model.ts";
+
+function makeStep(number, status = "pending", extra = {}) {
+  return {
+    number,
+    title: `Step ${number}`,
+    outcome: `Outcome ${number}`,
+    files: [],
+    components: [],
+    dependsOn: [],
+    verification: "pnpm test",
+    status,
+    note: null,
+    commitSha: null,
+    ...extra,
+  };
+}
+
+function makeTask(overrides = {}) {
+  return {
+    id: "t1",
+    title: "Implement the queue",
+    status: "ready",
+    priority: "normal",
+    objective: "Add the queue view.",
+    changes: "Add pages and tests.",
+    steps: [makeStep(1), makeStep(2)],
+    risks: [],
+    questions: [],
+    sourceSessionId: "s1",
+    sourceSessionTitle: "Queue discussion",
+    sessionId: null,
+    branch: null,
+    worktreePath: null,
+    error: null,
+    createdAt: 1,
+    updatedAt: 10,
+    ...overrides,
+  };
+}
+
+test("stepColumn maps progress rows to the four board columns", () => {
+  assert.equal(stepColumn(makeStep(1, "pending")), "pending");
+  assert.equal(stepColumn(makeStep(1, "running")), "running");
+  assert.equal(stepColumn(makeStep(1, "failed")), "blocked");
+  assert.equal(stepColumn(makeStep(1, "done")), "done");
+});
+
+test("boardColumns keeps the fixed order and sorts each column by step number", () => {
+  const task = makeTask({
+    steps: [
+      makeStep(3, "done"),
+      makeStep(1, "pending"),
+      makeStep(4, "running"),
+      makeStep(2, "failed"),
+    ],
+  });
+  const columns = boardColumns(task);
+  assert.deepEqual(
+    columns.map(({ id, title, steps }) => ({
+      id,
+      title,
+      numbers: steps.map((step) => step.number),
+    })),
+    [
+      { id: "pending", title: "Pending", numbers: [1] },
+      { id: "running", title: "In Progress", numbers: [4] },
+      { id: "blocked", title: "Blocked", numbers: [2] },
+      { id: "done", title: "Done", numbers: [3] },
+    ],
+  );
+});
+
+test("blockedBy includes unfinished dependencies and strict-order predecessors", () => {
+  const task = makeTask({
+    steps: [
+      makeStep(1, "done"),
+      makeStep(2, "pending"),
+      makeStep(3, "pending", { dependsOn: [1] }),
+      makeStep(4, "pending", { dependsOn: [2] }),
+    ],
+  });
+  const [, second, third, fourth] = task.steps;
+  assert.deepEqual(blockedBy(second, task), []);
+  assert.deepEqual(blockedBy(third, task), [2]);
+  assert.deepEqual(blockedBy(fourth, task), [2, 3]);
+  assert.deepEqual(blockedBy(makeStep(1, "done"), task), []);
+});
+
+test("taskProgress counts only completed steps", () => {
+  const task = makeTask({
+    steps: [
+      makeStep(1, "done"),
+      makeStep(2, "done"),
+      makeStep(3, "failed"),
+      makeStep(4, "pending"),
+    ],
+  });
+  assert.deepEqual(taskProgress(task), { done: 2, total: 4 });
+  assert.deepEqual(taskProgress(makeTask({ steps: [] })), { done: 0, total: 0 });
+});
+
+test("taskActions follows the task status", () => {
+  assert.deepEqual(taskActions(makeTask({ status: "ready" })), ["execute", "remove"]);
+  assert.deepEqual(taskActions(makeTask({ status: "running" })), ["stop", "open"]);
+  assert.deepEqual(taskActions(makeTask({ status: "paused" })), ["continue", "open"]);
+  assert.deepEqual(taskActions(makeTask({ status: "done" })), ["open"]);
+});
+
+test("sortTasks prioritizes running work then urgency, and newest by update time", () => {
+  const tasks = [
+    makeTask({ id: "low", status: "ready", priority: "low", updatedAt: 50 }),
+    makeTask({ id: "urgent", status: "done", priority: "urgent", updatedAt: 10 }),
+    makeTask({ id: "running", status: "running", priority: "normal", updatedAt: 1 }),
+    makeTask({ id: "high", status: "paused", priority: "high", updatedAt: 20 }),
+    makeTask({ id: "normal", status: "ready", priority: "normal", updatedAt: 30 }),
+  ];
+  const original = tasks.map(({ id }) => id);
+  assert.deepEqual(sortTasks(tasks, "priority").map(({ id }) => id), [
+    "running", "urgent", "high", "normal", "low",
+  ]);
+  assert.deepEqual(sortTasks(tasks, "newest").map(({ id }) => id), [
+    "low", "normal", "high", "urgent", "running",
+  ]);
+  assert.deepEqual(tasks.map(({ id }) => id), original);
+});
+
+test("filterTasks and taskCounts keep an all bucket", () => {
+  const tasks = [
+    makeTask({ id: "a", status: "ready" }),
+    makeTask({ id: "b", status: "ready" }),
+    makeTask({ id: "c", status: "running" }),
+    makeTask({ id: "d", status: "paused" }),
+    makeTask({ id: "e", status: "done" }),
+  ];
+  assert.deepEqual(taskCounts(tasks), {
+    all: 5, ready: 2, running: 1, paused: 1, done: 1,
+  });
+  assert.deepEqual(filterTasks(tasks, "all").map(({ id }) => id), ["a", "b", "c", "d", "e"]);
+  assert.deepEqual(filterTasks(tasks, "ready").map(({ id }) => id), ["a", "b"]);
+  assert.deepEqual(filterTasks([], "paused"), []);
+});
+
+test("labels distinguish a failed step from a paused task", () => {
+  assert.equal(priorityLabel("urgent"), "Urgent");
+  assert.equal(priorityLabel("normal"), "Normal");
+  assert.equal(taskStatusLabel("paused"), "Paused");
+  assert.equal(stepStatusLabel(makeStep(1, "failed")), "Blocked");
+  assert.equal(stepStatusLabel(makeStep(1, "running")), "Running");
+  assert.equal(stepStatusLabel(makeStep(1, "done")), "Done");
+  assert.equal(stepStatusLabel(makeStep(1, "pending")), "Pending");
+});
+
+test("an empty task, an all-done task, and a failed-only task keep the board stable", () => {
+  const empty = boardColumns(makeTask({ steps: [] }));
+  assert.equal(empty.length, 4);
+  assert.ok(empty.every(({ steps }) => steps.length === 0));
+
+  const done = boardColumns(makeTask({
+    status: "done",
+    steps: [makeStep(1, "done"), makeStep(2, "done")],
+  }));
+  assert.deepEqual(done[3].steps.map(({ number }) => number), [1, 2]);
+
+  const failed = boardColumns(makeTask({
+    status: "paused",
+    steps: [makeStep(1, "done"), makeStep(2, "failed", { note: "Tests failed" })],
+  }));
+  assert.deepEqual(failed[2].steps.map(({ number }) => number), [2]);
+  assert.equal(failed[2].steps[0].note, "Tests failed");
+});
+
+test("relativeTime, shortSha, and file labels stay compact", () => {
+  const now = Date.UTC(2026, 4, 20, 12, 0, 0);
+  assert.equal(relativeTime(now - 5_000, now), "just now");
+  assert.equal(relativeTime(now - 3 * 60_000, now), "3m ago");
+  assert.equal(relativeTime(now - 2 * 3_600_000, now), "2h ago");
+  assert.equal(relativeTime(now - 3 * 86_400_000, now), "3d ago");
+  assert.equal(relativeTime(Date.UTC(2026, 0, 2), now), "2026-01-02");
+  assert.equal(shortSha("abcdef1234567890"), "abcdef1");
+  assert.equal(stepFileLabel(0), "0 files");
+  assert.equal(stepFileLabel(1), "1 file");
+  assert.equal(stepFileLabel(3), "3 files");
+});

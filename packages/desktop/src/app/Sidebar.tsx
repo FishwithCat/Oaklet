@@ -4,6 +4,7 @@ import {
   FolderTreeRegular,
   LighthouseRegular,
   GitCommitHorizontalRegular,
+  ListCheck3Regular,
   Message4Regular,
   SafeLockRegular,
   Settings5Regular,
@@ -12,7 +13,7 @@ import {
 import { FlashFilled } from "@mingcute/react/core-filled";
 import { displayPath } from "../shared/display-path";
 
-export type AppView = "chat" | "terminal" | "git" | "architecture" | "files";
+export type AppView = "chat" | "terminal" | "git" | "architecture" | "files" | "queue";
 
 export function Sidebar({
   view,
@@ -93,6 +94,18 @@ export function Sidebar({
         title="Architecture"
       >
         <LighthouseRegular size={18} />
+      </button>
+      <button
+        type="button"
+        className={`ghost icon-button queue-toggle${
+          view === "queue" ? " active" : ""
+        }`}
+        onClick={() => onSelectView("queue")}
+        aria-label="Queue Task"
+        aria-pressed={view === "queue"}
+        title="Queue Task"
+      >
+        <ListCheck3Regular size={18} />
       </button>
       <div className="sidebar-foot">
         <button

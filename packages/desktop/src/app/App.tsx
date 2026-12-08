@@ -20,6 +20,7 @@ import { useGitBranch } from "../features/source-control/useGitBranch";
 import { useGitChanges } from "../features/source-control/useGitChanges";
 import { Terminal, type TerminalHandle } from "../features/terminal/Terminal";
 import Files, { type FilesHandle } from "../features/files/Files";
+import { Queue } from "../features/queue/Queue";
 import { agentShortcut } from "./shortcuts";
 import { Sidebar, type AppView } from "./Sidebar";
 import { useWorkspaceConfig } from "./useWorkspaceConfig";
@@ -454,6 +455,15 @@ function App() {
               recover={recoverWorktree}
             />
           ) : null}
+        />
+
+        <Queue
+          active={view === "queue"}
+          workspace={workspace}
+          onOpenSession={(id) => {
+            void session.restore(id);
+            setView("chat");
+          }}
         />
 
         {terminalWorkspaces.map((directory) => (

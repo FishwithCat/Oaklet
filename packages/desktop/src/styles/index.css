@@ -16,6 +16,7 @@
 @import "./branch-menu.css";
 @import "./source-control-commits.css";
 @import "./source-control-diff.css";
+@import "./queue.css";
 @import "./overlays.css";
 @import "./settings.css";
 @import "./responsive.css";

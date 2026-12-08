@@ -514,12 +514,63 @@ pub async fn task_push(
 ) -> Result<TaskView, String> {
     let workspace = workspace_for_window(&state, window.label())?;
     let task = push_task(state.inner(), &workspace, &session_id, &text).await?;
+    emit_changed(&app, &window, &task.id);
+    Ok(task)
+}
+
+/// Every task in the current project workspace.
+#[tauri::command]
+pub fn task_list(
+    window: WebviewWindow,
+    state: State<'_, SharedState>,
+) -> Result<Vec<TaskView>, String> {
+    let workspace = workspace_for_window(&state, window.label())?;
+    state.chat.store().list_tasks(&workspace.to_string_lossy())
+}
+
+/// Reorder the queue without changing the plan or its step order.
+#[tauri::command]
+pub fn task_set_priority(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, SharedState>,
+    task_id: String,
+    priority: TaskPriority,
+) -> Result<TaskView, String> {
+    let workspace = workspace_for_window(&state, window.label())?;
+    let task = state.chat.store().set_task_priority(
+        &workspace.to_string_lossy(),
+        &task_id,
+        priority,
+        crate::store::now_ms(),
+    )?;
+    emit_changed(&app, &window, &task.id);
+    Ok(task)
+}
+
+/// Remove a queue entry that has not started; paused and done work is kept.
+#[tauri::command]
+pub fn task_remove(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, SharedState>,
+    task_id: String,
+) -> Result<(), String> {
+    let workspace = workspace_for_window(&state, window.label())?;
+    state
+        .chat
+        .store()
+        .remove_task(&workspace.to_string_lossy(), &task_id)?;
+    emit_changed(&app, &window, &task_id);
+    Ok(())
+}
+
+fn emit_changed(app: &AppHandle, window: &WebviewWindow, task_id: &str) {
     let _ = app.emit_to(
         window.label(),
         "queue://changed",
-        json!({ "taskId": task.id.clone() }),
+        json!({ "taskId": task_id }),
     );
-    Ok(task)
 }
 
 #[cfg(test)]
