@@ -162,6 +162,8 @@ mod tests {
             "fact_evidence",
             "pruned_tools",
             "session_prefix",
+            "tasks",
+            "task_steps",
         ] {
             assert!(
                 crate::store::has_table(&conn, table).unwrap(),
@@ -205,6 +207,34 @@ mod tests {
                 .unwrap();
             assert!(exists, "missing runs.{column}");
         }
+        for column in ["priority", "plan", "session_id", "worktree_path"] {
+            let exists: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tasks') WHERE name = ?1)",
+                    [column],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(exists, "missing tasks.{column}");
+        }
+        let commit_sha: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('task_steps') \
+                 WHERE name = 'commit_sha')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(commit_sha);
+        let running_index: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' \
+                 AND name = 'tasks_one_running_per_workspace')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(running_index);
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
@@ -212,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    fn upgrades_a_v2_database_to_the_economizer_schema() {
+    fn upgrades_a_v2_database_to_the_latest_schema() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         conn.execute_batch(
             "CREATE TABLE schema_migrations (
@@ -237,6 +267,8 @@ mod tests {
             "fact_evidence",
             "pruned_tools",
             "session_prefix",
+            "tasks",
+            "task_steps",
         ] {
             assert!(
                 crate::store::has_table(&conn, table).unwrap(),
