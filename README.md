@@ -58,7 +58,8 @@ they run, turn off **Run commands without approval** in **Settings → Commands*
 
 - **Chat** — Type `@` to choose a file, paste a screenshot, or type `/` to see
   available commands. Click **Stop** to cancel the current reply. To send a
-  follow-up after it finishes, start the message with `/queue`.
+  follow-up after it finishes, start the message with `/queue`. To turn the
+  conversation into a multi-step queue task, see below.
 - **History** — Press **⌘R** on Mac or **Ctrl+R** on Windows and Linux to reopen
   a saved chat. Your conversations stay available after you close the app.
 - **Files** — Browse or edit project files. Select text and choose **Quote in
@@ -69,6 +70,33 @@ they run, turn off **Run commands without approval** in **Settings → Commands*
   selected chat text to run it in the active terminal.
 - **Architecture** — View project diagrams. To create one, click **Generate
   architecture**, then send the suggested message in **Chat**.
+
+### Queue a multi-step task
+
+When a discussion has produced a plan or a clear change list, turn it into a
+queue task instead of implementing it in the same chat:
+
+1. Finish the reply you want to queue. In **Chat**, make `/push` the first text
+   in a message. Add a note after it to steer the breakdown, for example
+   `/push start with the backend`.
+2. Oaklet asks the model for an ordered plan and adds it to **Queue Task** in
+   the sidebar. Review the objective, steps, files, verification, risks, and
+   open questions before running it.
+3. Select the task and click **Execute**. Oaklet creates a separate Git
+   worktree and a new execution chat, then works through the steps in order.
+4. Each completed step is committed automatically on the task branch. The
+   board moves the step card to **Done** and shows the short commit SHA.
+5. **Stop** pauses the task; **Continue** resumes it in the same worktree and
+   chat. If Oaklet closes before a task finishes, the next launch marks it
+   paused instead of leaving it running.
+
+Queue tasks are per project, and only one task runs at a time in a workspace.
+An existing Plan in the chat is used as the basis for the breakdown. Completed
+tasks stay in the queue with their branch and worktree; Oaklet does not merge,
+push, or open a pull request. Only tasks that have not started can be removed.
+
+`/push` is only available at the start of a message, outside a worktree chat,
+and after the current reply has finished.
 
 ## Update Oaklet
 
