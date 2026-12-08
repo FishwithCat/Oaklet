@@ -13,6 +13,26 @@
   overflow-anchor: none;
 }
 
+.diff-loading {
+  animation: diff-loading 0s 150ms both;
+}
+
+@keyframes diff-loading {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .diff-scroll {
+    animation: diff-appear 140ms ease-out;
+  }
+
+  @keyframes diff-appear {
+    from { opacity: 0.65; }
+    to { opacity: 1; }
+  }
+}
+
 .diff-scroll:focus-visible,
 .diff-hunk-head:focus-visible {
   outline: 1px solid var(--accent);

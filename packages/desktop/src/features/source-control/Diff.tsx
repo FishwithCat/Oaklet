@@ -161,28 +161,46 @@ type DiffProps = {
 export function Diff(props: DiffProps) {
   const { target, text, error, onPreviousFile, onNextFile, landing } = props;
   const files = useMemo(() => text ? parseDiff(text) : [], [text]);
-  if (files.length > 0) return <FileDiff {...props} files={files} />;
+  const file = files.length === 1 ? files[0] : undefined;
+  const snapshot = useMemo(() => file?.hunks.length ? readSnapshot(file) : null, [file]);
+  const [context, setContext] = useState<{ details?: ReviewDetails; error?: string } | null>(null);
+
+  useEffect(() => {
+    if (!snapshot) return;
+    let cancelled = false;
+    invoke<ReviewDetails>("git_review_details", { target, snapshot, workspace: target.workspace })
+      .then((details) => { if (!cancelled) setContext({ details }); })
+      .catch((error) => { if (!cancelled) setContext({ error: errorText(error) }); });
+    return () => { cancelled = true; };
+  }, [target, snapshot]);
+
+  // Mount the hunks and their context controls together to keep rows from shifting.
+  const loading = (text === null && !error) || (snapshot !== null && context === null);
+  if (files.length > 0 && !loading) {
+    return <FileDiff {...props} files={files} snapshot={snapshot} details={context?.details} detailsError={context?.error} />;
+  }
   const navigation = { previous: onPreviousFile, next: onNextFile, previousFile: true, nextFile: true };
   return (
     <div className="diff" onKeyDown={(event) => navigate(event, navigation)}>
       <DiffBar target={target} navigation={navigation} />
-      <p className={`sc-note${error ? " error" : ""}`} role="status" tabIndex={0}
+      <p className={`sc-note${error ? " error" : loading ? " diff-loading" : ""}`} role="status" tabIndex={loading ? undefined : 0}
         ref={(element) => {
-          if (landing && (error || text !== null) && element?.closest(".sc-detail") === document.activeElement) {
+          if (landing && !loading && element?.closest(".sc-detail") === document.activeElement) {
             element?.focus({ preventScroll: true });
           }
         }}
       >
-        {error || (text === null ? "Loading diff..." : "No diff for this file.")}
+        {error || (loading ? "Loading diff..." : "No diff for this file.")}
       </p>
     </div>
   );
 }
 
-function FileDiff({ target, files, landing, onPreviousFile, onNextFile, onQuote }: DiffProps & { files: DiffFile[] }) {
+function FileDiff({
+  target, files, snapshot, details, detailsError, landing, onPreviousFile, onNextFile, onQuote,
+}: DiffProps & { files: DiffFile[]; snapshot: Snapshot | null; details?: ReviewDetails; detailsError?: string }) {
   const hunks = useMemo(() => files.flatMap((file) => file.hunks), [files]);
   const { offsets, lineCount } = useMemo(() => hunkOffsets(hunks), [hunks]);
-  const file = files.length === 1 ? files[0] : undefined;
   const binary = files.find((entry) => entry.binary);
   const [entry] = useState(landing);
   const initialHunk = entry === "last" ? Math.max(0, hunks.length - 1) : 0;
@@ -190,12 +208,9 @@ function FileDiff({ target, files, landing, onPreviousFile, onNextFile, onQuote 
   const [current, setCurrent] = useState(initialHunk);
   const [{ offset, end }, setPage] = useState({ offset: initialOffset, end: initialOffset + PAGE_LINES });
   const [jump, setJump] = useState<{ hunk: number | null } | null>(null);
-  const [details, setDetails] = useState<ReviewDetails | null>(null);
-  const [detailsError, setDetailsError] = useState("");
   const [gaps, setGaps] = useState<Record<number, GapState>>({});
   const scroll = useRef<HTMLDivElement>(null);
   const page = useMemo(() => pageHunks(hunks, offset, end - offset), [hunks, offset, end]);
-  const snapshot = useMemo(() => readSnapshot(file), [file]);
   const readSelection = useCallback((container: HTMLElement) => {
     const range = readTextRange(container);
     if (!range) return;
@@ -205,15 +220,6 @@ function FileDiff({ target, files, landing, onPreviousFile, onNextFile, onQuote 
     }
   }, [target.path, target.oldPath]);
   const selection = useSelectionAction({ active: !!onQuote && hunks.length > 0, containerRef: scroll, readSelection });
-
-  useEffect(() => {
-    if (!snapshot || !hunks.length) return;
-    let cancelled = false;
-    invoke<ReviewDetails>("git_review_details", { target, snapshot, workspace: target.workspace })
-      .then((data) => { if (!cancelled) setDetails(data); })
-      .catch((error) => { if (!cancelled) setDetailsError(errorText(error)); });
-    return () => { cancelled = true; };
-  }, [target, snapshot, hunks.length]);
 
   useLayoutEffect(() => {
     const viewport = scroll.current;
