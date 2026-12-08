@@ -10,10 +10,6 @@
   align-items: center;
   gap: 7px;
   height: 26px;
-  /* Hanging icon: the title starts on the message text column while the icon
-     sits in the left gutter, so the row reads flush with the reply. */
-  margin-left: -24px;
-  width: calc(100% + 24px);
   padding: 0;
   border: 1px solid transparent;
   border-radius: 6px;
@@ -73,8 +69,8 @@
   display: flex;
   flex-direction: column;
   gap: 1px;
-  /* Hang with the header so the rule stays under the hanging icon. */
-  margin: 0 0 2px -17px;
+  /* Keep the guide under the header icon. */
+  margin: 0 0 2px 8px;
   padding: 1px 0 1px 11px;
   border-left: 1px solid var(--border);
 }
