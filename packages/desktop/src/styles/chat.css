@@ -158,7 +158,7 @@
 }
 
 .thread {
-  margin: 0 30px;
+  margin: 0 12px;
   display: flex;
   flex-direction: column;
   gap: 16px;
