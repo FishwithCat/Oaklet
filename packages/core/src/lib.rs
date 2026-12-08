@@ -26,6 +26,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(workspace::preview::PreviewSessions::default())
+        .manage(workspace::git::review::ReviewPatches::default())
         .on_page_load(|webview, payload| {
             use tauri::Manager;
 

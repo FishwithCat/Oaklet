@@ -1,7 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use tauri::{State, WebviewWindow};
@@ -14,6 +15,7 @@ use super::worktree_patch;
 use super::{run_git, run_git_bytes, run_patch, status_name, valid_hash, valid_relative_path};
 
 const MAX_SOURCE_BYTES: usize = 2_000_000;
+const CACHED_PATCHES: usize = 8;
 const COMMIT_DIFF: &[&str] = &[
     "diff-tree",
     "--root",
@@ -97,13 +99,67 @@ fn commit_files(workspace: &Path, hash: &str) -> Result<Vec<CommitFile>, String>
     Ok(files)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Target {
     path: String,
     hash: Option<String>,
     old_path: Option<String>,
     status: String,
+}
+
+struct CachedPatch {
+    workspace: PathBuf,
+    target: Target,
+    text: Arc<str>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct ReviewPatches(Arc<Mutex<VecDeque<CachedPatch>>>);
+
+impl ReviewPatches {
+    fn remember(&self, workspace: &Path, target: &Target, text: &str) {
+        let patch = CachedPatch {
+            workspace: workspace.to_owned(),
+            target: target.clone(),
+            text: Arc::from(text),
+        };
+        if let Ok(mut patches) = self.0.lock() {
+            patches.retain(|entry| entry.workspace != workspace || entry.target != *target);
+            if patches.len() == CACHED_PATCHES {
+                patches.pop_back();
+            }
+            patches.push_front(patch);
+        }
+    }
+
+    fn for_snapshot(
+        &self,
+        workspace: &Path,
+        target: &Target,
+        snapshot: &Snapshot,
+    ) -> Result<Arc<str>, String> {
+        let cached = self.0.lock().ok().and_then(|patches| {
+            patches
+                .iter()
+                .find(|entry| entry.workspace == workspace && entry.target == *target)
+                .map(|entry| Arc::clone(&entry.text))
+        });
+        if let Some(text) = cached
+            && let Ok(section) = snapshot.section(&text)
+            && match &target.hash {
+                Some(hash) => matches!(hash.len(), 40 | 64),
+                None => section.matches_worktree(workspace, target),
+            }
+        {
+            return Ok(text);
+        }
+
+        let text = target.patch(workspace)?;
+        snapshot.section(&text)?;
+        self.remember(workspace, target, &text);
+        Ok(Arc::from(text))
+    }
 }
 
 impl Target {
@@ -165,6 +221,7 @@ struct Section<'a> {
     text: &'a str,
     old_id: &'a str,
     new_id: &'a str,
+    mode: Option<&'a str>,
     old_path: Option<String>,
     new_path: Option<String>,
 }
@@ -189,8 +246,8 @@ impl Snapshot {
             .split_terminator('\n')
             .skip(1)
             .take_while(|line| !line.starts_with("@@"));
-        let (old_id, new_id) = index_line
-            .split_whitespace()
+        let mut index_fields = index_line.split_whitespace();
+        let (old_id, new_id) = index_fields
             .next()
             .and_then(|pair| pair.split_once(".."))
             .ok_or(UNAVAILABLE)?;
@@ -211,6 +268,7 @@ impl Snapshot {
             text: section,
             old_id,
             new_id,
+            mode: index_fields.next(),
             old_path: paths.0,
             new_path: paths.1,
         })
@@ -218,6 +276,57 @@ impl Snapshot {
 }
 
 impl Section<'_> {
+    fn matches_worktree(&self, workspace: &Path, target: &Target) -> bool {
+        // shortcut: Verify regular-file edits from their blob IDs, use the full patch for other change types.
+        let Some(mode @ ("100644" | "100755")) = self.mode else {
+            return false;
+        };
+        if target.status != "modified"
+            || self.old_path.as_deref() != Some(&target.path)
+            || self.new_path.as_deref() != Some(&target.path)
+        {
+            return false;
+        }
+        let Ok(raw) = run_git(
+            workspace,
+            &[
+                "diff",
+                "HEAD",
+                "--relative",
+                "--find-renames",
+                "--raw",
+                "--no-abbrev",
+                "--no-ext-diff",
+                "--no-textconv",
+                "-z",
+                "--",
+                &target.path,
+            ],
+        ) else {
+            return false;
+        };
+        let prefix = format!(":{mode} {mode} {} ", self.old_id);
+        let suffix = format!(" M\0{}\0", target.path);
+        let Some(new_id) = raw
+            .strip_prefix(&prefix)
+            .and_then(|raw| raw.strip_suffix(&suffix))
+        else {
+            return false;
+        };
+        if new_id == self.new_id {
+            return true;
+        }
+        if new_id.len() != self.new_id.len() || !missing(new_id) {
+            return false;
+        }
+
+        // Git reports a zero ID for an unstaged file. Hash it using its current Git attributes.
+        read_worktree_file(workspace, &target.path, MAX_SOURCE_BYTES as u64)
+            .ok()
+            .and_then(|bytes| hash_blob(workspace, &bytes, Some(&target.path)))
+            .is_some_and(|id| id.trim() == self.new_id)
+    }
+
     fn sources(&self, workspace: &Path, target: &Target) -> Result<(String, String), String> {
         let read = |id: &str, old: bool, path: Option<&str>| -> Result<String, String> {
             if missing(id) {
@@ -259,7 +368,18 @@ fn load_blob(
         }
         return run_git_bytes(workspace, &["cat-file", "blob", oid]);
     }
-    let path = disk.ok_or(UNAVAILABLE)?;
+    let bytes = read_worktree_file(workspace, disk.ok_or(UNAVAILABLE)?, limit)?;
+    if hash_blob(workspace, &bytes, None)
+        .ok_or(UNAVAILABLE)?
+        .trim()
+        != oid
+    {
+        return Err(STALE.into());
+    }
+    Ok(bytes)
+}
+
+fn read_worktree_file(workspace: &Path, path: &str, limit: u64) -> Result<Vec<u8>, String> {
     let root = Workspace::new(workspace.to_str().ok_or(UNAVAILABLE)?)?;
     let target = root.resolve(root.root().join(path).to_str().ok_or(UNAVAILABLE)?)?;
     let file = std::fs::File::open(&target).map_err(|_| STALE)?;
@@ -273,9 +393,6 @@ fn load_blob(
         .map_err(|_| STALE)?;
     if bytes.len() as u64 > limit {
         return Err(UNAVAILABLE.into());
-    }
-    if hash_blob(workspace, &bytes).ok_or(UNAVAILABLE)?.trim() != oid {
-        return Err(STALE.into());
     }
     Ok(bytes)
 }
@@ -291,8 +408,9 @@ fn details(
     workspace: &Path,
     target: &Target,
     snapshot: &Snapshot,
+    patches: &ReviewPatches,
 ) -> Result<ReviewDetails, String> {
-    let patch = target.patch(workspace)?;
+    let patch = patches.for_snapshot(workspace, target, snapshot)?;
     let section = snapshot.section(&patch)?;
     let (old, new) = section.sources(workspace, target)?;
     Ok(ReviewDetails {
@@ -335,14 +453,20 @@ fn context(
     target: &Target,
     snapshot: &Snapshot,
     range: &ContextRange,
+    patches: &ReviewPatches,
 ) -> Result<Vec<String>, String> {
-    let patch = target.patch(workspace)?;
+    let patch = patches.for_snapshot(workspace, target, snapshot)?;
     let (old, new) = snapshot.section(&patch)?.sources(workspace, target)?;
     context_rows(&old, &new, range)
 }
 
-fn preview_image(workspace: &Path, target: &Target, snapshot: &Snapshot) -> Result<String, String> {
-    let patch = target.patch(workspace)?;
+fn preview_image(
+    workspace: &Path,
+    target: &Target,
+    snapshot: &Snapshot,
+    patches: &ReviewPatches,
+) -> Result<String, String> {
+    let patch = patches.for_snapshot(workspace, target, snapshot)?;
     let section = snapshot.section(&patch)?;
     let (oid, disk) = if missing(section.new_id) {
         (section.old_id, None)
@@ -373,27 +497,35 @@ pub(crate) async fn git_commit_files(
 pub(crate) async fn git_review_diff(
     window: WebviewWindow,
     state: State<'_, SharedState>,
+    patches: State<'_, ReviewPatches>,
     target: Target,
     workspace: Option<String>,
 ) -> Result<String, String> {
     let workspace =
         crate::chat::worktree::view_directory(&state, window.label(), workspace.as_deref())?;
-    tauri::async_runtime::spawn_blocking(move || target.patch(&workspace))
-        .await
-        .map_err(|error| error.to_string())?
+    let patches = patches.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let patch = target.patch(&workspace)?;
+        patches.remember(&workspace, &target, &patch);
+        Ok(patch)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
 pub(crate) async fn git_review_details(
     window: WebviewWindow,
     state: State<'_, SharedState>,
+    patches: State<'_, ReviewPatches>,
     target: Target,
     snapshot: Snapshot,
     workspace: Option<String>,
 ) -> Result<ReviewDetails, String> {
     let workspace =
         crate::chat::worktree::view_directory(&state, window.label(), workspace.as_deref())?;
-    tauri::async_runtime::spawn_blocking(move || details(&workspace, &target, &snapshot))
+    let patches = patches.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || details(&workspace, &target, &snapshot, &patches))
         .await
         .map_err(|error| error.to_string())?
 }
@@ -402,6 +534,7 @@ pub(crate) async fn git_review_details(
 pub(crate) async fn git_review_context(
     window: WebviewWindow,
     state: State<'_, SharedState>,
+    patches: State<'_, ReviewPatches>,
     target: Target,
     snapshot: Snapshot,
     range: ContextRange,
@@ -409,24 +542,31 @@ pub(crate) async fn git_review_context(
 ) -> Result<Vec<String>, String> {
     let workspace =
         crate::chat::worktree::view_directory(&state, window.label(), workspace.as_deref())?;
-    tauri::async_runtime::spawn_blocking(move || context(&workspace, &target, &snapshot, &range))
-        .await
-        .map_err(|error| error.to_string())?
+    let patches = patches.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        context(&workspace, &target, &snapshot, &range, &patches)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
 pub(crate) async fn git_review_image(
     window: WebviewWindow,
     state: State<'_, SharedState>,
+    patches: State<'_, ReviewPatches>,
     target: Target,
     snapshot: Snapshot,
     workspace: Option<String>,
 ) -> Result<String, String> {
     let workspace =
         crate::chat::worktree::view_directory(&state, window.label(), workspace.as_deref())?;
-    tauri::async_runtime::spawn_blocking(move || preview_image(&workspace, &target, &snapshot))
-        .await
-        .map_err(|error| error.to_string())?
+    let patches = patches.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        preview_image(&workspace, &target, &snapshot, &patches)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 fn patch_matches(source: &str, section: &str, old: bool) -> Option<()> {
@@ -453,12 +593,17 @@ fn patch_matches(source: &str, section: &str, old: bool) -> Option<()> {
     Some(())
 }
 
-fn hash_blob(workspace: &Path, bytes: &[u8]) -> Option<String> {
+fn hash_blob(workspace: &Path, bytes: &[u8], path: Option<&str>) -> Option<String> {
     let mut command = crate::shared::launcher::command("git");
     command
         .arg("-C")
         .arg(crate::shared::paths::display_path(workspace))
-        .args(["hash-object", "--no-filters", "--stdin"])
+        .arg("hash-object")
+        .arg(path.map_or_else(
+            || "--no-filters".to_owned(),
+            |path| format!("--path={path}"),
+        ))
+        .arg("--stdin")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -571,6 +716,7 @@ mod tests {
         let initial = commit(&root, &[]);
 
         let workspace = root.join("nested");
+        let patches = ReviewPatches::default();
         let initial_files = commit_files(&workspace, &initial).unwrap();
         assert_eq!(initial_files.len(), 3);
         let file = |path: &str| initial_files.iter().find(|file| file.path == path).unwrap();
@@ -590,8 +736,9 @@ mod tests {
         let image = target(file("pixel.png"), &initial);
         assert!(file("pixel.png").added.is_none());
         let patch = image.patch(&workspace).unwrap();
+        patches.remember(&workspace, &image, &patch);
         assert!(
-            preview_image(&workspace, &image, &snapshot(&patch))
+            preview_image(&workspace, &image, &snapshot(&patch), &patches)
                 .unwrap()
                 .starts_with("data:image/png;base64,")
         );
@@ -617,7 +764,7 @@ mod tests {
         );
         let patch = deleted.patch(&workspace).unwrap();
         assert!(
-            preview_image(&workspace, &deleted, &snapshot(&patch))
+            preview_image(&workspace, &deleted, &snapshot(&patch), &patches)
                 .unwrap()
                 .starts_with("data:image/png;base64,")
         );
@@ -662,7 +809,9 @@ mod tests {
         let patch = working.patch(&root).unwrap();
         assert!(patch.contains("rename from"), "{patch}");
         let version = snapshot(&patch);
-        let read = details(&root, &working, &version).unwrap();
+        let patches = ReviewPatches::default();
+        patches.remember(&root, &working, &patch);
+        let read = details(&root, &working, &version, &patches).unwrap();
         assert_eq!((read.old_lines, read.new_lines), (42, 42));
         let range = ContextRange {
             old_start: 8,
@@ -670,7 +819,7 @@ mod tests {
             count: 3,
         };
         assert_eq!(
-            context(&root, &working, &version, &range).unwrap(),
+            context(&root, &working, &version, &range, &patches).unwrap(),
             ["// unchanged"; 3]
         );
         assert!(
@@ -689,7 +838,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(root.join(path)).unwrap(), edited);
         save(path, &edited.replace("fn last", "fn outside_hunk"));
         assert_eq!(
-            context(&root, &working, &version, &range).unwrap_err(),
+            context(&root, &working, &version, &range, &patches).unwrap_err(),
             STALE
         );
 
@@ -700,13 +849,73 @@ mod tests {
         let committed = target(&files[0], &next);
         let patch = committed.patch(&root).unwrap();
         let version = snapshot(&patch);
+        patches.remember(&root, &committed, &patch);
         save(path, "unrelated worktree content\n");
         assert_eq!(
-            context(&root, &committed, &version, &range).unwrap(),
+            context(&root, &committed, &version, &range, &patches).unwrap(),
             ["// unchanged"; 3]
         );
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    #[test]
+    fn cached_regular_patch_checks_both_blob_versions() {
+        let root = temp_root("git-review-cached-patch");
+        let git = |args: &[&str]| run_git(&root, args).unwrap();
+        git(&["init", "-b", "main"]);
+        let workspace = root.join("sub");
+        std::fs::create_dir(&workspace).unwrap();
+        let path = "edited.txt";
+        let file = workspace.join(path);
+        std::fs::write(&file, "old\n").unwrap();
+        git(&["add", "."]);
+        let head = commit(&root, &[]);
+        git(&["update-ref", "HEAD", &head]);
+
+        std::fs::write(&file, "new\n").unwrap();
+        let target = Target {
+            path: path.into(),
+            hash: None,
+            old_path: None,
+            status: "modified".into(),
+        };
+        let patch = target.patch(&workspace).unwrap();
+        let snapshot = snapshot(&patch);
+        let section = snapshot.section(&patch).unwrap();
+        let patches = ReviewPatches::default();
+        patches.remember(&workspace, &target, &patch);
+        let cached = Arc::clone(&patches.0.lock().unwrap()[0].text);
+        let reused = patches
+            .for_snapshot(&workspace, &target, &snapshot)
+            .unwrap();
+        assert!(Arc::ptr_eq(&cached, &reused));
+
+        git(&["add", "sub/edited.txt"]);
+        assert!(section.matches_worktree(&workspace, &target));
+        // The old blob for the displayed patch still exists, but HEAD has changed.
+        let next = commit(&root, &[&head]);
+        git(&["update-ref", "HEAD", &next]);
+        assert!(!section.matches_worktree(&workspace, &target));
+        assert_eq!(
+            patches
+                .for_snapshot(&workspace, &target, &snapshot)
+                .unwrap_err(),
+            STALE
+        );
+
+        git(&["update-ref", "HEAD", &head]);
+        // The index still holds the displayed new blob after the worktree changes again.
+        std::fs::write(&file, "newer worktree\n").unwrap();
+        assert!(!section.matches_worktree(&workspace, &target));
+        assert_eq!(
+            patches
+                .for_snapshot(&workspace, &target, &snapshot)
+                .unwrap_err(),
+            STALE
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn worktree_review_preserves_staged_files_and_shows_mode_only_changes() {
         let root = temp_root("git-review-status");
