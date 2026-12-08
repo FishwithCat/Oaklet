@@ -284,35 +284,16 @@ export function ProcessGroup({
   live: boolean;
   onApproval: (item: ToolItem, choice: ApprovalChoice) => void;
 }) {
-  // An approval must stay visible: collapsing the group must not hide the
-  // only way to unblock the run.
-  const blocked = items.some(
-    (item) => item.kind === "tool" && item.status === "awaiting",
-  );
-  const failed = items.some(
-    (item) => item.kind === "tool" && item.status === "error",
-  );
-  const [open, setOpen] = useState(live || blocked || failed);
+  const [open, setOpen] = useState(false);
   const working = live && items.some(isActive);
-  const expanded = open || blocked;
-
-  useEffect(() => {
-    if (!live && !failed) setOpen(false);
-  }, [failed, live]);
-
-  useEffect(() => {
-    if (blocked) setOpen(true);
-  }, [blocked]);
 
   return (
     <div className="process" data-seq={seq}>
       <button
         type="button"
         className="process-head"
-        aria-expanded={expanded}
-        onClick={() => {
-          if (!blocked) setOpen((value) => !value);
-        }}
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
       >
         <span className="process-icon">
           {categoryIcon(primaryCategory(items, working))}
@@ -322,7 +303,7 @@ export function ProcessGroup({
         </span>
         <DownSmallRegular size={13} className="process-chevron" />
       </button>
-      {expanded && (
+      {open ? (
         <div className="process-body">
           {items.map((item, index) =>
             item.kind === "reasoning" ? (
@@ -336,6 +317,12 @@ export function ProcessGroup({
             ),
           )}
         </div>
+      ) : (
+        items.map((item) =>
+          item.kind === "tool" && item.status === "awaiting" ? (
+            <Approval key={item.id} item={item} onApproval={onApproval} />
+          ) : null,
+        )
       )}
     </div>
   );
