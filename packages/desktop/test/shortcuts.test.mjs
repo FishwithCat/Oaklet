@@ -252,9 +252,10 @@ test("Control+C stops a running session without hijacking the terminal or copy",
   );
 });
 
-test("Escape stops a running session just like Control+C", () => {
-  assert.equal(agentShortcut(press({ key: "Escape" }), "chat", true), "stop");
+test("Escape interrupts a running chat so it can send queued input", () => {
+  assert.equal(agentShortcut(press({ key: "Escape" }), "chat", true), "interrupt");
   assert.equal(agentShortcut(press({ key: "Escape" }), "chat", false), null);
+  assert.equal(agentShortcut(press({ key: "Escape", repeat: true }), "chat", true), null);
   assert.equal(
     agentShortcut(press({ key: "Escape" }), "terminal", true),
     null,

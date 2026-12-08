@@ -19,10 +19,12 @@ fn stopping_a_confirmation_prevents_the_handoff_to_implementation() {
             .check_plan_confirmation("s1", "main", &cancel)
             .is_ok()
     );
-    chat.live().stop_session("s1", "other", || false);
+    chat.live()
+        .stop_session("s1", "other", false, None, || false);
     assert!(!cancel.is_cancelled());
     assert!(chat.live().can_wake_for_job("s1"));
-    chat.live().stop_session("s1", "main", || false);
+    chat.live()
+        .stop_session("s1", "main", false, None, || false);
     assert_eq!(
         chat.live()
             .check_plan_confirmation("s1", "main", &cancel)
@@ -167,6 +169,7 @@ fn live_runs_override_the_persisted_view() {
             session_id: "s1".into(),
             window: "main".into(),
             cancel,
+            send_pending_on_stop: false,
             view: Arc::new(Mutex::new(view)),
         },
     );
@@ -201,6 +204,7 @@ fn busy_state() -> ChatState {
             session_id: "s1".into(),
             window: "main".into(),
             cancel,
+            send_pending_on_stop: false,
             view: Arc::new(Mutex::new(view)),
         },
     );

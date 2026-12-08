@@ -262,10 +262,14 @@ impl RunContext {
             }));
         }
 
-        let discard_pending =
-            status == "stopped" || (save_error.is_none() && status == "error" && self.auto_resume);
-        {
+        let discard_pending = {
             let mut live = self.state.chat.live();
+            let run = live.runs.remove(&self.run_id);
+            let send_pending = run.is_some_and(|run| run.send_pending_on_stop)
+                && !live.closing.contains(&self.window_label);
+            let discard_pending = !send_pending
+                && (status == "stopped"
+                    || (save_error.is_none() && status == "error" && self.auto_resume));
             if save_error.is_some() {
                 live.unsaved
                     .insert(self.run_id.clone(), (self.window_label.clone(), end));
@@ -273,9 +277,9 @@ impl RunContext {
             if discard_pending {
                 live.clear_pending(&self.session_id);
             }
-            live.runs.remove(&self.run_id);
             live.sync_pending(&mut session);
-        }
+            discard_pending
+        };
 
         let mut followup = None;
         if save_error.is_none() && !discard_pending && !session.pending.is_empty() {
@@ -362,7 +366,9 @@ impl RunContext {
 
         // Publish the committed user message before the new run can stream.
         if let Some(run) = followup {
-            run.spawn(self.app().clone());
+            if let Some(app) = &self.app {
+                run.spawn(app.clone());
+            }
         } else if save_error.is_none()
             && status != "stopped"
             && self.state.chat.pending_views(&self.session_id).is_empty()

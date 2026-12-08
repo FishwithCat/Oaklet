@@ -286,9 +286,15 @@ export function useAgentSession({
     }
   }
 
-  function stop() {
+  function stop(sendPending = false) {
     const tab = sessionsRef.current[activeTabIdRef.current];
-    if (tab?.running) void invoke("session_stop", { sessionId: tab.id });
+    if (tab?.running) {
+      void invoke("session_stop", {
+        sessionId: tab.id,
+        sendPending,
+        expectedRunId: sendPending ? tab.activeRunId : null,
+      });
+    }
   }
 
   async function removePending(sessionId: string, pendingId: string) {

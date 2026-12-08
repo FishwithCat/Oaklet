@@ -265,6 +265,7 @@ fn live_run() -> (RunContext, store::Store, std::path::PathBuf) {
             session_id: "s".into(),
             window: "test".into(),
             cancel,
+            send_pending_on_stop: false,
             view: ctx.view.clone(),
         },
     );
@@ -609,9 +610,46 @@ fn a_steer_is_claimed_once_at_a_step_boundary() {
 }
 
 #[tokio::test]
+async fn interrupting_sends_the_oldest_pending_message_in_a_new_turn() {
+    let (ctx, store, root) = live_run();
+    queue_message(&ctx, "first");
+    queue_message(&ctx, "/queue second");
+    let chat = &ctx.state.chat;
+
+    let interrupted = chat
+        .live()
+        .stop_session("s", "test", true, Some("r"), || false);
+    assert_eq!(interrupted.as_deref(), Some("r"));
+    assert!(ctx.take_steer_inputs().is_empty());
+    ctx.finish_stopped(Vec::new()).await;
+
+    let next = chat.live_view("s").unwrap();
+    assert!(next.running);
+    assert_ne!(next.active_run_id.as_deref(), Some("r"));
+    assert_eq!(next.items.last().unwrap()["text"], "first");
+    assert_eq!(next.pending.len(), 1);
+    assert_eq!(next.pending[0].text, "/queue second");
+    assert_eq!(store.get_session("s").unwrap().unwrap().turns, 2);
+
+    // A second Escape sent before the UI sees the new run targets the old one.
+    let stale = chat
+        .live()
+        .stop_session("s", "test", true, Some("r"), || false);
+    assert!(stale.is_none());
+    assert_eq!(chat.pending_views("s").len(), 1);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
 async fn stopping_drops_the_queue_without_adding_a_turn() {
     let (ctx, store, root) = live_run();
     queue_message(&ctx, "late");
+    let stopped = ctx
+        .state
+        .chat
+        .live()
+        .stop_session("s", "test", false, None, || false);
+    assert_eq!(stopped.as_deref(), Some("r"));
     ctx.finish_stopped(Vec::new()).await;
 
     let saved = store.get_session("s").unwrap().unwrap();

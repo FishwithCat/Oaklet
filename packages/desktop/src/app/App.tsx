@@ -262,7 +262,7 @@ function App() {
       if (!action) return;
 
       if (settingsOpen) {
-        if (action !== "stop") event.preventDefault();
+        if (action !== "stop" && action !== "interrupt") event.preventDefault();
         return;
       }
       if (historyOpen) {
@@ -290,7 +290,7 @@ function App() {
         session.refreshHistory();
         setHistoryOpen(true);
       } else {
-        session.stop();
+        session.stop(action === "interrupt");
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -436,7 +436,7 @@ function App() {
           model={config.model}
           onSend={send}
           onEditMessage={session.editMessage}
-          onStop={session.stop}
+          onStop={() => session.stop()}
           onCompact={session.compact}
           onLoadOlder={session.loadOlder}
           onApproval={session.respondToApproval}

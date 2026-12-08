@@ -224,17 +224,23 @@ impl ChatLive {
         &mut self,
         session_id: &str,
         window: &str,
+        send_pending: bool,
+        expected_run_id: Option<&str>,
         owns_idle_session: impl FnOnce() -> bool,
     ) -> Option<String> {
         let run = self
             .runs
-            .iter()
+            .iter_mut()
             .find(|(_, handle)| handle.session_id == session_id);
         let operations = [
             self.compacting.get(session_id),
             self.confirming.get(session_id),
         ];
-        if run.is_some_and(|(_, handle)| handle.window != window)
+        if expected_run_id
+            .is_some_and(|expected| run.as_ref().is_none_or(|(id, _)| id.as_str() != expected))
+            || run
+                .as_ref()
+                .is_some_and(|(_, handle)| handle.window != window)
             || operations
                 .iter()
                 .flatten()
@@ -250,13 +256,23 @@ impl ChatLive {
         for handle in operations.into_iter().flatten() {
             handle.cancel();
         }
+        let send_pending = send_pending
+            && run.is_some()
+            && !self.closing.contains(window)
+            && self
+                .pending
+                .get(session_id)
+                .is_some_and(|queue| !queue.is_empty());
         let run_id = run.map(|(id, handle)| {
+            handle.send_pending_on_stop = send_pending;
             handle.cancel.cancel();
             id.clone()
         });
-        self.clear_pending(session_id);
-        if let Some(handle) = run_id.as_ref().and_then(|id| self.runs.get(id)) {
-            self.sync_pending(&mut handle.view());
+        if !send_pending {
+            self.clear_pending(session_id);
+            if let Some(handle) = run_id.as_ref().and_then(|id| self.runs.get(id)) {
+                self.sync_pending(&mut handle.view());
+            }
         }
         run_id
     }
@@ -281,6 +297,7 @@ struct RunHandle {
     session_id: String,
     window: String,
     cancel: CancelHandle,
+    send_pending_on_stop: bool,
     view: Arc<Mutex<SessionView>>,
 }
 
@@ -490,14 +507,18 @@ impl ChatState {
         F: FnOnce(&[Value], &[PendingInputView], u64),
     {
         let mut live = self.live();
-        let view = live
+        let run = live
             .runs
             .values()
-            .find(|handle| handle.session_id == session_id)
-            .map(|handle| handle.view.clone());
+            .find(|handle| handle.session_id == session_id);
+        let send_pending_on_stop = run.is_some_and(|handle| handle.send_pending_on_stop);
+        let view = run.map(|handle| handle.view.clone());
         let Some(queue) = live.pending.get_mut(session_id) else {
             return (Vec::new(), Vec::new());
         };
+        if send_pending_on_stop {
+            return (Vec::new(), pending_views(queue));
+        }
         let mut taken = Vec::new();
         let mut remaining = Vec::new();
         for input in queue.drain(..) {
@@ -661,11 +682,12 @@ fn pending_view(input: &PendingInput) -> PendingInputView {
 /// Cancel every live run, for a workspace switch or app exit.
 pub fn stop_all(state: &AppState) {
     let run_ids: Vec<String> = {
-        let live = state.chat.live();
+        let mut live = state.chat.live();
         let run_ids = live
             .runs
-            .iter()
+            .iter_mut()
             .map(|(run_id, handle)| {
+                handle.send_pending_on_stop = false;
                 handle.cancel.cancel();
                 run_id.clone()
             })

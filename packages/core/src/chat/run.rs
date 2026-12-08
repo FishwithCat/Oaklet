@@ -250,6 +250,7 @@ fn prepare_run(
                 session_id: session_id.to_string(),
                 window: window.to_string(),
                 cancel: cancel_handle,
+                send_pending_on_stop: false,
                 view: view.clone(),
             },
         );
@@ -821,7 +822,10 @@ mod tests {
         };
 
         let first = start(RunTrigger::User).unwrap().unwrap();
-        let stopped = state.chat.live().stop_session("s", "main", || false);
+        let stopped = state
+            .chat
+            .live()
+            .stop_session("s", "main", false, None, || false);
         assert_eq!(stopped.as_deref(), Some(first.ctx.run_id()));
         assert!(first.cancel.is_cancelled());
         first.ctx.finish_stopped(Vec::new()).await;
@@ -841,7 +845,10 @@ mod tests {
         assert!(state.chat.live().can_wake_for_job("s"));
 
         // Stop can reach the backend between a turn ending and a notice waking it.
-        state.chat.live().stop_session("s", "main", || true);
+        state
+            .chat
+            .live()
+            .stop_session("s", "main", false, None, || true);
         assert!(start(RunTrigger::Notice).is_err());
         assert_eq!(store.get_session("s").unwrap().unwrap().turns, 2);
         std::fs::remove_dir_all(root).ok();

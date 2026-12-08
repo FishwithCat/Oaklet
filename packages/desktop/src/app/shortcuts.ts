@@ -18,6 +18,7 @@ export type AgentShortcut =
   | "new-terminal"
   | "quick-open"
   | "history"
+  | "interrupt"
   | "stop";
 
 export type ShortcutPlatform = "mac" | "windows" | "linux";
@@ -164,15 +165,14 @@ export function agentShortcut(
   ) {
     return "stop";
   }
-  // Escape stops like Ctrl+C, unless it is cancelling IME input or a popover
-  // (e.g. find) already consumed it.
+  // Escape can send queued input after interrupting the run.
   if (
     key === "escape" &&
     running &&
     !isImeEvent(event) &&
     !event.defaultPrevented
   ) {
-    return "stop";
+    return "interrupt";
   }
   return null;
 }

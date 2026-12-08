@@ -637,14 +637,23 @@ fn details_message(details: &store::PlanDetails) -> String {
 }
 
 #[tauri::command]
-pub fn session_stop(window: WebviewWindow, state: State<'_, SharedState>, session_id: String) {
-    let run_id = state
-        .chat
-        .live()
-        .stop_session(&session_id, window.label(), || {
+pub fn session_stop(
+    window: WebviewWindow,
+    state: State<'_, SharedState>,
+    session_id: String,
+    send_pending: Option<bool>,
+    expected_run_id: Option<String>,
+) {
+    let run_id = state.chat.live().stop_session(
+        &session_id,
+        window.label(),
+        send_pending.unwrap_or(false),
+        expected_run_id.as_deref(),
+        || {
             // The run may already have finished while a job wake is pending.
             super::worktree::session_in_project(&state, window.label(), &session_id).is_ok()
-        });
+        },
+    );
     if let Some(run_id) = run_id {
         resolve_approvals(state.inner(), &run_id);
     }
