@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import {
   CheckCircleRegular,
   GitBranch2Regular,
@@ -42,7 +42,7 @@ export function SourceControl({
   const focusedRow = useRef<HTMLButtonElement | null>(null);
   const bodyStyle = { "--sc-list-width": `${listWidth}px` } as CSSProperties;
   const query = filters[tab];
-  const visible = filterReviewFiles(files ?? [], query);
+  const visible = useMemo(() => active ? filterReviewFiles(files ?? [], query) : [], [active, files, query]);
   const selectedPath = selection.file?.path;
   const index = visible.findIndex((file) => file.path === selectedPath);
   const previous = visible[index - 1];
