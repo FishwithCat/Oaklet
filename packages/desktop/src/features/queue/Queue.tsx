@@ -43,10 +43,13 @@ export function Queue({
     selectedId,
     loading,
     error,
+    busy,
     selectTask,
     refresh,
     setPriority,
     removeTask,
+    executeTask,
+    stopTask,
   } = useQueue({ workspace, active });
   const [filter, setFilter] = useState<TaskFilter>("all");
   const [sort, setSort] = useState<TaskSort>("priority");
@@ -87,6 +90,11 @@ export function Queue({
       },
     ).catch(() => false);
     if (confirmed) await removeTask(task.id, next?.id ?? null);
+  }
+
+  async function execute(task: TaskView) {
+    const sessionId = await executeTask(task.id);
+    if (sessionId) onOpenSession(sessionId);
   }
 
   function moveTask(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -236,9 +244,14 @@ export function Queue({
             <TaskDetail
               task={selectedTask}
               savingPriority={savingPriority}
+              busyAction={busy?.id === selectedTask.id ? busy.action : null}
               onPriority={(priority) =>
                 changePriority(selectedTask.id, priority)
               }
+              onExecute={() => execute(selectedTask)}
+              onStop={() => {
+                void stopTask(selectedTask.id);
+              }}
               onOpenSession={onOpenSession}
               onRemove={() => remove(selectedTask)}
             />
@@ -257,13 +270,19 @@ export function Queue({
 function TaskDetail({
   task,
   savingPriority,
+  busyAction,
   onPriority,
+  onExecute,
+  onStop,
   onOpenSession,
   onRemove,
 }: {
   task: TaskView;
   savingPriority: boolean;
+  busyAction: "execute" | "stop" | null;
   onPriority: (priority: TaskPriority) => void;
+  onExecute: () => void;
+  onStop: () => void;
   onOpenSession: (id: string) => void;
   onRemove: () => void;
 }) {
@@ -337,22 +356,26 @@ function TaskDetail({
             <button
               type="button"
               className="primary"
-              disabled
-              title="Task execution is not available yet"
+              onClick={onExecute}
+              disabled={busyAction !== null}
             >
               <PlayCircleRegular size={13} aria-hidden="true" />
-              {actions.includes("execute") ? "Execute" : "Continue"}
+              {busyAction === "execute"
+                ? "Starting…"
+                : actions.includes("execute")
+                  ? "Execute"
+                  : "Continue"}
             </button>
           )}
           {actions.includes("stop") && (
             <button
               type="button"
               className="ghost"
-              disabled
-              title="Task execution is not available yet"
+              onClick={onStop}
+              disabled={busyAction !== null}
             >
               <StopCircleRegular size={13} aria-hidden="true" />
-              Stop
+              {busyAction === "stop" ? "Stopping…" : "Stop"}
             </button>
           )}
           {actions.includes("open") && task.sessionId && (
@@ -423,6 +446,12 @@ function TaskDetail({
 function statusNote(task: TaskView): { text: string; tone: "" | "warning" | "error" } {
   switch (task.status) {
     case "ready":
+      if (task.error) {
+        return {
+          text: `Could not start: ${task.error}`,
+          tone: "error",
+        };
+      }
       return {
         text: "Not started. Executing creates an isolated worktree and the agent advances one step at a time.",
         tone: "",

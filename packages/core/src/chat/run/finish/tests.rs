@@ -3,9 +3,88 @@ use crate::AppConfig;
 use crate::agent::Usage;
 use crate::chat::{RunHandle, SendMode, test_support::state};
 use crate::compaction::test_support::user;
-use crate::store::NewUserTurn;
+use crate::store::{
+    NewTask, NewUserTurn, PlanDetails, PlanStep, TaskPriority, TaskStatus, TaskStepStatus,
+};
 use crate::tools::CancelHandle;
 use crate::tools::{ArchitectureImpact, Assessment, Intent, ProcessOutcome};
+
+fn task_plan() -> PlanDetails {
+    PlanDetails {
+        objective: "Ship it".into(),
+        changes: "Add the queue".into(),
+        steps: vec![
+            PlanStep {
+                title: "First".into(),
+                outcome: "First works".into(),
+                files: Vec::new(),
+                components: Vec::new(),
+                depends_on: Vec::new(),
+                verification: "cargo test".into(),
+            },
+            PlanStep {
+                title: "Second".into(),
+                outcome: "Second works".into(),
+                files: Vec::new(),
+                components: Vec::new(),
+                depends_on: vec![1],
+                verification: "pnpm test".into(),
+            },
+        ],
+        risks: Vec::new(),
+        questions: Vec::new(),
+    }
+}
+
+fn queued_task(
+    store: &crate::store::Store,
+    workspace: &str,
+    id: &str,
+    plan: PlanDetails,
+) -> String {
+    let task = store
+        .create_task(NewTask {
+            id: id.into(),
+            workspace: workspace.into(),
+            source_session_id: None,
+            title: "Ship the queue".into(),
+            plan,
+            priority: TaskPriority::Normal,
+            created_at: 1,
+        })
+        .unwrap();
+    store.claim_task(workspace, &task.id, 2).unwrap();
+    let session_id = format!("execution-{id}");
+    store.create_session(&session_id, workspace, 3).unwrap();
+    store
+        .attach_task_session(&task.id, &session_id, workspace, Some("oaklet-task"), 4)
+        .unwrap();
+    task.id
+}
+
+fn finish_step(store: &crate::store::Store, task_id: &str, step: u64) {
+    store.start_task_step(task_id, step, None, 10).unwrap();
+    store
+        .finish_task_step(task_id, step, None, None, 11)
+        .unwrap();
+}
+
+fn initialized_repository(root: &std::path::Path) {
+    for args in [
+        vec!["init", "-b", "main"],
+        vec!["config", "user.name", "Test"],
+        vec!["config", "user.email", "test@example.com"],
+    ] {
+        let status = std::process::Command::new("git")
+            .args(&args)
+            .current_dir(root)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?} failed");
+    }
+    std::fs::write(root.join("tracked.txt"), "initial\n").unwrap();
+    crate::workspace::git::commit_all(root, "Initial").unwrap();
+}
 
 #[test]
 fn repairs_pending_events_for_unanswered_tool_calls() {
@@ -659,5 +738,84 @@ async fn stopping_drops_the_queue_without_adding_a_turn() {
         &event.payload,
         EventPayload::Message { message, .. } if message["content"] == "late"
     )));
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn settles_a_completed_task_and_warns_about_leftover_changes() {
+    let root = crate::tools::test_support::temp_root("task-settle-done");
+    initialized_repository(&root);
+    let store = crate::store::Store::in_memory().unwrap();
+    let workspace = root.to_string_lossy().into_owned();
+    let task_id = queued_task(&store, &workspace, "task", task_plan());
+    finish_step(&store, &task_id, 1);
+    finish_step(&store, &task_id, 2);
+
+    assert!(settle_task_run(&store, &task_id, "done", None, None).unwrap());
+    let task = store.task_by_id(&task_id).unwrap().unwrap();
+    assert_eq!(task.status, TaskStatus::Done);
+    assert_eq!(task.error, None);
+
+    // A second task leaves an uncommitted change behind: done plus a warning.
+    let mut plan = task_plan();
+    plan.steps.truncate(1);
+    let second_id = queued_task(&store, &workspace, "task-2", plan);
+    finish_step(&store, &second_id, 1);
+    std::fs::write(root.join("left-behind.txt"), "dirty\n").unwrap();
+    assert!(settle_task_run(&store, &second_id, "done", None, None).unwrap());
+    let task = store.task_by_id(&second_id).unwrap().unwrap();
+    assert_eq!(task.status, TaskStatus::Done);
+    assert_eq!(
+        task.error.as_deref(),
+        Some("Uncommitted changes remain in the task worktree.")
+    );
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn pauses_a_task_that_ended_early_and_fails_its_running_step() {
+    let root = crate::tools::test_support::temp_root("task-settle-paused");
+    initialized_repository(&root);
+    let store = crate::store::Store::in_memory().unwrap();
+    let workspace = root.to_string_lossy().into_owned();
+    let task_id = queued_task(&store, &workspace, "task", task_plan());
+    finish_step(&store, &task_id, 1);
+    store.start_task_step(&task_id, 2, None, 30).unwrap();
+
+    assert!(settle_task_run(&store, &task_id, "stopped", None, None).unwrap());
+    let task = store.task_by_id(&task_id).unwrap().unwrap();
+    assert_eq!(task.status, TaskStatus::Paused);
+    assert_eq!(task.error.as_deref(), Some("Stopped."));
+    assert_eq!(task.steps[1].status, TaskStepStatus::Failed);
+    assert_eq!(
+        task.steps[1].note.as_deref(),
+        Some("Interrupted before completion")
+    );
+
+    let error = settle_task_run(&store, &task_id, "done", None, Some("disk full")).unwrap();
+    assert!(!error, "an already paused task is not settled twice");
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn a_save_failure_pauses_even_a_fully_completed_task() {
+    let root = crate::tools::test_support::temp_root("task-settle-save");
+    initialized_repository(&root);
+    let store = crate::store::Store::in_memory().unwrap();
+    let workspace = root.to_string_lossy().into_owned();
+    let task_id = queued_task(&store, &workspace, "task", task_plan());
+    finish_step(&store, &task_id, 1);
+    finish_step(&store, &task_id, 2);
+
+    assert!(settle_task_run(&store, &task_id, "done", None, Some("database is locked"),).unwrap());
+    let task = store.task_by_id(&task_id).unwrap().unwrap();
+    assert_eq!(task.status, TaskStatus::Paused);
+    assert!(
+        task.error
+            .as_deref()
+            .is_some_and(|error| error.contains("database is locked")),
+        "{:?}",
+        task.error
+    );
     std::fs::remove_dir_all(root).ok();
 }

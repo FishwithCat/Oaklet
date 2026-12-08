@@ -405,6 +405,14 @@ async fn workspace_tools(ctx: &RunContext, config: &AppConfig, cancel: &Cancel) 
             exiting,
         }));
     }
+    if let Some(task_id) = ctx.task_id() {
+        tools.push(Box::new(crate::tools::task::TaskStepTool {
+            store: ctx.store(),
+            task_id: task_id.to_string(),
+            app: Some(ctx.app().clone()),
+            window: ctx.window_label().to_string(),
+        }));
+    }
     ensure_history_tool(&mut tools, ctx).await;
     tools
 }

@@ -57,6 +57,7 @@ fn run_git_bytes(workspace: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
         .args(args);
     command.apply_environment();
     command.env("GIT_OPTIONAL_LOCKS", "0");
+    command.env("GIT_TERMINAL_PROMPT", "0");
     let output = command
         .output()
         .map_err(|error| format!("Could not run git: {error}"))?;
@@ -76,6 +77,38 @@ fn run_git_bytes(workspace: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 
 fn run_git(workspace: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&run_git_bytes(workspace, args)?).into_owned())
+}
+
+/// Stage every change in `workspace` and commit it as one step.
+///
+/// Returns the new commit SHA, or `None` when the worktree had no changes.
+/// Hooks and GPG signing are disabled so an automated commit cannot block on
+/// an interactive prompt; the repository's configured identity is used as-is,
+/// so a missing `user.name`/`user.email` still fails with Git's own error.
+pub(crate) fn commit_all(workspace: &Path, message: &str) -> Result<Option<String>, String> {
+    run_git(workspace, &["add", "--all"])?;
+    if run_git(workspace, &["diff", "--cached", "--name-only"])?
+        .trim()
+        .is_empty()
+    {
+        return Ok(None);
+    }
+    let hooks = format!("core.hooksPath={NULL_DEVICE}");
+    run_git(
+        workspace,
+        &[
+            "-c",
+            &hooks,
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--no-verify",
+            "--message",
+            message,
+        ],
+    )?;
+    let sha = run_git(workspace, &["rev-parse", "HEAD"])?;
+    Ok(Some(sha.trim().to_owned()))
 }
 
 const MAX_PATCH_BYTES: usize = 1024 * 1024;
@@ -862,5 +895,43 @@ mod tests {
             parse_branches("feature/branch-switcher\nmain\n\n"),
             ["feature/branch-switcher", "main"]
         );
+    }
+
+    #[test]
+    fn commits_all_changes_once_and_skips_an_unchanged_worktree() {
+        let root = crate::tools::test_support::temp_root("git-commit-all");
+        super::run_git(&root, &["init", "-b", "main"]).unwrap();
+        super::run_git(&root, &["config", "user.name", "Test"]).unwrap();
+        super::run_git(&root, &["config", "user.email", "test@example.com"]).unwrap();
+
+        // Nothing tracked or untracked yet: no empty commit is created.
+        assert_eq!(super::commit_all(&root, "Initial").unwrap(), None);
+        let count: i64 = super::run_git(&root, &["rev-list", "--count", "--all"])
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert_eq!(count, 0);
+
+        std::fs::write(root.join("tracked.txt"), "one\n").unwrap();
+        std::fs::create_dir(root.join("nested")).unwrap();
+        std::fs::write(root.join("nested/untracked.txt"), "two\n").unwrap();
+        let sha = super::commit_all(&root, "oaklet: task - step 1/2: add files")
+            .unwrap()
+            .expect("changes were committed");
+        assert_eq!(sha.len(), 40);
+        assert_eq!(
+            super::run_git(&root, &["show", "-s", "--format=%s", "HEAD"])
+                .unwrap()
+                .trim(),
+            "oaklet: task - step 1/2: add files"
+        );
+        assert_eq!(
+            super::run_git(&root, &["status", "--porcelain"]).unwrap(),
+            ""
+        );
+
+        assert_eq!(super::commit_all(&root, "No changes").unwrap(), None);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

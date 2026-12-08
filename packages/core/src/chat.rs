@@ -20,6 +20,7 @@ pub(crate) use notices::job_settled;
 pub use run::RunContext;
 #[cfg(test)]
 pub(crate) use run::settle_on_panic;
+pub(crate) use run::start_task_run;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -739,6 +740,21 @@ pub fn stop_window(state: &AppState, label: &str) {
     for run_id in run_ids {
         resolve_approvals(state, &run_id);
     }
+}
+
+/// Cancel the active run (or plan/compaction operation) for a task session.
+///
+/// Returns whether something was actually cancelled. The run settles the task
+/// when it finishes; callers handle the idle case themselves.
+pub(crate) fn stop_session_now(state: &AppState, window: &str, session_id: &str) -> bool {
+    let run_id = state
+        .chat
+        .live()
+        .stop_session(session_id, window, false, None, || true);
+    if let Some(run_id) = &run_id {
+        resolve_approvals(state, run_id);
+    }
+    run_id.is_some()
 }
 
 fn resolve_approvals(state: &AppState, run_id: &str) {

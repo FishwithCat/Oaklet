@@ -73,6 +73,8 @@ pub fn run() {
             tasks::task_list,
             tasks::task_set_priority,
             tasks::task_remove,
+            tasks::task_execute,
+            tasks::task_stop,
             chat::commands::session_stop,
             chat::commands::session_compact,
             chat::commands::session_compact_cancel,

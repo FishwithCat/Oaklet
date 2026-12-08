@@ -4,6 +4,13 @@ import { listen } from "@tauri-apps/api/event";
 import { errorText } from "../../shared/error-text";
 import type { TaskPriority, TaskView } from "./queue-model";
 
+type TaskAction = "execute" | "stop";
+
+interface TaskExecution {
+  task: TaskView;
+  sessionId: string;
+}
+
 /**
  * Queue data for one project workspace.
  *
@@ -21,6 +28,7 @@ export function useQueue({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState<{ id: string; action: TaskAction } | null>(null);
   const requestRef = useRef(0);
 
   const load = useCallback(
@@ -120,16 +128,54 @@ export function useQueue({
     }
   }
 
+  /** Claim and start a task, returning the execution chat to open. */
+  async function executeTask(taskId: string): Promise<string | null> {
+    setBusy({ id: taskId, action: "execute" });
+    try {
+      const result = await invoke<TaskExecution>("task_execute", { taskId });
+      setTasks((current) =>
+        current.map((task) => (task.id === result.task.id ? result.task : task)),
+      );
+      setError("");
+      return result.sessionId;
+    } catch (error) {
+      setError(errorText(error));
+      return null;
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function stopTask(taskId: string): Promise<boolean> {
+    setBusy({ id: taskId, action: "stop" });
+    try {
+      const updated = await invoke<TaskView>("task_stop", { taskId });
+      setTasks((current) =>
+        current.map((task) => (task.id === updated.id ? updated : task)),
+      );
+      setError("");
+      return true;
+    } catch (error) {
+      setError(errorText(error));
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  }
+
   return {
     tasks,
     selectedId,
     loading,
     error,
+    busy,
     selectTask: setSelectedId,
     refresh: () => {
       void load();
     },
     setPriority,
     removeTask,
+    executeTask,
+    stopTask,
   };
 }

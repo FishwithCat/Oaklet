@@ -9,13 +9,18 @@ use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
+use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
 
 use crate::app::config::AppConfig;
 use crate::app::windows::workspace_for_window;
-use crate::store::{NewTask, PlanDetails, PlanRecord, PlanStep, TaskPriority, TaskView};
+use crate::store::{
+    NewTask, NewUserTurn, PlanDetails, PlanRecord, PlanStep, TaskPriority, TaskStatus,
+    TaskStepStatus, TaskView,
+};
 use crate::tools::{Workspace, cap};
+use crate::workspace::worktrees::{self, WorktreeRequest};
 use crate::{AppState, SharedState};
 
 const PLANNER_TIMEOUT: Duration = Duration::from_secs(150);
@@ -514,7 +519,7 @@ pub async fn task_push(
 ) -> Result<TaskView, String> {
     let workspace = workspace_for_window(&state, window.label())?;
     let task = push_task(state.inner(), &workspace, &session_id, &text).await?;
-    emit_changed(&app, &window, &task.id);
+    emit_changed(&app, window.label(), &task.id);
     Ok(task)
 }
 
@@ -544,7 +549,7 @@ pub fn task_set_priority(
         priority,
         crate::store::now_ms(),
     )?;
-    emit_changed(&app, &window, &task.id);
+    emit_changed(&app, window.label(), &task.id);
     Ok(task)
 }
 
@@ -561,16 +566,316 @@ pub fn task_remove(
         .chat
         .store()
         .remove_task(&workspace.to_string_lossy(), &task_id)?;
-    emit_changed(&app, &window, &task_id);
+    emit_changed(&app, window.label(), &task_id);
     Ok(())
 }
 
-fn emit_changed(app: &AppHandle, window: &WebviewWindow, task_id: &str) {
-    let _ = app.emit_to(
-        window.label(),
-        "queue://changed",
-        json!({ "taskId": task_id }),
+/// Result of starting a queued task: the refreshed task and its chat.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskExecution {
+    task: TaskView,
+    session_id: String,
+}
+
+/// Start or continue a queued task in an isolated worktree.
+#[tauri::command]
+pub async fn task_execute(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, SharedState>,
+    task_id: String,
+) -> Result<TaskExecution, String> {
+    let workspace = workspace_for_window(&state, window.label())?
+        .to_string_lossy()
+        .into_owned();
+    execute_task(&app, state.inner(), window.label(), &workspace, &task_id).await
+}
+
+async fn execute_task(
+    app: &AppHandle,
+    state: &SharedState,
+    window: &str,
+    workspace: &str,
+    task_id: &str,
+) -> Result<TaskExecution, String> {
+    let store = state.chat.store();
+    let task = store
+        .task(workspace, task_id)?
+        .ok_or_else(|| "Task not found in this workspace.".to_string())?;
+    if !matches!(task.status, TaskStatus::Ready | TaskStatus::Paused) {
+        return Err("Only ready or paused tasks can be executed.".into());
+    }
+    let previous = task.status;
+    let claimed = store.claim_task(workspace, task_id, crate::store::now_ms())?;
+    match prepare_execution(app, state, window, workspace, &claimed, previous).await {
+        Ok(execution) => {
+            emit_changed(app, window, task_id);
+            Ok(execution)
+        }
+        Err(error) => {
+            // A claimed task must never stay running when nothing started.
+            let attached = store
+                .task_by_id(task_id)?
+                .is_some_and(|task| task.session_id.is_some());
+            let status = if attached {
+                TaskStatus::Paused
+            } else {
+                previous
+            };
+            let now = crate::store::now_ms();
+            if let Err(restore) = store.restore_task(task_id, status, Some(&error), now) {
+                crate::shared::log::key(format_args!(
+                    "[oaklet] could not release task {task_id}: {restore}"
+                ));
+            }
+            emit_changed(app, window, task_id);
+            Err(error)
+        }
+    }
+}
+
+async fn prepare_execution(
+    app: &AppHandle,
+    state: &SharedState,
+    window: &str,
+    workspace: &str,
+    claimed: &TaskView,
+    previous: TaskStatus,
+) -> Result<TaskExecution, String> {
+    let store = state.chat.store();
+    let (session_id, directory, resume) = match (
+        previous,
+        claimed.session_id.as_deref(),
+        claimed.worktree_path.as_deref(),
+    ) {
+        (TaskStatus::Paused, Some(session_id), Some(path)) => {
+            let checkout = store.worktree(session_id)?;
+            if checkout.archived {
+                return Err(
+                    "This task's execution chat is archived. Unarchive it before continuing."
+                        .into(),
+                );
+            }
+            if checkout.restoring {
+                return Err("This task's worktree has an incomplete restoration.".into());
+            }
+            let entry = checkout
+                .active
+                .last()
+                .filter(|entry| entry.path == path)
+                .ok_or_else(|| {
+                    "The task worktree is no longer attached to its chat. Recover it from the execution chat before continuing."
+                        .to_string()
+                })?;
+            worktrees::validate(entry)
+                .await
+                .map_err(|error| format!("The task worktree is unavailable: {error}"))?;
+            if store.plan_state(session_id)?.pending {
+                return Err(
+                    "This task is waiting for plan confirmation. Confirm the plan in its chat before continuing."
+                        .into(),
+                );
+            }
+            (session_id.to_string(), path.to_string(), true)
+        }
+        _ => {
+            let session_id = state.next_id();
+            let generated = crate::chat::worktree::generated_name(state, &session_id);
+            let (_handle, cancel) = crate::tools::CancelHandle::new();
+            let entry = {
+                let _mutation = worktrees::MUTATION.lock().await;
+                worktrees::create(
+                    Path::new(workspace),
+                    WorktreeRequest::default(),
+                    &generated,
+                    &cancel,
+                    |_| {},
+                )
+                .await?
+            };
+            let now = crate::store::now_ms();
+            store.create_session(&session_id, workspace, now)?;
+            let mut checkout = store.worktree(&session_id)?;
+            crate::chat::worktree::save_entry(
+                store,
+                &session_id,
+                &mut checkout,
+                entry.clone(),
+                true,
+            )?;
+            store.attach_task_session(
+                &claimed.id,
+                &session_id,
+                &entry.path,
+                entry.branch.as_deref(),
+                now,
+            )?;
+            (session_id, entry.path, false)
+        }
+    };
+
+    let task = store
+        .task_by_id(&claimed.id)?
+        .ok_or_else(|| "This task no longer exists.".to_string())?;
+    let mut config = state
+        .config
+        .lock()
+        .map_err(|_| "Agent state is unavailable.".to_string())?
+        .clone();
+    config.workspace = directory;
+    let turn = NewUserTurn {
+        message: json!({ "role": "user", "content": execution_prompt(&task, resume) }),
+        display: Some(json!({ "text": format!("Execute queued task: {}", task.title) })),
+        title: (!resume).then(|| task.title.clone()),
+    };
+    let (cancel_handle, cancel) = crate::tools::CancelHandle::new();
+    crate::chat::start_task_run(
+        app,
+        state,
+        window,
+        &session_id,
+        config,
+        turn,
+        &task.id,
+        None,
+        cancel,
+        cancel_handle,
+    )?;
+    let task = store
+        .task_by_id(&claimed.id)?
+        .ok_or_else(|| "This task no longer exists.".to_string())?;
+    Ok(TaskExecution { task, session_id })
+}
+
+/// Stop the run that is advancing a task; the run settles the task as paused.
+#[tauri::command]
+pub fn task_stop(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, SharedState>,
+    task_id: String,
+) -> Result<TaskView, String> {
+    let workspace = workspace_for_window(&state, window.label())?
+        .to_string_lossy()
+        .into_owned();
+    let store = state.chat.store();
+    let task = store
+        .task(&workspace, &task_id)?
+        .ok_or_else(|| "Task not found in this workspace.".to_string())?;
+    if task.status != TaskStatus::Running {
+        return Err("Only running tasks can be stopped.".into());
+    }
+    let session_id = task
+        .session_id
+        .clone()
+        .ok_or_else(|| "This task has no execution chat yet.".to_string())?;
+    if !crate::chat::stop_session_now(state.inner(), window.label(), &session_id)
+        && let Err(error) = store.settle_task(
+            &task.id,
+            TaskStatus::Paused,
+            Some("Stopped."),
+            crate::store::now_ms(),
+        )
+    {
+        crate::shared::log::key(format_args!(
+            "[oaklet] could not settle stopped task {}: {error}",
+            task.id
+        ));
+    }
+    emit_changed(&app, window.label(), &task_id);
+    store
+        .task_by_id(&task_id)?
+        .ok_or_else(|| "This task no longer exists.".to_string())
+}
+
+fn first_unfinished(task: &TaskView) -> Option<u64> {
+    task.steps
+        .iter()
+        .find(|step| step.status != TaskStepStatus::Done)
+        .map(|step| step.number)
+}
+
+fn execution_prompt(task: &TaskView, resume: bool) -> String {
+    let mut prompt = String::from(
+        "用户把下面这个任务从已结束的讨论中推送到队列，并点击了执行。\n\
+         请在当前 worktree 中按给定顺序实施。\n\n\
+         对每一步：\n\
+         1. 开始前调用 task_step，status = \"started\"。\n\
+         2. 完成修改并运行该步骤的验证。\n\
+         3. 验证通过后调用 task_step，status = \"done\"；如果被阻塞，调用 task_step，status = \"failed\" 并写 note，然后停下来说明。\n\n\
+         task_step 的 done 会在任务 worktree 中自动 git add/commit 当前改动；\n\
+         不要自行执行 git commit，也不要把多个步骤的改动攒到最后一起提交。\n\
+         不要创建或切换到其他 worktree；所有改动都在当前任务 worktree 中完成。\n\
+         如果自动 commit 失败（例如 Git user.name/user.email 未配置），停下来说明原因，不要擅自修改 Git 身份。\n\n\
+         严格按 01、02、03… 的编号顺序执行，不要开始依赖尚未完成的步骤，不要跳过验证。\n\
+         如果计划本身有问题，或实施需要架构变更，停下来说明并等待用户；不要自行扩大范围。\n\n",
     );
+    prompt.push_str(&format!(
+        "任务：{}\n目标：{}\n改动：{}\n",
+        task.title, task.objective, task.changes
+    ));
+    if resume {
+        let completed = task
+            .steps
+            .iter()
+            .filter(|step| step.status == TaskStepStatus::Done)
+            .map(|step| format!("{:02} {}", step.number, step.title))
+            .collect::<Vec<_>>();
+        if !completed.is_empty() {
+            prompt.push_str(&format!("已完成：{}\n", completed.join("；")));
+        }
+        let next = first_unfinished(task).unwrap_or(1);
+        prompt.push_str(&format!(
+            "从第 {next} 步继续。不要重做已完成步骤。只执行以下未完成步骤：\n"
+        ));
+    } else {
+        prompt.push_str("步骤：\n");
+    }
+    for step in task
+        .steps
+        .iter()
+        .filter(|step| !resume || step.status != TaskStepStatus::Done)
+    {
+        prompt.push_str(&format!(
+            "{:02}. {}\n    Outcome: {}\n",
+            step.number, step.title, step.outcome
+        ));
+        if !step.files.is_empty() {
+            prompt.push_str(&format!("    Files: {}\n", step.files.join(", ")));
+        }
+        if !step.depends_on.is_empty() {
+            let dependencies = step
+                .depends_on
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            prompt.push_str(&format!("    Depends on: {dependencies}\n"));
+        }
+        if let Some(note) = step.note.as_deref().filter(|note| !note.is_empty()) {
+            prompt.push_str(&format!("    Previous note: {note}\n"));
+        }
+        prompt.push_str(&format!("    Verification: {}\n", step.verification));
+    }
+    if !task.risks.is_empty() {
+        prompt.push_str("\n风险：\n");
+        for risk in &task.risks {
+            prompt.push_str(&format!("- {risk}\n"));
+        }
+    }
+    if !task.questions.is_empty() {
+        prompt.push_str("\n待确认问题：\n");
+        for question in &task.questions {
+            prompt.push_str(&format!("- {question}\n"));
+        }
+    }
+    prompt
+}
+
+/// Tell one window that a task row or its step board changed.
+pub(crate) fn emit_changed(app: &AppHandle, window: &str, task_id: &str) {
+    let _ = app.emit_to(window, "queue://changed", json!({ "taskId": task_id }));
 }
 
 #[cfg(test)]
@@ -1052,5 +1357,61 @@ mod tests {
         drop(store);
         drop(state);
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn execution_prompt_lists_steps_and_resumes_only_unfinished_ones() {
+        let store = crate::store::Store::in_memory().unwrap();
+        let task = store
+            .create_task(NewTask {
+                id: "t1".into(),
+                workspace: "/tmp/queue".into(),
+                source_session_id: None,
+                title: "Ship the queue".into(),
+                plan: PlanDetails {
+                    objective: "Ship it".into(),
+                    changes: "Add the queue".into(),
+                    steps: vec![
+                        PlanStep {
+                            title: "First".into(),
+                            outcome: "First works".into(),
+                            files: vec!["src/first.rs".into()],
+                            components: Vec::new(),
+                            depends_on: Vec::new(),
+                            verification: "cargo test".into(),
+                        },
+                        PlanStep {
+                            title: "Second".into(),
+                            outcome: "Second works".into(),
+                            files: Vec::new(),
+                            components: Vec::new(),
+                            depends_on: vec![1],
+                            verification: "pnpm test".into(),
+                        },
+                    ],
+                    risks: vec!["Keep it small".into()],
+                    questions: vec!["Read-only?".into()],
+                },
+                priority: TaskPriority::Normal,
+                created_at: 1,
+            })
+            .unwrap();
+
+        let prompt = execution_prompt(&task, false);
+        assert!(prompt.contains("01. First"));
+        assert!(prompt.contains("Verification: cargo test"));
+        assert!(prompt.contains("Depends on: 1"));
+        assert!(prompt.contains("风险：\n- Keep it small"));
+        assert!(prompt.contains("待确认问题：\n- Read-only?"));
+        assert!(!prompt.contains("已完成"));
+
+        store.claim_task("/tmp/queue", &task.id, 2).unwrap();
+        store.finish_task_step(&task.id, 1, None, None, 3).unwrap();
+        let resumed = store.task_by_id(&task.id).unwrap().unwrap();
+        let prompt = execution_prompt(&resumed, true);
+        assert!(prompt.contains("已完成：01 First"));
+        assert!(prompt.contains("从第 2 步继续"));
+        assert!(!prompt.contains("01. First\n"));
+        assert!(prompt.contains("02. Second"));
     }
 }

@@ -216,6 +216,171 @@ impl Store {
         Self::task_with(&conn, workspace, id)
     }
 
+    /// Read one task without a workspace filter.
+    ///
+    /// Execution commands validate the workspace before they get here; the
+    /// step tool only knows the task id carried by its run.
+    pub fn task_by_id(&self, id: &str) -> Result<Option<TaskView>, String> {
+        let conn = self.connection()?;
+        let stored = conn
+            .query_row(
+                &format!(
+                    "SELECT {TASK_COLUMNS} FROM tasks t \
+                     LEFT JOIN sessions s ON s.id = t.source_session_id \
+                     WHERE t.id = ?1"
+                ),
+                [id],
+                read_stored,
+            )
+            .optional()
+            .map_err(|error| format!("Could not read the task: {error}"))?;
+        stored.map(|task| Self::hydrate(&conn, task)).transpose()
+    }
+
+    /// The task whose execution chat is this session.
+    pub fn task_for_session(&self, session_id: &str) -> Result<Option<TaskView>, String> {
+        let conn = self.connection()?;
+        let stored = conn
+            .query_row(
+                &format!(
+                    "SELECT {TASK_COLUMNS} FROM tasks t \
+                     LEFT JOIN sessions s ON s.id = t.source_session_id \
+                     WHERE t.session_id = ?1"
+                ),
+                [session_id],
+                read_stored,
+            )
+            .optional()
+            .map_err(|error| format!("Could not read the task: {error}"))?;
+        stored.map(|task| Self::hydrate(&conn, task)).transpose()
+    }
+
+    /// Point a claimed task at the execution session and worktree it created.
+    pub fn attach_task_session(
+        &self,
+        id: &str,
+        session_id: &str,
+        worktree_path: &str,
+        branch: Option<&str>,
+        now: i64,
+    ) -> Result<(), String> {
+        let conn = self.connection()?;
+        let updated = conn
+            .execute(
+                "UPDATE tasks SET session_id = ?2, worktree_path = ?3, branch = ?4, \
+                 updated_at = ?5 WHERE id = ?1 AND status = 'running'",
+                params![id, session_id, worktree_path, branch, now],
+            )
+            .map_err(|error| format!("Could not attach the task session: {error}"))?;
+        if updated == 0 {
+            return Err("The task is no longer running.".into());
+        }
+        Ok(())
+    }
+
+    /// Undo a claim that could not start, without touching step progress.
+    pub fn restore_task(
+        &self,
+        id: &str,
+        status: TaskStatus,
+        error: Option<&str>,
+        now: i64,
+    ) -> Result<(), String> {
+        if !matches!(status, TaskStatus::Ready | TaskStatus::Paused) {
+            return Err("A restarted task must be ready or paused.".into());
+        }
+        let conn = self.connection()?;
+        let updated = conn
+            .execute(
+                "UPDATE tasks SET status = ?2, error = ?3, updated_at = ?4 \
+                 WHERE id = ?1 AND status = 'running'",
+                params![id, status.as_str(), error, now],
+            )
+            .map_err(|error| format!("Could not release the task claim: {error}"))?;
+        if updated == 0 {
+            return Err("The task is no longer running.".into());
+        }
+        Ok(())
+    }
+
+    /// Record that one planned step started.
+    pub fn start_task_step(
+        &self,
+        task_id: &str,
+        step: u64,
+        note: Option<&str>,
+        now: i64,
+    ) -> Result<(), String> {
+        let conn = self.connection()?;
+        conn.execute(
+            "INSERT INTO task_steps (task_id, step, status, note, started_at) \
+             VALUES (?1, ?2, 'running', ?3, ?4) \
+             ON CONFLICT(task_id, step) DO UPDATE SET \
+                 status = 'running', note = excluded.note, \
+                 started_at = COALESCE(task_steps.started_at, excluded.started_at)",
+            params![task_id, step as i64, note, now],
+        )
+        .map_err(|error| format!("Could not start the task step: {error}"))?;
+        Self::touch_task(&conn, task_id, now)
+    }
+
+    /// Record a completed step and the commit that captured it.
+    pub fn finish_task_step(
+        &self,
+        task_id: &str,
+        step: u64,
+        commit_sha: Option<&str>,
+        note: Option<&str>,
+        now: i64,
+    ) -> Result<(), String> {
+        let conn = self.connection()?;
+        conn.execute(
+            "INSERT INTO task_steps \
+                 (task_id, step, status, note, commit_sha, started_at, finished_at) \
+             VALUES (?1, ?2, 'done', ?3, ?4, ?5, ?5) \
+             ON CONFLICT(task_id, step) DO UPDATE SET \
+                 status = 'done', note = excluded.note, \
+                 commit_sha = excluded.commit_sha, \
+                 started_at = COALESCE(task_steps.started_at, excluded.started_at), \
+                 finished_at = excluded.finished_at",
+            params![task_id, step as i64, note, commit_sha, now],
+        )
+        .map_err(|error| format!("Could not finish the task step: {error}"))?;
+        Self::touch_task(&conn, task_id, now)
+    }
+
+    /// Record a blocked step without committing its changes.
+    pub fn fail_task_step(
+        &self,
+        task_id: &str,
+        step: u64,
+        note: Option<&str>,
+        now: i64,
+    ) -> Result<(), String> {
+        let conn = self.connection()?;
+        conn.execute(
+            "INSERT INTO task_steps \
+                 (task_id, step, status, note, started_at, finished_at) \
+             VALUES (?1, ?2, 'failed', ?3, ?4, ?4) \
+             ON CONFLICT(task_id, step) DO UPDATE SET \
+                 status = 'failed', note = excluded.note, \
+                 started_at = COALESCE(task_steps.started_at, excluded.started_at), \
+                 finished_at = excluded.finished_at",
+            params![task_id, step as i64, note, now],
+        )
+        .map_err(|error| format!("Could not fail the task step: {error}"))?;
+        Self::touch_task(&conn, task_id, now)
+    }
+
+    fn touch_task(conn: &Connection, id: &str, now: i64) -> Result<(), String> {
+        conn.execute(
+            "UPDATE tasks SET updated_at = ?2 WHERE id = ?1",
+            params![id, now],
+        )
+        .map_err(|error| format!("Could not update the task: {error}"))?;
+        Ok(())
+    }
+
     /// All tasks in one workspace, newest update first.
     pub fn list_tasks(&self, workspace: &str) -> Result<Vec<TaskView>, String> {
         let conn = self.connection()?;
@@ -302,6 +467,11 @@ impl Store {
         };
         if current == "ready" {
             return Err("Cannot settle a task that has not started.".into());
+        }
+        if current == status.as_str() {
+            return tx
+                .commit()
+                .map_err(|error| format!("Could not settle the task: {error}"));
         }
         if current == "done" && status == TaskStatus::Paused {
             return tx
@@ -745,6 +915,18 @@ mod tests {
         );
         assert_eq!(paused.steps[1].status, TaskStepStatus::Done);
         assert!(!store.all_steps_done("t1").unwrap());
+        store
+            .settle_task("t1", TaskStatus::Paused, Some("Stopped again."), 25)
+            .unwrap();
+        assert_eq!(
+            store
+                .task("/tmp/a", "t1")
+                .unwrap()
+                .unwrap()
+                .error
+                .as_deref(),
+            Some("Stopped.")
+        );
 
         store
             .connection()
@@ -845,5 +1027,80 @@ mod tests {
             .set_task_priority("/tmp/b", "t1", TaskPriority::Low, 6)
             .unwrap_err();
         assert!(error.contains("not found"), "{error}");
+    }
+
+    #[test]
+    fn records_step_progress_and_links_the_execution_session() {
+        let store = Store::in_memory().unwrap();
+        store.create_task(new_task("t1", "/tmp/a", 1)).unwrap();
+        store.create_session("run-session", "/tmp/a", 2).unwrap();
+        store.claim_task("/tmp/a", "t1", 10).unwrap();
+        store
+            .attach_task_session(
+                "t1",
+                "run-session",
+                "/tmp/a/.agents/worktrees/t1",
+                Some("oaklet-t1"),
+                11,
+            )
+            .unwrap();
+
+        let running = store.task_for_session("run-session").unwrap().unwrap();
+        assert_eq!(running.id, "t1");
+        assert_eq!(
+            running.worktree_path.as_deref(),
+            Some("/tmp/a/.agents/worktrees/t1")
+        );
+        assert_eq!(running.branch.as_deref(), Some("oaklet-t1"));
+        assert_eq!(running.updated_at, 11);
+
+        store.start_task_step("t1", 1, None, 12).unwrap();
+        let started = store.task_by_id("t1").unwrap().unwrap();
+        assert_eq!(started.steps[0].status, TaskStepStatus::Running);
+        assert_eq!(started.updated_at, 12);
+
+        store
+            .finish_task_step("t1", 1, Some("abc1234"), None, 13)
+            .unwrap();
+        let finished = store.task_by_id("t1").unwrap().unwrap();
+        assert_eq!(finished.steps[0].status, TaskStepStatus::Done);
+        assert_eq!(finished.steps[0].commit_sha.as_deref(), Some("abc1234"));
+        assert!(!store.all_steps_done("t1").unwrap());
+
+        store.start_task_step("t1", 2, None, 14).unwrap();
+        store
+            .fail_task_step("t1", 2, Some("Verification failed"), 15)
+            .unwrap();
+        let failed = store.task_by_id("t1").unwrap().unwrap();
+        assert_eq!(failed.steps[1].status, TaskStepStatus::Failed);
+        assert_eq!(failed.steps[1].note.as_deref(), Some("Verification failed"));
+        store.finish_task_step("t1", 2, None, None, 16).unwrap();
+        assert!(store.all_steps_done("t1").unwrap());
+    }
+
+    #[test]
+    fn releases_a_claim_back_to_ready_or_paused() {
+        let store = Store::in_memory().unwrap();
+        store.create_task(new_task("t1", "/tmp/a", 1)).unwrap();
+        store.claim_task("/tmp/a", "t1", 2).unwrap();
+        store
+            .restore_task("t1", TaskStatus::Ready, Some("No worktree"), 3)
+            .unwrap();
+        let ready = store.task("/tmp/a", "t1").unwrap().unwrap();
+        assert_eq!(ready.status, TaskStatus::Ready);
+        assert_eq!(ready.error.as_deref(), Some("No worktree"));
+
+        store.claim_task("/tmp/a", "t1", 4).unwrap();
+        store
+            .restore_task("t1", TaskStatus::Paused, Some("Run failed"), 5)
+            .unwrap();
+        assert_eq!(
+            store.task("/tmp/a", "t1").unwrap().unwrap().status,
+            TaskStatus::Paused
+        );
+        let error = store
+            .restore_task("t1", TaskStatus::Done, None, 6)
+            .unwrap_err();
+        assert!(error.contains("ready or paused"), "{error}");
     }
 }

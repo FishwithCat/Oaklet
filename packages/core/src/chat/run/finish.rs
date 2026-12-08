@@ -1,5 +1,6 @@
 //! Settle interrupted work, save the turn and publish its terminal state.
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -251,6 +252,10 @@ impl RunContext {
             Ok(Err(error)) => (None, Some(error)),
             Err(error) => (None, Some(format!("Could not save the session: {error}"))),
         };
+        if let Some(task_id) = self.task_id.as_deref() {
+            self.settle_task(task_id, status, error.as_deref(), save_error.as_deref())
+                .await;
+        }
         let mut session = session.unwrap_or(final_view);
         if let Some(save_error) = &save_error {
             session.items.push(json!({
@@ -398,6 +403,8 @@ impl RunContext {
             RunInput::Queued,
             cancel,
             cancel_handle,
+            None,
+            None,
         )
     }
 
@@ -449,6 +456,47 @@ impl RunContext {
         });
     }
 
+    /// Move the queue task to its end state after the run finished.
+    ///
+    /// Settlement runs even when the transcript could not be saved, so a
+    /// storage failure never leaves the task and its board stuck on running.
+    async fn settle_task(
+        &self,
+        task_id: &str,
+        status: &'static str,
+        error: Option<&str>,
+        save_error: Option<&str>,
+    ) {
+        let store = self.state.chat.store.clone();
+        let id = task_id.to_owned();
+        let run_error = error.map(str::to_owned);
+        let save_error = save_error.map(str::to_owned);
+        let settled = tauri::async_runtime::spawn_blocking(move || {
+            settle_task_run(
+                &store,
+                &id,
+                status,
+                run_error.as_deref(),
+                save_error.as_deref(),
+            )
+        })
+        .await;
+        match settled {
+            Ok(Ok(true)) => {
+                if let Some(app) = &self.app {
+                    crate::tasks::emit_changed(app, &self.window_label, task_id);
+                }
+            }
+            Ok(Ok(false)) => {}
+            Ok(Err(error)) => crate::shared::log::key(format_args!(
+                "[oaklet] could not settle task {task_id}: {error}"
+            )),
+            Err(error) => crate::shared::log::key(format_args!(
+                "[oaklet] could not settle task {task_id}: {error}"
+            )),
+        }
+    }
+
     /// The final assistant reply becomes the card's implementation steps.
     fn last_assistant_text(&self) -> String {
         let pending = self
@@ -473,6 +521,47 @@ impl RunContext {
             })
             .unwrap_or_default()
     }
+}
+
+/// Settle a running task from the terminal state of its run.
+///
+/// Returns whether this call changed the task. A completed run with unfinished
+/// steps pauses the task; the branch and worktree are always kept.
+fn settle_task_run(
+    store: &crate::store::Store,
+    task_id: &str,
+    run_status: &str,
+    run_error: Option<&str>,
+    save_error: Option<&str>,
+) -> Result<bool, String> {
+    let Some(task) = store.task_by_id(task_id)? else {
+        return Ok(false);
+    };
+    if task.status != store::TaskStatus::Running {
+        return Ok(false);
+    }
+    let now = store::now_ms();
+    if save_error.is_none() && store.all_steps_done(task_id)? {
+        let warning = task.worktree_path.as_deref().and_then(|path| {
+            crate::workspace::git::changes(Path::new(path))
+                .ok()
+                .filter(|changes| !changes.is_empty())
+                .map(|_| "Uncommitted changes remain in the task worktree.")
+        });
+        store.settle_task(task_id, store::TaskStatus::Done, warning, now)?;
+        return Ok(true);
+    }
+    let message = if let Some(save_error) = save_error {
+        format!("The reply could not be saved: {save_error}")
+    } else if run_status == "stopped" {
+        "Stopped.".into()
+    } else if run_status == "error" {
+        run_error.unwrap_or("The run failed.").to_string()
+    } else {
+        "The run ended before all task steps were completed.".into()
+    };
+    store.settle_task(task_id, store::TaskStatus::Paused, Some(&message), now)?;
+    Ok(true)
 }
 
 fn message_text(content: Option<&Value>) -> Option<String> {

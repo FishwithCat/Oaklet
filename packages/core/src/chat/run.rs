@@ -31,6 +31,8 @@ pub(super) enum RunTrigger {
     /// The user confirmed a plan card; the run consumes that version and may
     /// edit from its first step.
     Plan(u64),
+    /// A queued task's execution run; progress is reported with `task_step`.
+    Task,
 }
 
 pub(super) enum RunInput {
@@ -62,6 +64,49 @@ pub(super) fn start_run(
         input,
         cancel,
         cancel_handle,
+        None,
+        None,
+    )?
+    .expect("A direct run always has an input");
+    let view = run
+        .ctx
+        .view
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    run.spawn(app.clone());
+    Ok(view)
+}
+
+/// Start the execution run for a queued task.
+///
+/// Task id travels beside the `Copy` trigger so `RunContext` can settle the
+/// queue entry when the run ends. A confirmed architecture plan can turn this
+/// into a plan-consuming run without losing the task association.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn start_task_run(
+    app: &AppHandle,
+    state: &SharedState,
+    window: &str,
+    session_id: &str,
+    config: crate::AppConfig,
+    turn: NewUserTurn,
+    task_id: &str,
+    confirmed_plan: Option<u64>,
+    cancel: crate::tools::Cancel,
+    cancel_handle: CancelHandle,
+) -> Result<SessionView, String> {
+    let run = prepare_run(
+        state,
+        window,
+        session_id,
+        RunTrigger::Task,
+        config,
+        RunInput::Direct(turn),
+        cancel,
+        cancel_handle,
+        Some(task_id.to_owned()),
+        confirmed_plan,
     )?
     .expect("A direct run always has an input");
     let view = run
@@ -100,6 +145,8 @@ pub(super) fn resume_queued(
         RunInput::Queued,
         cancel,
         cancel_handle,
+        None,
+        None,
     )?
     else {
         return Ok(None);
@@ -126,6 +173,8 @@ fn prepare_run(
     input: RunInput,
     cancel: crate::tools::Cancel,
     cancel_handle: CancelHandle,
+    task_id: Option<String>,
+    confirmed_plan: Option<u64>,
 ) -> Result<Option<PreparedRun>, String> {
     let store = state.chat.store.clone();
     let run_id = state.next_id();
@@ -143,7 +192,7 @@ fn prepare_run(
     // Hold the live lock across the short SQLite write so two clients cannot
     // both start a run for the same session.
     let auto_resume = matches!(input, RunInput::Queued);
-    let (view, start_seq, messages, access, plan_state, plan_turn) = {
+    let (view, start_seq, messages, access, plan_state, plan_turn, plan_version) = {
         let mut live = state.chat.live();
         let (turn, trigger, edit_seq) = match input {
             RunInput::Direct(turn) => (turn, trigger, None),
@@ -170,8 +219,13 @@ fn prepare_run(
                 (turn, trigger, None)
             }
         };
-        let reserved =
-            edit_seq.is_some() || matches!(trigger, RunTrigger::Plan(_) | RunTrigger::Worktree(_));
+        let plan_version = match trigger {
+            RunTrigger::Plan(version) => Some(version),
+            _ => confirmed_plan,
+        };
+        let reserved = edit_seq.is_some()
+            || matches!(trigger, RunTrigger::Plan(_) | RunTrigger::Worktree(_))
+            || plan_version.is_some();
         if reserved {
             live.check_plan_confirmation(session_id, window, &cancel)?;
         }
@@ -200,12 +254,12 @@ fn prepare_run(
             }
         }
         let now = store::now_ms();
-        let started = match (trigger, edit_seq) {
+        let started = match (plan_version, edit_seq) {
             (_, Some(seq)) => store.begin_edited_run(session_id, &run_id, &turn, seq, now)?,
-            (RunTrigger::Plan(version), None) => {
+            (Some(version), None) => {
                 store.begin_plan_run(session_id, &run_id, &turn, version, now)?
             }
-            (_, None) => store.begin_run(session_id, &run_id, &turn, now)?,
+            (None, None) => store.begin_run(session_id, &run_id, &turn, now)?,
         };
         if edit_seq.is_some() {
             live.clear_pending(session_id);
@@ -262,6 +316,7 @@ fn prepare_run(
             access,
             started.plan,
             plan_turn,
+            plan_version,
         )
     };
     let planning = if plan_turn { selected_model } else { None };
@@ -283,18 +338,14 @@ fn prepare_run(
         usage: Arc::new(Mutex::new(store::RunUsage::default())),
         access,
         planning,
-        confirmed_plan: match trigger {
-            RunTrigger::Plan(version) => Some(version),
-            RunTrigger::User | RunTrigger::Arch | RunTrigger::Worktree(_) | RunTrigger::Notice => {
-                None
-            }
-        },
+        confirmed_plan: plan_version,
         plan_validation: Arc::new(Mutex::new(None)),
         plan_details: Arc::new(Mutex::new(None)),
         next_plan_version: plan_state.latest.unwrap_or(0) + 1,
         plan_requires_validation: plan_state.requires_validation,
         records_plan: plan_turn,
         auto_resume,
+        task_id,
     };
     Ok(Some(PreparedRun {
         ctx,
@@ -501,6 +552,8 @@ pub struct RunContext {
     /// This turn was opened to deliver a message left after an earlier run, so
     /// an error must not start another one.
     auto_resume: bool,
+    /// Queue task whose execution this run advances, if any.
+    task_id: Option<String>,
 }
 
 #[derive(Default)]
@@ -539,6 +592,10 @@ impl RunContext {
 
     pub fn window_label(&self) -> &str {
         &self.window_label
+    }
+
+    pub fn task_id(&self) -> Option<&str> {
+        self.task_id.as_deref()
     }
 
     /// Job notices that settled while this run was busy; they join the next
@@ -745,6 +802,7 @@ impl RunContext {
             plan_requires_validation: started.plan.requires_validation,
             records_plan: true,
             auto_resume: false,
+            task_id: None,
         }
     }
 
@@ -773,13 +831,13 @@ struct SteeredEvent {
 fn plans_turn(trigger: RunTrigger, pending_plan: bool) -> bool {
     matches!(
         trigger,
-        RunTrigger::Arch | RunTrigger::Plan(_) | RunTrigger::Worktree(true)
+        RunTrigger::Arch | RunTrigger::Plan(_) | RunTrigger::Worktree(true) | RunTrigger::Task
     ) || (matches!(trigger, RunTrigger::User | RunTrigger::Worktree(false)) && pending_plan)
 }
 
 fn access_for(trigger: RunTrigger, pending_plan: bool) -> Arc<Access> {
     match trigger {
-        RunTrigger::Plan(_) => Access::approved(),
+        RunTrigger::Plan(_) | RunTrigger::Task => Access::approved(),
         RunTrigger::Notice => Access::locked_read_only(),
         RunTrigger::Arch | RunTrigger::Worktree(true) => Access::planning(),
         // A follow-up on a plan under review keeps the turn read-only even
@@ -818,6 +876,8 @@ mod tests {
                 }),
                 cancel,
                 handle,
+                None,
+                None,
             )
         };
 
@@ -929,6 +989,7 @@ mod tests {
         assert!(plans_turn(RunTrigger::Arch, false));
         assert!(plans_turn(RunTrigger::User, true));
         assert!(plans_turn(RunTrigger::Plan(1), false));
+        assert!(plans_turn(RunTrigger::Task, false));
         assert!(!plans_turn(RunTrigger::Notice, true));
 
         let access = access_for(RunTrigger::User, false);
@@ -985,5 +1046,25 @@ mod tests {
             ToolAccess::ReadOnly
         );
         assert!(approved.assessment().is_some_and(Assessment::needs_plan));
+
+        let task = access_for(RunTrigger::Task, false);
+        assert!(task.is_locked());
+        assert_eq!(task.mode(), ToolAccess::Execute);
+        assert_eq!(
+            task.assess(Assessment {
+                intent: Intent::Implement,
+                impact: ArchitectureImpact::None,
+            }),
+            ToolAccess::Execute
+        );
+        assert!(!task.assessment().is_some_and(Assessment::needs_plan));
+        assert_eq!(
+            task.assess(Assessment {
+                intent: Intent::Implement,
+                impact: ArchitectureImpact::Confirmed,
+            }),
+            ToolAccess::ReadOnly
+        );
+        assert!(task.assessment().is_some_and(Assessment::needs_plan));
     }
 }
