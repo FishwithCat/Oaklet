@@ -66,7 +66,6 @@ export function ChatComposer({
   value,
   running,
   compacting,
-  pushing,
   canPush = true,
   context,
   usage,
@@ -81,7 +80,6 @@ export function ChatComposer({
   onRemoveAttachment,
   onSubmit,
   onStop,
-  onCancelPush,
   onCompact,
 }: {
   ref?: Ref<ChatComposerHandle>;
@@ -90,7 +88,6 @@ export function ChatComposer({
   value: string;
   running: boolean;
   compacting: boolean;
-  pushing: boolean;
   canPush?: boolean;
   context: ContextUsage | null;
   usage: RunUsage | null;
@@ -105,7 +102,6 @@ export function ChatComposer({
   onRemoveAttachment: (index: number) => void;
   onSubmit: (attachments: Attachment[]) => Promise<boolean>;
   onStop: () => void;
-  onCancelPush: () => void;
   onCompact: () => void;
 }) {
   const [attachmentError, setAttachmentError] = useState("");
@@ -479,18 +475,6 @@ export function ChatComposer({
         </div>
         <div className="composer-footer">
           <span className="composer-meta">
-            {pushing && (
-              <span className="composer-status" role="status">
-                Pushing to queue…
-                <button
-                  type="button"
-                  className="composer-status-action"
-                  onClick={onCancelPush}
-                >
-                  Cancel
-                </button>
-              </span>
-            )}
             <ComposerContext
               activeTabId={activeTabId}
               context={context}

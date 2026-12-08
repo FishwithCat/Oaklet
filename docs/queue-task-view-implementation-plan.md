@@ -145,7 +145,7 @@ done / paused（可继续）
    - 当前模型可见的会话 surface（`store.context_snapshot`）；
    - `/push` 备注；
    - 最近助手消息或备注中引用到的 workspace 内 `.md` 计划文档（有上限）。
-5. 后端立即保存会话快照并在后台调用规划 Agent，得到一份 `PlanDetails` 形状的 JSON，规范化后写入任务；composer 只显示「Pushing to queue…」，不阻塞继续聊天，按钮可取消。
+5. 后端立即保存会话快照并在后台调用规划 Agent，得到一份 `PlanDetails` 形状的 JSON，规范化后写入任务；chat 中显示一条「Pushing to Queue…」notice（带取消图标），不阻塞继续聊天。
 6. 规划完成后当前 Chat 中出现一条 notice：「已加入 Queue：<标题>（N 步）」；失败或取消也会回报一条 notice。
 7. 用户切到 Queue Task 视图，选择任务查看看板上的子工作项。
 8. 用户点击「执行」。后端创建 worktree 和执行会话，启动 Agent，前端自动切到执行会话。
@@ -716,11 +716,11 @@ if (push) {
 - `pushToQueue`：
   - 本地 `pushing` 状态置 true；
   - 调 `invoke("task_push", { sessionId: tab.id, text: trimmed })`，命令在保存快照后立即返回，规划在后台继续；
-  - 成功：草稿立即清空（由 `Chat.submit` 的返回值处理）；后台完成事件 `queue://push` 到达时显示 `Pushed to Queue: <title> · <N> steps` 并复位 `pushing`；
+  - 成功：草稿立即清空（由 `Chat.submit` 的返回值处理）；后台完成事件 `queue://push` 到达时把 chat 中的提示固定为 `Pushed to Queue` 并清除 **Cancel**；
   - 失败：命令同步错误直接 `appendNotice(tab, "error", message)`；后台失败显示 `Push failed: <message>`；
   - 取消：`task_push_cancel` 结束后台规划，显示 `Push cancelled.`。
 - `/push` 在 `tab.running` / `tab.compacting` 时直接拒绝并提示等待；不要 steer，也不要 queue。
-- `pushing` 传到 `ChatComposer`，在 footer 显示 `Pushing to queue…` 和 **Cancel**，但不再阻止发送普通消息；同一 chat 的重复 `/push` 由前后端共同拒绝。无需新增全局状态库。
+- `pushing` 传到 `ChatThread`，在 chat 末尾显示 `Pushing to Queue…` 和取消图标，但不再阻止发送普通消息；同一 chat 的重复 `/push` 由前后端共同拒绝。无需新增全局状态库。
 
 ### 8.2 Queue Task 页面框架
 
@@ -1058,7 +1058,8 @@ v1 不需要 `queue://progress`；worktree 创建期间由 Queue 按钮的本地
 | `packages/desktop/src/features/chat/mentions.ts` | 增加 `push`、`pushCommand`、菜单位置过滤、`canPush` 过滤 |
 | `packages/desktop/src/features/chat/useAgentSession.ts` | `/push` 分支、`pushing` 状态、成功/失败 notice |
 | `packages/desktop/src/features/chat/Chat.tsx` | 传递 `pushing` / `canPush` |
-| `packages/desktop/src/features/chat/ChatComposer.tsx` | `Pushing to queue…` 状态、重复提交保护、worktree 中隐藏 `/push` |
+| `packages/desktop/src/features/chat/ChatComposer.tsx` | `/push` 重复提交保护、worktree 中隐藏 `/push` |
+| `packages/desktop/src/features/chat/ChatThread.tsx` | chat 中显示 `Pushing to Queue…` 与取消图标 |
 | `packages/desktop/src/features/queue/Queue.tsx` | 新增 master-detail 页面：筛选、任务列表、任务头、摘要、操作 |
 | `packages/desktop/src/features/queue/StepBoard.tsx` | 新增四列子工作项看板 |
 | `packages/desktop/src/features/queue/useQueue.ts` | 新增数据加载与事件订阅 |
@@ -1288,7 +1289,7 @@ docs: document the Queue Task workflow
 | --- | --- | --- |
 | 规划 Agent 拆解过粗/过细 | 执行质量差 | prompt 限制 1–20 步、每步可验证；Queue 展示后由用户决定是否执行；后续可加“重新拆解” |
 | 模型返回非法 JSON | `/push` 失败 | 提取 JSON + 复用 `present_plan` 规范化；清晰错误；必要时后续加一次修复重试 |
-| 分解耗时 | 用户等待 | 规划在后台进行；composer 显示 `Pushing to queue…` 且可继续聊天或取消；失败可重试 |
+| 分解耗时 | 用户等待 | 规划在后台进行；chat 显示 `Pushing to Queue…` 且可继续聊天或取消；失败可重试 |
 | 一个长 run 中途停止 | 步骤未完成 | `task_step` 持续记录；finish 结算为 paused；继续复用 worktree |
 | 模型忘记调用 `task_step` | 任务显示不完整 | prompt 明确要求；finish 发现未完成就 paused 而不是误报 done；后续可加强制提醒 |
 | 自动 commit 失败（user.name/email 未配置、hook/签名问题） | 步骤无法完成 | 关闭 hooks/GPG 交互；返回原始 Git 错误；步骤保持 running，Agent 可修复后重试；不覆盖用户 Git identity |

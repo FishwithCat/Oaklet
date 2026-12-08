@@ -426,3 +426,23 @@
 .notice.error {
   color: var(--red);
 }
+
+.notice-cancel {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-inline-start: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.notice-cancel:hover:not(:disabled) {
+  background: var(--hover-overlay);
+  color: var(--text);
+}

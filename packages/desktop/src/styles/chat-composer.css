@@ -263,28 +263,6 @@
   white-space: nowrap;
 }
 
-.composer-status {
-  flex: none;
-  color: var(--muted);
-  font-size: 10.5px;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-
-.composer-status-action {
-  margin-inline-start: 4px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--accent);
-  font: inherit;
-  cursor: pointer;
-}
-
-.composer-status-action:hover {
-  text-decoration: underline;
-}
-
 .composer-wrap:not([data-welcome]) .composer-model {
   margin-inline-start: auto;
 }

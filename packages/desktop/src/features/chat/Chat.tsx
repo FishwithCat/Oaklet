@@ -446,7 +446,6 @@ export function Chat({
       value={input}
       running={running}
       compacting={compacting}
-      pushing={pushing}
       canPush={canPush}
       context={context}
       usage={usage}
@@ -465,7 +464,6 @@ export function Chat({
       }
       onSubmit={submit}
       onStop={onStop}
-      onCancelPush={onCancelPush}
       onCompact={onCompact}
     />
   );
@@ -520,6 +518,7 @@ export function Chat({
                 items={items}
                 running={running}
                 compacting={compacting}
+                pushing={pushing}
                 activeRunId={activeRunId}
                 onEditMessage={async (seq, text) => {
                   if (submittingRef.current.has(activeTabId)) {
@@ -542,6 +541,7 @@ export function Chat({
                 onRevisePlan={() => composerRef.current?.focus()}
                 onCheckPlanBaseline={(version) => onCheckPlanBaseline(activeTabId, version)}
                 onLoadPlanCompare={(version, viewId) => onLoadPlanCompare(activeTabId, version, viewId)}
+                onCancelPush={onCancelPush}
                 onOpenFile={onOpenFile}
               />
             )}

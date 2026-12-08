@@ -173,11 +173,7 @@ export function useAgentSession({
         putSession(appendNotice(tab, "error", `Push failed: ${payload.error}`));
       } else if (payload.task) {
         putSession(
-          appendNotice(
-            tab,
-            "muted",
-            `Pushed to Queue: ${payload.task.title} · ${payload.task.steps.length} steps`,
-          ),
+          appendNotice(tab, "muted", "Pushed to Queue"),
         );
       }
     })

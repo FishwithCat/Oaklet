@@ -99,6 +99,7 @@ export function ChatThread({
   items,
   running,
   compacting,
+  pushing,
   activeRunId,
   onEditMessage,
   onApproval,
@@ -106,12 +107,14 @@ export function ChatThread({
   onRevisePlan,
   onCheckPlanBaseline,
   onLoadPlanCompare,
+  onCancelPush,
   onOpenFile,
 }: {
   sessionId: string;
   items: Item[];
   running: boolean;
   compacting: boolean;
+  pushing: boolean;
   activeRunId: string | null;
   onEditMessage: (seq: number, text: string) => Promise<void>;
   onApproval: (item: ToolItem, choice: ApprovalChoice) => void;
@@ -122,6 +125,7 @@ export function ChatThread({
     version: number,
     viewId: string,
   ) => Promise<PlanCompareData>;
+  onCancelPush: () => void;
   onOpenFile: (target: FileTarget) => void;
 }) {
   const [preview, setPreview] = useState<ImageAttachment | null>(null);
@@ -352,6 +356,20 @@ export function ChatThread({
           </div>
         );
       })}
+      {pushing && (
+        <div className="notice" role="status">
+          Pushing to Queue…
+          <button
+            type="button"
+            className="notice-cancel"
+            aria-label="Cancel push"
+            title="Cancel push"
+            onClick={onCancelPush}
+          >
+            <CloseRegular size={13} aria-hidden="true" />
+          </button>
+        </div>
+      )}
       {compacting && (
         <div className="notice" role="status">
           Compacting context…
