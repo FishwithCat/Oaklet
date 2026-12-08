@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
 import {
+  BulbRegular,
   FolderOpenRegular,
   FolderTreeRegular,
   LighthouseRegular,
   GitCommitHorizontalRegular,
-  ListCheck3Regular,
   Message4Regular,
   SafeLockRegular,
   Settings5Regular,
@@ -105,7 +105,7 @@ export function Sidebar({
         aria-pressed={view === "queue"}
         title="Queue Task"
       >
-        <ListCheck3Regular size={18} />
+        <BulbRegular size={18} />
       </button>
       <div className="sidebar-foot">
         <button

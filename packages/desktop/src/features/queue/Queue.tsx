@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import {
+  BulbRegular,
   Chat3Regular,
   Delete2Regular,
   GitBranch2Regular,
-  ListCheck3Regular,
   PlayCircleRegular,
   Refresh3Regular,
   StopCircleRegular,
@@ -144,7 +144,7 @@ export function Queue({
     <section className="queue" hidden={!active} aria-label="Queue Task">
       <header className="view-bar">
         <span className="view-bar-icon" aria-hidden="true">
-          <ListCheck3Regular size={14} />
+          <BulbRegular size={14} />
         </span>
         <span className="view-bar-title">Queue Task</span>
         <div className="queue-filters" role="group" aria-label="Filter tasks">
@@ -257,7 +257,7 @@ export function Queue({
             />
           ) : (
             <div className="queue-detail-empty">
-              <ListCheck3Regular size={22} aria-hidden="true" />
+              <BulbRegular size={22} aria-hidden="true" />
               <p>Select a task on the left, or push a chat with /push.</p>
             </div>
           )}
