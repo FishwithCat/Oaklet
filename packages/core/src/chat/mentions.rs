@@ -1,7 +1,8 @@
 //! Slash commands typed in the composer.
 //!
 //! The backend reads `/arch` for read-only architecture planning, `/worktree`
-//! to create the chat's worktree, and `/queue` to wait for the next turn.
+//! to create the chat's worktree, `/queue` to wait for the next turn, and
+//! `/commit` to request a Git commit.
 //! The desktop test checks that `packages/desktop/src/features/chat/mentions.ts`
 //! and this list use the same command names.
 
@@ -27,6 +28,10 @@ pub const COMMANDS: &[MentionCommand] = &[
     MentionCommand {
         name: "queue",
         description: "Send after the current turn finishes",
+    },
+    MentionCommand {
+        name: "commit",
+        description: "Ask the agent to create a Git commit",
     },
 ];
 
@@ -55,6 +60,11 @@ pub fn strip(text: &str) -> String {
 
 pub(super) fn strip_queue(text: &str) -> String {
     strip_tokens(text, |command| command.name == "queue")
+}
+
+pub(super) fn commit_details(text: &str) -> Option<&str> {
+    let (_, end, _) = tokens(text).find(|(_, _, command)| command.name == "commit")?;
+    Some(text[end..].trim())
 }
 
 fn strip_tokens(text: &str, remove: impl Fn(&MentionCommand) -> bool) -> String {
@@ -86,6 +96,15 @@ fn tokens(text: &str) -> impl Iterator<Item = (usize, usize, &'static MentionCom
         let command = COMMANDS
             .iter()
             .find(|command| command.name.eq_ignore_ascii_case(&rest[..end]))?;
+        // A commit request must be deliberate, so only send modifiers can precede it.
+        if command.name == "commit"
+            && (!rest[end..].chars().next().is_none_or(char::is_whitespace)
+                || !text[..start].split_whitespace().all(|word| {
+                    word.eq_ignore_ascii_case("/queue") || word.eq_ignore_ascii_case("/worktree")
+                }))
+        {
+            return None;
+        }
         Some((start, start + 1 + end, command))
     })
 }

@@ -27,6 +27,10 @@ export const MENTION_COMMANDS: MentionCommand[] = [
     name: "queue",
     description: "Send after the current turn finishes",
   },
+  {
+    name: "commit",
+    description: "Ask the agent to create a Git commit",
+  },
 ];
 
 export type ActiveMention = {
@@ -68,10 +72,13 @@ export function activeMention(
 }
 
 /** Commands matching the typed prefix; an empty query lists everything. */
-export function mentionOptions(query: string): MentionCommand[] {
+export function mentionOptions(query: string, before = ""): MentionCommand[] {
   const prefix = query.toLowerCase();
+  const canCommit = before.trim().split(/\s+/).every((word) =>
+    !word || /^\/(?:queue|worktree)$/i.test(word),
+  );
   return MENTION_COMMANDS.filter((command) =>
-    command.name.startsWith(prefix),
+    command.name.startsWith(prefix) && (command.name !== "commit" || canCommit),
   );
 }
 

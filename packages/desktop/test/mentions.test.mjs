@@ -91,6 +91,13 @@ test("completion filters by prefix and matches every command at /", () => {
   assert.deepEqual(mentionOptions("nope"), []);
 });
 
+test("commit completion is available at the start or after send modifiers", () => {
+  assert.deepEqual(mentionOptions("co").map(({ name }) => name), ["commit"]);
+  assert.deepEqual(mentionOptions("CO", "/QUEUE /worktree ").map(({ name }) => name), ["commit"]);
+  assert.deepEqual(mentionOptions("co", "explain "), []);
+  assert.deepEqual(mentionOptions("co", "> "), []);
+});
+
 test("inserting a command replaces the typed token and leaves a space", () => {
   const mention = activeMention("plan /ar a worker", 8);
   assert.ok(mention);

@@ -118,14 +118,15 @@ export function ChatComposer({
   const fileMention = mention?.trigger === "@";
   const lookup = fileLookup?.workspace === workspace ? fileLookup : null;
   const query = mention?.query ?? "";
+  const beforeMention = mention ? value.slice(0, mention.start) : "";
   const options = useMemo(() => {
-    if (!fileMention) return mentionOptions(query);
+    if (!fileMention) return mentionOptions(query, beforeMention);
     if (!lookup) return [];
     return fileMentionOptions(lookup.files, lookup.changes, query).map((path) => ({
       name: path,
       description: fileParts(path).dir,
     }));
-  }, [fileMention, lookup, query]);
+  }, [fileMention, lookup, query, beforeMention]);
   const fileLoading = fileMention && !!workspace && !lookup;
   let fileStatus = "";
   if (fileMention && options.length === 0) {
@@ -239,7 +240,10 @@ export function ChatComposer({
     if (selection?.text === text && selection.caret === caret) return;
     mentionSelectionRef.current = { text, caret };
     const next = caret === null ? null : activeMention(text, caret);
-    if (!next || (next.trigger === "/" && mentionOptions(next.query).length === 0)) {
+    if (
+      !next ||
+      (next.trigger === "/" && mentionOptions(next.query, text.slice(0, next.start)).length === 0)
+    ) {
       setMention(null);
       return;
     }

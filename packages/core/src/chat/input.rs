@@ -20,6 +20,15 @@ const ATTACHMENT_TAIL_LINES: usize = 40;
 const ATTACHMENT_HEAD_CHARS: usize = 6_000;
 const ATTACHMENT_TAIL_CHARS: usize = 2_000;
 
+const COMMIT_REQUEST: &str = "Inspect Git status, the staged and unstaged changes, and the repository's \
+    commit conventions in this chat's checkout. Create one atomic local Git commit within the requested \
+    scope. Default to the staged changes when present, otherwise stage only clearly relevant changes. \
+    Preserve unrelated work and ask before staging or committing if the scope is unclear. Follow the \
+    repository's approval rules. Use Conventional Commits if the repository has no convention. Validate \
+    the commit message using the project's configured checks when available, and keep Git hooks enabled. \
+    If there is nothing to commit, report that. Report the commit hash and subject after success. Do not \
+    amend or push.";
+
 /// A pasted file or image, matching the composer's prepared attachment.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(
@@ -65,8 +74,7 @@ pub(super) fn build_user_turn(
     spill_root: &Path,
     session_id: &str,
 ) -> Result<(Value, Value, Vec<String>), String> {
-    let content = mentions::strip_queue(text);
-    let content = content.trim();
+    let content = model_content(text);
     if content.is_empty() && attachments.is_empty() {
         return Err("A message is required.".into());
     }
@@ -155,6 +163,18 @@ pub(super) fn build_user_turn(
     Ok((message, display, names))
 }
 
+fn model_content(text: &str) -> String {
+    let content = mentions::strip_queue(text);
+    let Some(details) = mentions::commit_details(&content) else {
+        return content.trim().to_owned();
+    };
+    if details.is_empty() {
+        COMMIT_REQUEST.to_owned()
+    } else {
+        format!("{COMMIT_REQUEST}\n\nCommit details from the user:\n{details}")
+    }
+}
+
 pub(super) fn edit_user_turn(text: &str, original: EventPayload) -> Result<NewUserTurn, String> {
     let EventPayload::Message { message, display } = original else {
         return Err("This user message is no longer available to edit.".into());
@@ -179,8 +199,7 @@ pub(super) fn edit_user_turn(text: &str, original: EventPayload) -> Result<NewUs
         .filter_map(|attachment| attachment["name"].as_str().map(str::to_owned))
         .collect();
     let mut edited = json!({ "text": text });
-    let content = mentions::strip_queue(text);
-    let content = content.trim();
+    let content = model_content(text);
     let message_content = if let Some(attachments) = attachments.filter(|list| !list.is_empty()) {
         let parts = message["content"]
             .as_array()
@@ -196,7 +215,7 @@ pub(super) fn edit_user_turn(text: &str, original: EventPayload) -> Result<NewUs
         if content.is_empty() {
             return Err("A message is required.".into());
         }
-        Value::String(content.to_owned())
+        Value::String(content)
     };
     let title = session_title(&mentions::strip(text), &names);
     Ok(NewUserTurn {

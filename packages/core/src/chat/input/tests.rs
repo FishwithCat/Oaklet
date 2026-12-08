@@ -147,6 +147,50 @@ fn queue_mentions_only_appear_in_the_display_text() {
 }
 
 #[test]
+fn commit_expands_for_the_model_and_preserves_the_composer_text() {
+    let spill_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (message, display, _) = build_user_turn("/commit", &[], spill_root, "run-1").unwrap();
+    assert_eq!(message["content"], COMMIT_REQUEST);
+    assert_eq!(display["text"], "/commit");
+
+    let text = "/QUEUE /worktree /Commit the parser fix only";
+    let (message, display, _) = build_user_turn(text, &[], spill_root, "run-1").unwrap();
+    assert_eq!(
+        message["content"],
+        format!("{COMMIT_REQUEST}\n\nCommit details from the user:\nthe parser fix only")
+    );
+    assert_eq!(display["text"], text);
+
+    let edited = edit_user_turn(
+        "/commit only the tests",
+        EventPayload::Message {
+            message,
+            display: Some(display),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        edited.message["content"],
+        format!("{COMMIT_REQUEST}\n\nCommit details from the user:\nonly the tests")
+    );
+    assert_eq!(edited.display.unwrap()["text"], "/commit only the tests");
+}
+
+#[test]
+fn leaves_literal_commit_mentions_unexpanded() {
+    for text in [
+        "Explain /commit",
+        "> /commit",
+        "```text\n/commit\n```",
+        "/commit/hooks",
+        "/commit?",
+    ] {
+        assert_eq!(model_content(text), text);
+        assert!(!mentions::has(text, "commit"));
+    }
+}
+
+#[test]
 fn rejects_oversized_attachments() {
     let file = IncomingAttachment::File {
         name: "big.txt".into(),
