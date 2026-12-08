@@ -1,8 +1,8 @@
 //! Slash commands typed in the composer.
 //!
 //! The backend reads `/arch` for read-only architecture planning, `/worktree`
-//! to create the chat's worktree, `/queue` to wait for the next turn, and
-//! `/commit` to request a Git commit.
+//! to create the chat's worktree, `/queue` to wait for the next turn,
+//! `/commit` to request a Git commit, and `/push` to queue the chat as a task.
 //! The desktop test checks that `packages/desktop/src/features/chat/mentions.ts`
 //! and this list use the same command names.
 
@@ -32,6 +32,10 @@ pub const COMMANDS: &[MentionCommand] = &[
     MentionCommand {
         name: "commit",
         description: "Ask the agent to create a Git commit",
+    },
+    MentionCommand {
+        name: "push",
+        description: "Push this chat to the task queue",
     },
 ];
 
@@ -172,5 +176,12 @@ mod tests {
         assert!(has("/worktree fix login", "worktree"));
         assert!(has("/WORKTREE fix login", "worktree"));
         assert!(!has("/worktrees fix login", "worktree"));
+    }
+
+    #[test]
+    fn recognizes_the_push_command() {
+        assert!(has("/push", "push"));
+        assert!(has("/PUSH focus on the board", "push"));
+        assert!(!has("/pushy", "push"));
     }
 }

@@ -117,9 +117,7 @@ pub async fn session_send(
         );
     }
     if crate::tasks::push_note(&text).is_some() {
-        return Err(
-            "Use /push from the queue action instead of sending it as a chat message.".into(),
-        );
+        return Err("Use /push in the composer to push this chat to the task queue.".into());
     }
     let waiting = if let Some(keep_request) = retry_worktree {
         let mut waiting = store

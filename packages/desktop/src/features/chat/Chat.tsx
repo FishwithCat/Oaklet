@@ -64,6 +64,7 @@ export function Chat({
   loadOlderError,
   running,
   compacting,
+  pushing,
   activeRunId,
   context,
   usage,
@@ -80,6 +81,7 @@ export function Chat({
   onLoadPlanCompare,
   onSendToTerminal,
   onOpenFile,
+  canPush,
   checkoutControl,
   worktrees,
 }: {
@@ -103,6 +105,7 @@ export function Chat({
   loadOlderError: string;
   running: boolean;
   compacting: boolean;
+  pushing: boolean;
   activeRunId: string | null;
   context: ContextUsage | null;
   usage: RunUsage | null;
@@ -128,6 +131,7 @@ export function Chat({
   ) => Promise<PlanCompareData>;
   onSendToTerminal: (text: string) => void;
   onOpenFile: (target: FileTarget) => void;
+  canPush: boolean;
   checkoutControl?: ((retry: (keepRequest: boolean, text: string) => void) => ReactNode) | null;
   worktrees?: Record<string, WorktreeInfo>;
 }) {
@@ -440,6 +444,8 @@ export function Chat({
       value={input}
       running={running}
       compacting={compacting}
+      pushing={pushing}
+      canPush={canPush}
       context={context}
       usage={usage}
       stepUsage={stepUsage}

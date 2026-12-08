@@ -66,6 +66,8 @@ export function ChatComposer({
   value,
   running,
   compacting,
+  pushing,
+  canPush = true,
   context,
   usage,
   stepUsage,
@@ -87,6 +89,8 @@ export function ChatComposer({
   value: string;
   running: boolean;
   compacting: boolean;
+  pushing: boolean;
+  canPush?: boolean;
   context: ContextUsage | null;
   usage: RunUsage | null;
   stepUsage: StepUsage | null;
@@ -120,13 +124,13 @@ export function ChatComposer({
   const query = mention?.query ?? "";
   const beforeMention = mention ? value.slice(0, mention.start) : "";
   const options = useMemo(() => {
-    if (!fileMention) return mentionOptions(query, beforeMention);
+    if (!fileMention) return mentionOptions(query, beforeMention, canPush);
     if (!lookup) return [];
     return fileMentionOptions(lookup.files, lookup.changes, query).map((path) => ({
       name: path,
       description: fileParts(path).dir,
     }));
-  }, [fileMention, lookup, query, beforeMention]);
+  }, [fileMention, lookup, query, beforeMention, canPush]);
   const fileLoading = fileMention && !!workspace && !lookup;
   let fileStatus = "";
   if (fileMention && options.length === 0) {
@@ -242,7 +246,8 @@ export function ChatComposer({
     const next = caret === null ? null : activeMention(text, caret);
     if (
       !next ||
-      (next.trigger === "/" && mentionOptions(next.query, text.slice(0, next.start)).length === 0)
+      (next.trigger === "/" &&
+        mentionOptions(next.query, text.slice(0, next.start), canPush).length === 0)
     ) {
       setMention(null);
       return;
@@ -265,7 +270,7 @@ export function ChatComposer({
   }
 
   async function submit() {
-    if (reading || submittingRef.current.has(activeTabId)) return;
+    if (reading || pushing || submittingRef.current.has(activeTabId)) return;
     setMention(null);
     submittingRef.current.add(activeTabId);
     try {
@@ -472,6 +477,11 @@ export function ChatComposer({
         </div>
         <div className="composer-footer">
           <span className="composer-meta">
+            {pushing && (
+              <span className="composer-status" role="status">
+                Pushing to queue…
+              </span>
+            )}
             <ComposerContext
               activeTabId={activeTabId}
               context={context}

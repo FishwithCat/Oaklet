@@ -21,8 +21,10 @@ import {
   type SessionSummary,
   type SessionView,
 } from "./session-model.ts";
+import { pushCommand } from "./mentions.ts";
 
 type SendResult = { session: SessionView; queued: boolean };
+type PushedTask = { title: string; steps: readonly unknown[] };
 
 type CompactResult = {
   session: SessionView;
@@ -83,6 +85,9 @@ export function useAgentSession({
     id: string;
     text: string;
   } | null>(null);
+  const [pushingIds, setPushingIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
 
   const compactingIdsRef = useRef(new Set<string>());
   const loadingOlderRef = useRef(false);
@@ -191,6 +196,15 @@ export function useAgentSession({
     const tab = sessionsRef.current[activeTabIdRef.current];
     if (!tab) return false;
     const compacting = tab.compacting || compactingIdsRef.current.has(tab.id);
+    if (pushCommand(trimmed)) {
+      if (attachments.length > 0) {
+        putSession(
+          appendNotice(tab, "error", "/push does not support attachments."),
+        );
+        return false;
+      }
+      return pushToQueue(tab, trimmed, compacting);
+    }
     // A stale running flag on the client would otherwise be rejected by the
     // backend; steer instead, which also handles a run that already ended.
     if (mode === "normal" && tab.running) {
@@ -255,6 +269,57 @@ export function useAgentSession({
         appendNotice(mode === "normal" ? previous : current, "error", message),
       );
       return false;
+    }
+  }
+
+  async function pushToQueue(
+    tab: SessionView,
+    text: string,
+    compacting: boolean,
+  ): Promise<boolean> {
+    if (tab.running || compacting) {
+      putSession(
+        appendNotice(
+          tab,
+          "error",
+          "Wait for this turn to finish before pushing this chat.",
+        ),
+      );
+      return false;
+    }
+    const workspaceAtSend = workspaceRef.current;
+    setPushingIds((ids) => new Set(ids).add(tab.id));
+    try {
+      const task = await invoke<PushedTask>("task_push", {
+        sessionId: tab.id,
+        text,
+      });
+      if (workspaceRef.current !== workspaceAtSend) return false;
+      const current = sessionsRef.current[tab.id];
+      if (current) {
+        putSession(
+          appendNotice(
+            current,
+            "muted",
+            `Pushed to Queue: ${task.title} · ${task.steps.length} steps`,
+          ),
+        );
+      }
+      return true;
+    } catch (error) {
+      if (workspaceRef.current !== workspaceAtSend) return false;
+      const current = sessionsRef.current[tab.id];
+      if (current) {
+        putSession(appendNotice(current, "error", errorText(error)));
+      }
+      return false;
+    } finally {
+      setPushingIds((ids) => {
+        if (!ids.has(tab.id)) return ids;
+        const next = new Set(ids);
+        next.delete(tab.id);
+        return next;
+      });
     }
   }
 
@@ -604,6 +669,7 @@ export function useAgentSession({
     activeRunId: activeTab?.activeRunId ?? null,
     compacting:
       compactingIds.has(resolvedActiveId) || (activeTab?.compacting ?? false),
+    pushing: pushingIds.has(resolvedActiveId),
     tabs,
     activeTabId: resolvedActiveId,
     context: activeTab?.context ?? null,

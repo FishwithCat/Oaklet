@@ -421,6 +421,7 @@ function App() {
           loadOlderError={session.loadOlderError}
           running={session.running}
           compacting={session.compacting}
+          pushing={session.pushing}
           activeRunId={session.activeRunId}
           context={session.context}
           usage={session.usage}
@@ -436,6 +437,7 @@ function App() {
           onCheckPlanBaseline={session.checkPlanBaseline}
           onLoadPlanCompare={session.loadPlanCompare}
           onOpenFile={openFileLink}
+          canPush={!worktreeInfo?.checkout}
           onSendToTerminal={(text) => {
             if (!viewWorkspace || worktreeInfo?.missing) return;
             setView("terminal");

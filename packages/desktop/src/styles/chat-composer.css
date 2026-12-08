@@ -263,6 +263,14 @@
   white-space: nowrap;
 }
 
+.composer-status {
+  flex: none;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
 .composer-wrap:not([data-welcome]) .composer-model {
   margin-inline-start: auto;
 }
