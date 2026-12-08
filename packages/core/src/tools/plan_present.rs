@@ -6,6 +6,7 @@
 
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
+use serde::de::{DeserializeOwned, Deserializer, Error as _};
 use serde_json::{Value, json};
 
 use super::{Tool, ToolAccess, ToolContext, ToolError, ToolOutput, parse_args};
@@ -22,37 +23,84 @@ pub struct PresentPlan;
 /// Parse and validate the JSON object a planning model returns.
 ///
 /// Queue decomposition reuses the same limits as `present_plan` so a pushed
-/// plan can never contain step shapes the chat planner would reject.
+/// plan can never contain step shapes the chat planner would reject. The
+/// planner reports `dependsOn` zero-based; `PlanDetails` stores one-based.
 pub(crate) fn details_from_json(value: Value) -> Result<PlanDetails, String> {
     let args: Args =
         serde_json::from_value(value).map_err(|error| format!("Invalid plan JSON: {error}"))?;
-    normalize(args).map_err(|error| error.to_string())
+    normalize(args, true).map_err(|error| error.to_string())
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Args {
-    objective: String,
-    changes: String,
-    steps: Vec<StepArgs>,
+    objective: OneOrMany<String>,
+    changes: OneOrMany<String>,
+    steps: OneOrMany<StepArgs>,
     #[serde(default)]
-    risks: Vec<String>,
+    risks: OneOrMany<String>,
     #[serde(default)]
-    questions: Vec<String>,
+    questions: OneOrMany<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct StepArgs {
-    title: String,
-    outcome: String,
+    title: OneOrMany<String>,
+    outcome: OneOrMany<String>,
     #[serde(default)]
-    files: Vec<String>,
+    files: OneOrMany<String>,
     #[serde(default)]
-    components: Vec<String>,
+    components: OneOrMany<String>,
     #[serde(default)]
-    depends_on: Vec<u64>,
-    verification: String,
+    depends_on: OneOrMany<u64>,
+    verification: OneOrMany<String>,
+}
+
+/// A model may return a field as one value or a list of values.
+enum OneOrMany<T> {
+    One(T),
+    Many(Vec<T>),
+}
+
+impl<'de, T: DeserializeOwned> Deserialize<'de> for OneOrMany<T> {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = Value::deserialize(deserializer)?;
+        match value {
+            Value::Array(items) => items
+                .into_iter()
+                .map(|item| serde_json::from_value(item).map_err(D::Error::custom))
+                .collect::<Result<Vec<_>, _>>()
+                .map(Self::Many),
+            value => serde_json::from_value(value)
+                .map(Self::One)
+                .map_err(D::Error::custom),
+        }
+    }
+}
+
+impl<T> OneOrMany<T> {
+    fn into_vec(self) -> Vec<T> {
+        match self {
+            Self::One(value) => vec![value],
+            Self::Many(items) => items,
+        }
+    }
+}
+
+impl OneOrMany<String> {
+    fn into_text(self) -> String {
+        self.into_vec().join("\n")
+    }
+}
+
+impl<T> Default for OneOrMany<T> {
+    fn default() -> Self {
+        Self::Many(Vec::new())
+    }
 }
 
 impl Tool for PresentPlan {
@@ -152,7 +200,7 @@ impl Tool for PresentPlan {
     ) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
         Box::pin(async move {
             let args: Args = parse_args(args)?;
-            let details = normalize(args)?;
+            let details = normalize(args, false)?;
             ctx.record_plan_details(&details);
             Ok(ToolOutput::text(
                 "Plan review content recorded. Reply briefly that the plan is ready, and wait for the user to confirm or revise it. Do not repeat every step in the final reply.",
@@ -161,44 +209,61 @@ impl Tool for PresentPlan {
     }
 }
 
-fn normalize(args: Args) -> Result<PlanDetails, ToolError> {
-    let objective = trimmed(&args.objective, "objective", MAX_TEXT_CHARS)?;
-    let changes = trimmed(&args.changes, "changes", MAX_TEXT_CHARS)?;
-    if args.steps.is_empty() {
+fn normalize(args: Args, zero_based: bool) -> Result<PlanDetails, ToolError> {
+    let Args {
+        objective,
+        changes,
+        steps,
+        risks,
+        questions,
+    } = args;
+    let objective = trimmed(&objective.into_text(), "objective", MAX_TEXT_CHARS)?;
+    let changes = trimmed(&changes.into_text(), "changes", MAX_TEXT_CHARS)?;
+    let steps = steps.into_vec();
+    if steps.is_empty() {
         return Err(ToolError::InvalidArguments(
             "A plan needs at least one implementation step.".into(),
         ));
     }
-    if args.steps.len() > MAX_STEPS {
+    if steps.len() > MAX_STEPS {
         return Err(ToolError::InvalidArguments(format!(
             "A plan can have at most {MAX_STEPS} implementation steps."
         )));
     }
-    let count = args.steps.len();
-    let mut steps = Vec::with_capacity(count);
-    for (index, step) in args.steps.into_iter().enumerate() {
+    let count = steps.len();
+    let mut normalized = Vec::with_capacity(count);
+    for (index, step) in steps.into_iter().enumerate() {
         let number = index + 1;
-        let title = trimmed(&step.title, "step title", MAX_TITLE_CHARS)?;
-        let outcome = trimmed(&step.outcome, "step outcome", MAX_FIELD_CHARS)?;
-        let verification = trimmed(&step.verification, "step verification", MAX_FIELD_CHARS)?;
-        if step.files.len() > MAX_ITEMS || step.components.len() > MAX_ITEMS {
+        let title = trimmed(&step.title.into_text(), "step title", MAX_TITLE_CHARS)?;
+        let outcome = trimmed(&step.outcome.into_text(), "step outcome", MAX_FIELD_CHARS)?;
+        let verification = trimmed(
+            &step.verification.into_text(),
+            "step verification",
+            MAX_FIELD_CHARS,
+        )?;
+        let files = step.files.into_vec();
+        let components = step.components.into_vec();
+        if files.len() > MAX_ITEMS || components.len() > MAX_ITEMS {
             return Err(ToolError::InvalidArguments(format!(
                 "Step {number} can reference at most {MAX_ITEMS} files and {MAX_ITEMS} components."
             )));
         }
-        let files = step
-            .files
+        let files = files
             .into_iter()
             .map(|file| file.trim().to_string())
             .filter(|file| !file.is_empty())
             .collect();
-        let components = step
-            .components
+        let components = components
             .into_iter()
             .map(|component| component.trim().to_string())
             .filter(|component| !component.is_empty())
             .collect();
-        let mut depends_on = step.depends_on;
+        let mut depends_on = step.depends_on.into_vec();
+        if zero_based {
+            for dependency in &mut depends_on {
+                *dependency = dependency.saturating_add(1);
+            }
+        }
         depends_on.sort_unstable();
         depends_on.dedup();
         if let Some(dependency) = depends_on
@@ -209,7 +274,7 @@ fn normalize(args: Args) -> Result<PlanDetails, ToolError> {
                 "Step {number} depends on step {dependency}; dependencies must point to an earlier step."
             )));
         }
-        steps.push(PlanStep {
+        normalized.push(PlanStep {
             title,
             outcome,
             files,
@@ -221,13 +286,14 @@ fn normalize(args: Args) -> Result<PlanDetails, ToolError> {
     Ok(PlanDetails {
         objective,
         changes,
-        steps,
-        risks: strings(args.risks, "risk")?,
-        questions: strings(args.questions, "question")?,
+        steps: normalized,
+        risks: strings(risks, "risk")?,
+        questions: strings(questions, "question")?,
     })
 }
 
-fn strings(items: Vec<String>, label: &str) -> Result<Vec<String>, ToolError> {
+fn strings(items: OneOrMany<String>, label: &str) -> Result<Vec<String>, ToolError> {
+    let items = items.into_vec();
     if items.len() > MAX_ITEMS {
         return Err(ToolError::InvalidArguments(format!(
             "A plan can have at most {MAX_ITEMS} {label}s."
@@ -287,6 +353,7 @@ mod tests {
                 "questions": ["Should retries be bounded?"]
             }))
             .unwrap(),
+            false,
         )
         .unwrap();
         assert_eq!(details.objective, "Add a worker");
@@ -314,7 +381,7 @@ mod tests {
             }]
         });
         let args: Args = serde_json::from_value(base).unwrap();
-        let error = normalize(args).unwrap_err();
+        let error = normalize(args, false).unwrap_err();
         assert!(matches!(error, ToolError::InvalidArguments(_)));
 
         let empty: Args = serde_json::from_value(json!({
@@ -324,7 +391,7 @@ mod tests {
         }))
         .unwrap();
         assert!(matches!(
-            normalize(empty),
+            normalize(empty, false),
             Err(ToolError::InvalidArguments(_))
         ));
     }
@@ -366,5 +433,113 @@ mod tests {
         }))
         .unwrap_err();
         assert!(error.contains("at least one"), "{error}");
+    }
+
+    #[test]
+    fn accepts_prose_split_across_several_strings() {
+        let details = details_from_json(json!({
+            "objective": ["Ship the queue", "Keep the plan order"],
+            "changes": ["Add the table", "Render the board"],
+            "steps": [{
+                "title": ["Add the table"],
+                "outcome": "The table exists",
+                "verification": ["cargo test", "cargo clippy --all-targets"]
+            }],
+            "risks": ["Delivery is at least once"],
+            "questions": ["Bound retries?"]
+        }))
+        .unwrap();
+        assert_eq!(details.objective, "Ship the queue\nKeep the plan order");
+        assert_eq!(details.changes, "Add the table\nRender the board");
+        assert_eq!(details.steps[0].title, "Add the table");
+        assert_eq!(
+            details.steps[0].verification,
+            "cargo test\ncargo clippy --all-targets"
+        );
+        assert_eq!(details.risks, vec!["Delivery is at least once"]);
+    }
+
+    #[test]
+    fn rejects_a_prose_field_that_is_neither_string_nor_list() {
+        let error = details_from_json(json!({
+            "objective": { "text": "Ship it" },
+            "changes": "Add the queue",
+            "steps": []
+        }))
+        .unwrap_err();
+        assert!(
+            error.contains("Invalid plan JSON") && error.contains("expected a string"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn accepts_scalar_values_for_list_fields() {
+        let details = details_from_json(json!({
+            "objective": "Ship the editor",
+            "changes": "Update the Swift editor",
+            "steps": [{
+                "title": "Update the editor",
+                "outcome": "The editor builds",
+                "files": "Sources/Meowshot.swift",
+                "components": "Editor",
+                "verification": "swift build"
+            }, {
+                "title": "Add a test",
+                "outcome": "The test passes",
+                "dependsOn": 0,
+                "verification": "swift test"
+            }],
+            "risks": "Delivery is at least once",
+            "questions": "Bound retries?"
+        }))
+        .unwrap();
+        assert_eq!(details.steps[0].files, vec!["Sources/Meowshot.swift"]);
+        assert_eq!(details.steps[0].components, vec!["Editor"]);
+        assert_eq!(details.steps[1].depends_on, vec![1]);
+        assert_eq!(details.risks, vec!["Delivery is at least once"]);
+        assert_eq!(details.questions, vec!["Bound retries?"]);
+    }
+
+    #[test]
+    fn accepts_a_single_step_object() {
+        let details = details_from_json(json!({
+            "objective": "Ship it",
+            "changes": "Update the editor",
+            "steps": {
+                "title": "Update the editor",
+                "outcome": "The editor builds",
+                "verification": "swift build"
+            }
+        }))
+        .unwrap();
+        assert_eq!(details.steps.len(), 1);
+        assert!(details.steps[0].files.is_empty());
+    }
+
+    #[test]
+    fn shifts_zero_based_dependencies_to_one_based() {
+        let details = details_from_json(json!({
+            "objective": "Ship it",
+            "changes": "Update the editor",
+            "steps": [{
+                "title": "One",
+                "outcome": "One works",
+                "verification": "check one"
+            }, {
+                "title": "Two",
+                "outcome": "Two works",
+                "dependsOn": [0],
+                "verification": "check two"
+            }, {
+                "title": "Three",
+                "outcome": "Three works",
+                "dependsOn": [0, 1],
+                "verification": "check three"
+            }]
+        }))
+        .unwrap();
+        assert_eq!(details.steps[1].depends_on, vec![1]);
+        assert_eq!(details.steps[2].depends_on, vec![1, 2]);
     }
 }

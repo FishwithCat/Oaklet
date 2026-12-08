@@ -38,17 +38,21 @@ const PLANNER_SYSTEM: &str = "\
 把讨论变成 coding agent 可以逐步执行的任务。只返回一个 JSON 对象，不要 Markdown 代码块，不要解释。
 
 字段：
-objective, changes, steps[{title, outcome, files, components, dependsOn, verification}], risks, questions
+objective（字符串）, changes（字符串）,
+steps（数组）[{title（字符串）, outcome（字符串）, files（字符串数组）, components（字符串数组）, dependsOn（数字数组）, verification（字符串）}],
+risks（字符串数组）, questions（字符串数组）
 
 规则：
 - 1–20 步，按执行顺序排列。
 - 每一步必须可独立验证，粒度适合一次聚焦修改。
-- dependsOn 只能引用更早的步骤编号。
+- dependsOn 使用从 0 开始的步骤编号（第一个步骤是 0），只能引用更早的步骤；没有依赖时用 []。
 - files 使用 workspace 相对路径。
 - 只包含讨论已经要求的工作；不要添加重构、优化或推测性功能。
 - 如果讨论中已有计划，保持其顺序和范围。
 - 尚未决定的事项放进 questions，不要替用户猜。
-- objective、changes、每一步的 title / outcome / verification 不能为空。";
+- objective、changes、每一步的 title / outcome / verification 不能为空。
+- steps、files、components、dependsOn、risks、questions 必须是数组；即使只有一项也用数组。
+- objective、changes、title、outcome、verification 都是单个字符串；有多条内容时用换行合并。";
 
 struct DecomposeInput {
     note: String,
@@ -180,11 +184,11 @@ fn render_plan(plan: &PlanRecord) -> String {
         text.push_str(details.objective.trim());
         text.push_str("\n\nChanges:\n");
         text.push_str(details.changes.trim());
-        text.push_str("\n\nSteps:\n");
+        text.push_str("\n\nSteps (numbered from 0):\n");
         for (index, step) in details.steps.iter().enumerate() {
             text.push_str(&format!(
                 "{}. {}\nOutcome: {}\nFiles: {}\nComponents: {}\nDepends on: {}\nVerification: {}\n",
-                index + 1,
+                index,
                 step.title,
                 step.outcome,
                 join_or_none(&step.files),
@@ -226,13 +230,14 @@ fn join_or_none(items: &[String]) -> String {
     }
 }
 
+/// Render one-based dependencies as the zero-based numbers the planner outputs.
 fn depends_on(step: &PlanStep) -> String {
     if step.depends_on.is_empty() {
         "none".into()
     } else {
         step.depends_on
             .iter()
-            .map(u64::to_string)
+            .map(|dependency| dependency.saturating_sub(1).to_string())
             .collect::<Vec<_>>()
             .join(", ")
     }
@@ -983,7 +988,7 @@ mod tests {
                 {
                     "title": "Add the board",
                     "outcome": "Steps appear as cards.",
-                    "dependsOn": [1],
+                    "dependsOn": [0],
                     "verification": "pnpm test"
                 }
             ],
@@ -1150,7 +1155,9 @@ mod tests {
         assert!(prompt.contains("focus on the board"));
         assert!(prompt.contains("Keep the order"));
         assert!(prompt.contains("Document body"));
-        assert!(prompt.contains("Depends on: 1"));
+        assert!(prompt.contains("Steps (numbered from 0)"));
+        assert!(prompt.contains("0. Add cards"));
+        assert!(prompt.contains("Depends on: 0"));
     }
 
     #[test]
