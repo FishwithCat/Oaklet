@@ -3,8 +3,6 @@
 //! A task owns an immutable decomposed plan. `task_steps` contains only the
 //! mutable progress rows, so a missing row means the step is still pending.
 
-#![cfg_attr(not(test), allow(dead_code))] // Consumed by the queue commands in later phases.
-
 use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -317,7 +315,9 @@ impl Store {
              VALUES (?1, ?2, 'running', ?3, ?4) \
              ON CONFLICT(task_id, step) DO UPDATE SET \
                  status = 'running', note = excluded.note, \
-                 started_at = COALESCE(task_steps.started_at, excluded.started_at)",
+                 started_at = CASE WHEN task_steps.status = 'running' \
+                     THEN task_steps.started_at ELSE excluded.started_at END, \
+                 finished_at = NULL",
             params![task_id, step as i64, note, now],
         )
         .map_err(|error| format!("Could not start the task step: {error}"))?;
@@ -1010,6 +1010,113 @@ mod tests {
             store.recover_interrupted_tasks(30).unwrap(),
             TaskRecovery::default()
         );
+    }
+
+    #[test]
+    fn repairs_a_crashed_execution_into_a_resumable_task() {
+        let store = Store::in_memory().unwrap();
+        store.create_task(new_task("t1", "/tmp/a", 1)).unwrap();
+        store.create_session("execution", "/tmp/a", 2).unwrap();
+        store.claim_task("/tmp/a", "t1", 10).unwrap();
+        store
+            .attach_task_session(
+                "t1",
+                "execution",
+                "/tmp/a/.agents/worktrees/t1",
+                Some("oaklet-t1"),
+                11,
+            )
+            .unwrap();
+        store
+            .finish_task_step("t1", 1, Some("abc123"), None, 12)
+            .unwrap();
+        store.start_task_step("t1", 2, None, 13).unwrap();
+
+        assert_eq!(
+            store.recover_interrupted_tasks(20).unwrap(),
+            TaskRecovery { tasks: 1, steps: 1 }
+        );
+        let paused = store.task_by_id("t1").unwrap().unwrap();
+        assert_eq!(paused.status, TaskStatus::Paused);
+        assert_eq!(
+            paused.error.as_deref(),
+            Some("Oaklet closed before this task finished.")
+        );
+        assert_eq!(paused.steps[0].status, TaskStepStatus::Done);
+        assert_eq!(paused.steps[0].commit_sha.as_deref(), Some("abc123"));
+        assert_eq!(paused.steps[1].status, TaskStepStatus::Failed);
+        assert_eq!(
+            paused.session_id.as_deref(),
+            Some("execution"),
+            "the crash repair must keep the worktree and chat for continuation"
+        );
+        assert_eq!(
+            paused.worktree_path.as_deref(),
+            Some("/tmp/a/.agents/worktrees/t1")
+        );
+        assert_eq!(
+            store
+                .task_for_session("execution")
+                .unwrap()
+                .map(|task| task.id),
+            Some("t1".to_string())
+        );
+
+        let resumed = store.claim_task("/tmp/a", "t1", 30).unwrap();
+        assert_eq!(resumed.status, TaskStatus::Running);
+        assert_eq!(resumed.error, None);
+        assert_eq!(resumed.steps[0].status, TaskStepStatus::Done);
+        assert_eq!(
+            resumed.session_id.as_deref(),
+            Some("execution"),
+            "continuing reuses the original execution chat"
+        );
+        assert_eq!(
+            resumed.worktree_path.as_deref(),
+            Some("/tmp/a/.agents/worktrees/t1")
+        );
+    }
+
+    #[test]
+    fn a_failed_step_can_be_retried_without_losing_earlier_progress() {
+        let store = Store::in_memory().unwrap();
+        store.create_task(new_task("t1", "/tmp/a", 1)).unwrap();
+        store.claim_task("/tmp/a", "t1", 10).unwrap();
+        store
+            .finish_task_step("t1", 1, Some("abc123"), None, 11)
+            .unwrap();
+        store.start_task_step("t1", 2, None, 12).unwrap();
+        store
+            .fail_task_step("t1", 2, Some("The build is broken"), 13)
+            .unwrap();
+
+        let failed = store.task_by_id("t1").unwrap().unwrap();
+        assert_eq!(failed.steps[1].status, TaskStepStatus::Failed);
+        assert_eq!(failed.steps[1].note.as_deref(), Some("The build is broken"));
+
+        store.start_task_step("t1", 2, None, 20).unwrap();
+        let retried = store.task_by_id("t1").unwrap().unwrap();
+        assert_eq!(retried.steps[0].status, TaskStepStatus::Done);
+        assert_eq!(retried.steps[0].commit_sha.as_deref(), Some("abc123"));
+        assert_eq!(retried.steps[1].status, TaskStepStatus::Running);
+        assert_eq!(retried.steps[1].note, None);
+        let timing = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT started_at, finished_at FROM task_steps \
+                 WHERE task_id = 't1' AND step = 2",
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?)),
+            )
+            .unwrap();
+        assert_eq!(timing.0, 20);
+        assert_eq!(timing.1, None, "a retried step is running, not finished");
+
+        store
+            .finish_task_step("t1", 2, Some("def456"), None, 21)
+            .unwrap();
+        assert!(store.all_steps_done("t1").unwrap());
     }
 
     #[test]

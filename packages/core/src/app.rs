@@ -104,6 +104,23 @@ pub(crate) fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let spill_root = data_dir.join("spill");
     spill::cleanup(&spill_root, spill::RETENTION);
     let chat = chat::ChatState::open(&data_dir.join("oaklet.db")).map_err(std::io::Error::other)?;
+    // A hard exit can leave a claimed task and its current step running.
+    // Release both before any window or queue command can read the board.
+    match chat
+        .store()
+        .recover_interrupted_tasks(crate::store::now_ms())
+    {
+        Ok(recovery) if recovery.tasks > 0 || recovery.steps > 0 => {
+            log::key(format_args!(
+                "[oaklet] repaired {} interrupted task(s) and {} step(s)",
+                recovery.tasks, recovery.steps
+            ));
+        }
+        Ok(_) => {}
+        Err(error) => log::key(format_args!(
+            "[oaklet] could not repair interrupted tasks: {error}"
+        )),
+    }
     let command_allow_all = if config.allow_all_commands {
         HashSet::from([PathBuf::from(&config.workspace)])
     } else {

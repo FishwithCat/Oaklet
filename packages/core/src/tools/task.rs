@@ -604,4 +604,59 @@ mod tests {
 
         std::fs::remove_dir_all(root).ok();
     }
+
+    #[tokio::test]
+    async fn retries_a_failed_step_and_commits_it() {
+        let root = temp_root("task-step-retry");
+        initialized_repository(&root);
+        let store = Store::in_memory().unwrap();
+        let task_id = stored_task(&store, &root);
+        let ctx = context(&root);
+        let tool = TaskStepTool {
+            store: store.clone(),
+            task_id: task_id.clone(),
+            app: None,
+            window: "main".into(),
+        };
+
+        tool.execute(&ctx, json!({ "step": 1, "status": "started" }))
+            .await
+            .unwrap();
+        std::fs::write(root.join("step-one.txt"), "one\n").unwrap();
+        tool.execute(&ctx, json!({ "step": 1, "status": "done" }))
+            .await
+            .unwrap();
+
+        tool.execute(
+            &ctx,
+            json!({ "step": 2, "status": "failed", "note": "Build failed" }),
+        )
+        .await
+        .unwrap();
+        let failed = store.task_by_id(&task_id).unwrap().unwrap();
+        assert_eq!(failed.steps[1].status, TaskStepStatus::Failed);
+
+        let retried = tool
+            .execute(&ctx, json!({ "step": 2, "status": "started" }))
+            .await
+            .unwrap();
+        assert!(retried.text.contains("Step 2 started"), "{}", retried.text);
+        std::fs::write(root.join("step-two.txt"), "two\n").unwrap();
+        let done = tool
+            .execute(&ctx, json!({ "step": 2, "status": "done" }))
+            .await
+            .unwrap();
+        assert!(
+            done.text.contains("All steps are marked done"),
+            "{}",
+            done.text
+        );
+        let task = store.task_by_id(&task_id).unwrap().unwrap();
+        assert_eq!(task.steps[0].status, TaskStepStatus::Done);
+        assert_eq!(task.steps[1].status, TaskStepStatus::Done);
+        assert!(task.steps[1].commit_sha.is_some());
+        assert!(store.all_steps_done(&task_id).unwrap());
+
+        std::fs::remove_dir_all(root).ok();
+    }
 }

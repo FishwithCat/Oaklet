@@ -798,6 +798,34 @@ fn pauses_a_task_that_ended_early_and_fails_its_running_step() {
 }
 
 #[test]
+fn pauses_a_task_with_the_run_error() {
+    let root = crate::tools::test_support::temp_root("task-settle-error");
+    initialized_repository(&root);
+    let store = crate::store::Store::in_memory().unwrap();
+    let workspace = root.to_string_lossy().into_owned();
+    let task_id = queued_task(&store, &workspace, "task", task_plan());
+    finish_step(&store, &task_id, 1);
+    store.start_task_step(&task_id, 2, None, 30).unwrap();
+
+    assert!(
+        settle_task_run(
+            &store,
+            &task_id,
+            "error",
+            Some("The provider is unavailable."),
+            None,
+        )
+        .unwrap()
+    );
+    let task = store.task_by_id(&task_id).unwrap().unwrap();
+    assert_eq!(task.status, TaskStatus::Paused);
+    assert_eq!(task.error.as_deref(), Some("The provider is unavailable."));
+    assert_eq!(task.steps[0].status, TaskStepStatus::Done);
+    assert_eq!(task.steps[1].status, TaskStepStatus::Failed);
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
 fn a_save_failure_pauses_even_a_fully_completed_task() {
     let root = crate::tools::test_support::temp_root("task-settle-save");
     initialized_repository(&root);

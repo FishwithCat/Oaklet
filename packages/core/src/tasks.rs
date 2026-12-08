@@ -742,9 +742,10 @@ async fn prepare_execution(
         cancel,
         cancel_handle,
     )?;
-    let task = store
-        .task_by_id(&claimed.id)?
-        .ok_or_else(|| "This task no longer exists.".to_string())?;
+    // `task` was read after the session/worktree was attached and before the
+    // run started; starting a run does not change the task row. Avoid a second
+    // read that could fail after the run is already active and make the caller
+    // pause a task that is actually running.
     Ok(TaskExecution { task, session_id })
 }
 
@@ -825,10 +826,18 @@ fn execution_prompt(task: &TaskView, resume: bool) -> String {
         if !completed.is_empty() {
             prompt.push_str(&format!("已完成：{}\n", completed.join("；")));
         }
-        let next = first_unfinished(task).unwrap_or(1);
-        prompt.push_str(&format!(
-            "从第 {next} 步继续。不要重做已完成步骤。只执行以下未完成步骤：\n"
-        ));
+        match first_unfinished(task) {
+            Some(next) => prompt.push_str(&format!(
+                "从第 {next} 步继续。不要重做已完成步骤。只执行以下未完成步骤：\n"
+            )),
+            // A crash can land after the last step committed but before the
+            // run settled. Continue into a short verification turn instead of
+            // telling the model to resume from step 1.
+            None => prompt.push_str(
+                "所有步骤都已完成。请检查 worktree 的最终状态和未提交改动，\
+                 确认没有遗留工作后结束本轮。\n",
+            ),
+        }
     } else {
         prompt.push_str("步骤：\n");
     }
@@ -1413,5 +1422,12 @@ mod tests {
         assert!(prompt.contains("从第 2 步继续"));
         assert!(!prompt.contains("01. First\n"));
         assert!(prompt.contains("02. Second"));
+
+        store.finish_task_step(&task.id, 2, None, None, 4).unwrap();
+        let completed = store.task_by_id(&task.id).unwrap().unwrap();
+        let prompt = execution_prompt(&completed, true);
+        assert!(prompt.contains("所有步骤都已完成"), "{prompt}");
+        assert!(!prompt.contains("从第"), "{prompt}");
+        assert!(!prompt.contains("02. Second"), "{prompt}");
     }
 }
