@@ -644,76 +644,8 @@ async fn prepare_execution(
     previous: TaskStatus,
 ) -> Result<TaskExecution, String> {
     let store = state.chat.store();
-    let (session_id, directory, resume) = match (
-        previous,
-        claimed.session_id.as_deref(),
-        claimed.worktree_path.as_deref(),
-    ) {
-        (TaskStatus::Paused, Some(session_id), Some(path)) => {
-            let checkout = store.worktree(session_id)?;
-            if checkout.archived {
-                return Err(
-                    "This task's execution chat is archived. Unarchive it before continuing."
-                        .into(),
-                );
-            }
-            if checkout.restoring {
-                return Err("This task's worktree has an incomplete restoration.".into());
-            }
-            let entry = checkout
-                .active
-                .last()
-                .filter(|entry| entry.path == path)
-                .ok_or_else(|| {
-                    "The task worktree is no longer attached to its chat. Recover it from the execution chat before continuing."
-                        .to_string()
-                })?;
-            worktrees::validate(entry)
-                .await
-                .map_err(|error| format!("The task worktree is unavailable: {error}"))?;
-            if store.plan_state(session_id)?.pending {
-                return Err(
-                    "This task is waiting for plan confirmation. Confirm the plan in its chat before continuing."
-                        .into(),
-                );
-            }
-            (session_id.to_string(), path.to_string(), true)
-        }
-        _ => {
-            let session_id = state.next_id();
-            let generated = crate::chat::worktree::generated_name(state, &session_id);
-            let (_handle, cancel) = crate::tools::CancelHandle::new();
-            let entry = {
-                let _mutation = worktrees::MUTATION.lock().await;
-                worktrees::create(
-                    Path::new(workspace),
-                    WorktreeRequest::default(),
-                    &generated,
-                    &cancel,
-                    |_| {},
-                )
-                .await?
-            };
-            let now = crate::store::now_ms();
-            store.create_session(&session_id, workspace, now)?;
-            let mut checkout = store.worktree(&session_id)?;
-            crate::chat::worktree::save_entry(
-                store,
-                &session_id,
-                &mut checkout,
-                entry.clone(),
-                true,
-            )?;
-            store.attach_task_session(
-                &claimed.id,
-                &session_id,
-                &entry.path,
-                entry.branch.as_deref(),
-                now,
-            )?;
-            (session_id, entry.path, false)
-        }
-    };
+    let (session_id, directory, resume) =
+        execution_target(state, workspace, claimed, previous).await?;
 
     let task = store
         .task_by_id(&claimed.id)?
@@ -747,6 +679,90 @@ async fn prepare_execution(
     // read that could fail after the run is already active and make the caller
     // pause a task that is actually running.
     Ok(TaskExecution { task, session_id })
+}
+
+/// Choose the execution chat and worktree for a claimed task.
+///
+/// A paused task continues in the chat and worktree it already owns. A ready
+/// task, or a paused one with no recorded checkout, gets a fresh isolated
+/// worktree before its run starts.
+async fn execution_target(
+    state: &SharedState,
+    workspace: &str,
+    claimed: &TaskView,
+    previous: TaskStatus,
+) -> Result<(String, String, bool), String> {
+    let store = state.chat.store();
+    match (
+        previous,
+        claimed.session_id.as_deref(),
+        claimed.worktree_path.as_deref(),
+    ) {
+        (TaskStatus::Paused, Some(session_id), Some(path)) => {
+            let checkout = store.worktree(session_id)?;
+            if checkout.archived {
+                return Err(
+                    "This task's execution chat is archived. Unarchive it before continuing."
+                        .into(),
+                );
+            }
+            if checkout.restoring {
+                return Err("This task's worktree has an incomplete restoration.".into());
+            }
+            let entry = checkout
+                .active
+                .last()
+                .filter(|entry| entry.path == path)
+                .ok_or_else(|| {
+                    "The task worktree is no longer attached to its chat. Recover it from the execution chat before continuing."
+                        .to_string()
+                })?;
+            worktrees::validate(entry)
+                .await
+                .map_err(|error| format!("The task worktree is unavailable: {error}"))?;
+            if store.plan_state(session_id)?.pending {
+                return Err(
+                    "This task is waiting for plan confirmation. Confirm the plan in its chat before continuing."
+                        .into(),
+                );
+            }
+            Ok((session_id.to_string(), path.to_string(), true))
+        }
+        _ => {
+            let session_id = state.next_id();
+            let generated = crate::chat::worktree::generated_name(state, &session_id);
+            let (_handle, cancel) = crate::tools::CancelHandle::new();
+            let entry = {
+                let _mutation = worktrees::MUTATION.lock().await;
+                worktrees::create(
+                    Path::new(workspace),
+                    WorktreeRequest::default(),
+                    &generated,
+                    &cancel,
+                    |_| {},
+                )
+                .await?
+            };
+            let now = crate::store::now_ms();
+            store.create_session(&session_id, workspace, now)?;
+            let mut checkout = store.worktree(&session_id)?;
+            crate::chat::worktree::save_entry(
+                store,
+                &session_id,
+                &mut checkout,
+                entry.clone(),
+                true,
+            )?;
+            store.attach_task_session(
+                &claimed.id,
+                &session_id,
+                &entry.path,
+                entry.branch.as_deref(),
+                now,
+            )?;
+            Ok((session_id, entry.path, false))
+        }
+    }
 }
 
 /// Stop the run that is advancing a task; the run settles the task as paused.
@@ -1016,6 +1032,22 @@ mod tests {
                 error: None,
             })
             .unwrap();
+    }
+
+    fn initialized_repository(root: &Path) {
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(root)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?} failed");
+        };
+        git(&["init", "-b", "main"]);
+        git(&["config", "user.name", "Test"]);
+        git(&["config", "user.email", "test@example.com"]);
+        std::fs::write(root.join("tracked.txt"), "initial\n").unwrap();
+        crate::workspace::git::commit_all(root, "Initial").unwrap();
     }
 
     #[test]
@@ -1429,5 +1461,76 @@ mod tests {
         assert!(prompt.contains("所有步骤都已完成"), "{prompt}");
         assert!(!prompt.contains("从第"), "{prompt}");
         assert!(!prompt.contains("02. Second"), "{prompt}");
+    }
+
+    #[tokio::test]
+    async fn execution_reuses_the_worktree_and_chat_after_a_pause() {
+        let (state, store, state_root) = crate::chat::test_support::state(AppConfig::default());
+        let workspace = temp_root("task-execution-reuse");
+        initialized_repository(&workspace);
+        let workspace_string = workspace.to_string_lossy().into_owned();
+        let task = store
+            .create_task(NewTask {
+                id: "t1".into(),
+                workspace: workspace_string.clone(),
+                source_session_id: None,
+                title: "Ship the queue".into(),
+                plan: PlanDetails {
+                    objective: "Ship it".into(),
+                    changes: "Add the queue".into(),
+                    steps: vec![PlanStep {
+                        title: "First".into(),
+                        outcome: "First works".into(),
+                        files: Vec::new(),
+                        components: Vec::new(),
+                        depends_on: Vec::new(),
+                        verification: "cargo test".into(),
+                    }],
+                    risks: Vec::new(),
+                    questions: Vec::new(),
+                },
+                priority: TaskPriority::Normal,
+                created_at: 1,
+            })
+            .unwrap();
+        store.claim_task(&workspace_string, &task.id, 10).unwrap();
+        let claimed = store.task_by_id(&task.id).unwrap().unwrap();
+
+        let (session_id, path, resume) =
+            execution_target(&state, &workspace_string, &claimed, TaskStatus::Ready)
+                .await
+                .unwrap();
+        assert!(!resume);
+        assert!(Path::new(&path).is_dir(), "the task worktree was created");
+        let attached = store.task_by_id(&task.id).unwrap().unwrap();
+        assert_eq!(attached.session_id.as_deref(), Some(session_id.as_str()));
+        assert_eq!(attached.worktree_path.as_deref(), Some(path.as_str()));
+        assert!(attached.branch.is_some());
+        let checkout = store.worktree(&session_id).unwrap();
+        assert_eq!(
+            checkout.active.last().map(|entry| entry.path.as_str()),
+            Some(path.as_str())
+        );
+        assert_eq!(checkout.created.len(), 1);
+
+        store
+            .settle_task(&task.id, TaskStatus::Paused, Some("Stopped."), 20)
+            .unwrap();
+        let claimed = store.claim_task(&workspace_string, &task.id, 30).unwrap();
+        let (resumed_session, resumed_path, resume) =
+            execution_target(&state, &workspace_string, &claimed, TaskStatus::Paused)
+                .await
+                .unwrap();
+        assert!(resume);
+        assert_eq!(resumed_session, session_id);
+        assert_eq!(resumed_path, path);
+        let checkout = store.worktree(&session_id).unwrap();
+        assert_eq!(checkout.created.len(), 1, "no second worktree was created");
+        assert_eq!(checkout.active.len(), 1);
+
+        drop(store);
+        drop(state);
+        std::fs::remove_dir_all(workspace).ok();
+        std::fs::remove_dir_all(state_root).ok();
     }
 }
