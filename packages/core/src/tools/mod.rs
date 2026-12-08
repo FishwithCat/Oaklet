@@ -40,6 +40,7 @@ pub use diff::FileDiff;
 pub use output::{ProcessOutcome, ToolImage, ToolOutcome, ToolOutput};
 pub(crate) use output::{cap, spill_pointer};
 pub(crate) use plan_diff::draft_path;
+pub(crate) use plan_present::details_from_json;
 pub use registry::ToolRegistry;
 use tool::parse_args;
 pub use tool::{ApprovalDecision, ApprovalRequest, Approver, RegisteredCall, Tool, ToolError};

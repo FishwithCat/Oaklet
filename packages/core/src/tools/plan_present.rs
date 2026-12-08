@@ -19,6 +19,16 @@ const MAX_TITLE_CHARS: usize = 300;
 
 pub struct PresentPlan;
 
+/// Parse and validate the JSON object a planning model returns.
+///
+/// Queue decomposition reuses the same limits as `present_plan` so a pushed
+/// plan can never contain step shapes the chat planner would reject.
+pub(crate) fn details_from_json(value: Value) -> Result<PlanDetails, String> {
+    let args: Args =
+        serde_json::from_value(value).map_err(|error| format!("Invalid plan JSON: {error}"))?;
+    normalize(args).map_err(|error| error.to_string())
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Args {
@@ -317,5 +327,44 @@ mod tests {
             normalize(empty),
             Err(ToolError::InvalidArguments(_))
         ));
+    }
+
+    #[test]
+    fn shares_normalization_with_queue_decomposition() {
+        let details = details_from_json(json!({
+            "objective": "Ship it",
+            "changes": "Add the queue",
+            "steps": [{
+                "title": "Add the table",
+                "outcome": "The table exists",
+                "files": ["src/store.rs"],
+                "verification": "cargo test"
+            }],
+            "risks": [],
+            "questions": []
+        }))
+        .unwrap();
+        assert_eq!(details.steps[0].title, "Add the table");
+
+        let error = details_from_json(json!({
+            "objective": "Ship it",
+            "changes": "Add the queue",
+            "steps": [{
+                "title": "Add the table",
+                "outcome": "The table exists",
+                "dependsOn": [1],
+                "verification": "cargo test"
+            }]
+        }))
+        .unwrap_err();
+        assert!(error.contains("earlier"), "{error}");
+
+        let error = details_from_json(json!({
+            "objective": "Ship it",
+            "changes": "Add the queue",
+            "steps": []
+        }))
+        .unwrap_err();
+        assert!(error.contains("at least one"), "{error}");
     }
 }

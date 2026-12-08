@@ -35,6 +35,20 @@ fn stopping_a_confirmation_prevents_the_handoff_to_implementation() {
     assert!(!chat.window_busy("main"));
 }
 
+#[test]
+fn pushing_waits_for_plan_confirmation() {
+    let chat = ChatState::in_memory();
+    assert!(chat.ensure_can_push("s1").is_ok());
+    let (handle, _cancel) = CancelHandle::new();
+    let confirmation = chat
+        .reserve_plan_confirmation("s1", "main", handle)
+        .unwrap();
+    let error = chat.ensure_can_push("s1").unwrap_err();
+    assert!(error.contains("plan confirmation"), "{error}");
+    drop(confirmation);
+    assert!(chat.ensure_can_push("s1").is_ok());
+}
+
 #[tokio::test]
 async fn draining_waits_for_cancelled_compaction_to_settle() {
     let state = ChatState::in_memory();

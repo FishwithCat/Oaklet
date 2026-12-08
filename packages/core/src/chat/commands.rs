@@ -116,6 +116,11 @@ pub async fn session_send(
             "This chat belongs to another workspace. Open that workspace in its own window.".into(),
         );
     }
+    if crate::tasks::push_note(&text).is_some() {
+        return Err(
+            "Use /push from the queue action instead of sending it as a chat message.".into(),
+        );
+    }
     let waiting = if let Some(keep_request) = retry_worktree {
         let mut waiting = store
             .worktree(&session_id)?

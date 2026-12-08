@@ -369,6 +369,21 @@ impl ChatState {
         !live.runs.is_empty() || live.operations().next().is_some()
     }
 
+    /// Refuse a queue push while this session is producing or reviewing work.
+    pub(crate) fn ensure_can_push(&self, session_id: &str) -> Result<(), String> {
+        let live = self.live();
+        if live.runs.values().any(|run| run.session_id == session_id) {
+            return Err("Wait for the current reply to finish before pushing this chat.".into());
+        }
+        if live.compacting.contains_key(session_id) {
+            return Err("Wait for compaction to finish before pushing this chat.".into());
+        }
+        if live.confirming.contains_key(session_id) {
+            return Err("Wait for plan confirmation to finish before pushing this chat.".into());
+        }
+        Ok(())
+    }
+
     fn reserve_plan_confirmation<'a>(
         &'a self,
         session_id: &'a str,
