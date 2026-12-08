@@ -9,10 +9,9 @@ export type CommitInfo = {
   body: string;
 };
 
-export type GitLog = {
+export type GitBranches = {
   branch: string;
   branches: string[];
-  commits: CommitInfo[];
   hasTrackedChanges: boolean;
 };
 

@@ -26,10 +26,9 @@ pub struct GitCommit {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct GitLog {
+pub(crate) struct GitBranches {
     branch: String,
     branches: Vec<String>,
-    commits: Vec<GitCommit>,
     has_tracked_changes: bool,
 }
 
@@ -134,7 +133,7 @@ fn is_repository(workspace: &Path) -> bool {
         .unwrap_or(false)
 }
 
-pub fn log(workspace: &Path, include_commits: bool) -> Result<GitLog, String> {
+fn branches(workspace: &Path) -> Result<GitBranches, String> {
     if !is_repository(workspace) {
         return Err("This workspace is not a git repository.".into());
     }
@@ -151,29 +150,28 @@ pub fn log(workspace: &Path, include_commits: bool) -> Result<GitLog, String> {
     )?
     .is_empty();
 
-    let commits = if include_commits {
-        let format = format!("--format={LOG_FORMAT}");
-        let output = match run_git(
-            workspace,
-            &["log", "--max-count=100", "--no-color", format.as_str()],
-        ) {
-            Ok(output) => output,
-            // A freshly initialized repository has no HEAD to walk yet.
-            Err(error) if error.contains("does not have any commits") => String::new(),
-            Err(error) => return Err(error),
-        };
-
-        parse_log(&output)
-    } else {
-        Vec::new()
-    };
-
-    Ok(GitLog {
+    Ok(GitBranches {
         branch,
         branches,
-        commits,
         has_tracked_changes,
     })
+}
+
+fn recent_commits(workspace: &Path) -> Result<Vec<GitCommit>, String> {
+    if !is_repository(workspace) {
+        return Err("This workspace is not a git repository.".into());
+    }
+
+    let format = format!("--format={LOG_FORMAT}");
+    match run_git(
+        workspace,
+        &["log", "--max-count=100", "--no-color", &format],
+    ) {
+        Ok(output) => Ok(parse_log(&output)),
+        // A freshly initialized repository has no HEAD to walk yet.
+        Err(error) if error.contains("does not have any commits") => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
 }
 
 /// Branches checked out by another worktree, which this checkout cannot switch to.
@@ -492,14 +490,24 @@ fn parse_refs(field: &str) -> Vec<String> {
 pub(crate) async fn git_log(
     window: WebviewWindow,
     state: State<'_, SharedState>,
-    include_commits: bool,
     workspace: Option<String>,
-) -> Result<GitLog, String> {
+) -> Result<Vec<GitCommit>, String> {
     let workspace =
         crate::chat::worktree::view_directory(&state, window.label(), workspace.as_deref())?;
-    tauri::async_runtime::spawn_blocking(move || log(&workspace, include_commits))
+    tauri::async_runtime::spawn_blocking(move || recent_commits(&workspace))
         .await
         .map_err(|error| format!("Could not read git history: {error}"))?
+}
+
+#[tauri::command]
+pub(crate) async fn git_branches(
+    window: WebviewWindow,
+    state: State<'_, SharedState>,
+) -> Result<GitBranches, String> {
+    let workspace = workspace_for_window(&state, window.label())?;
+    tauri::async_runtime::spawn_blocking(move || branches(&workspace))
+        .await
+        .map_err(|error| format!("Could not read git branches: {error}"))?
 }
 
 #[tauri::command]
@@ -552,9 +560,10 @@ mod tests {
     };
 
     #[test]
-    fn branch_metadata_can_be_loaded_without_commit_history() {
+    fn branch_metadata_and_recent_commits_are_loaded_separately() {
         let root = crate::tools::test_support::temp_root("git-history");
         super::run_git(&root, &["init", "-b", "main"]).unwrap();
+        assert!(super::recent_commits(&root).unwrap().is_empty());
         super::run_git(
             &root,
             &[
@@ -572,14 +581,13 @@ mod tests {
         )
         .unwrap();
         super::run_git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]).unwrap();
-        let metadata = super::log(&root, false).unwrap();
+        let metadata = super::branches(&root).unwrap();
         assert_eq!(metadata.branch, "main");
         assert_eq!(metadata.branches, ["main"]);
-        assert!(metadata.commits.is_empty());
-        let history = super::log(&root, true).unwrap();
-        assert_eq!(history.commits.len(), 1);
-        assert_eq!(history.commits[0].subject, "Initial");
-        assert_eq!(history.commits[0].refs, ["main", "origin/main"]);
+        let history = super::recent_commits(&root).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].subject, "Initial");
+        assert_eq!(history[0].refs, ["main", "origin/main"]);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -616,10 +624,10 @@ mod tests {
         )
         .unwrap();
 
-        let project = super::log(&root, false).unwrap();
+        let project = super::branches(&root).unwrap();
         assert_eq!(project.branches, ["main"]);
 
-        let worktree = super::log(&checkout, false).unwrap();
+        let worktree = super::branches(&checkout).unwrap();
         assert_eq!(worktree.branch, "feature");
         assert_eq!(worktree.branches, ["feature"]);
         std::fs::remove_dir_all(root).unwrap();
@@ -815,7 +823,7 @@ mod tests {
         let changes = super::changes(&workspace).unwrap();
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].path, "new.txt");
-        assert!(!super::log(&workspace, false).unwrap().has_tracked_changes);
+        assert!(!super::branches(&workspace).unwrap().has_tracked_changes);
         assert!(
             super::diff(&workspace, &changes[0].path)
                 .unwrap()
@@ -833,7 +841,7 @@ mod tests {
         std::fs::write(root.join("outside.txt"), "staged outside workspace\n").unwrap();
         super::run_git(&root, &["add", "outside.txt"]).unwrap();
         assert!(super::changes(&workspace).unwrap().is_empty());
-        assert!(super::log(&workspace, false).unwrap().has_tracked_changes);
+        assert!(super::branches(&workspace).unwrap().has_tracked_changes);
         std::fs::remove_dir_all(root).unwrap();
     }
 

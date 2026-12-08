@@ -86,6 +86,7 @@ pub fn run() {
             workspace::preview::files_preview_start,
             workspace::preview::files_preview_stop,
             workspace::git::git_log,
+            workspace::git::git_branches,
             workspace::git::git_switch,
             workspace::git::git_changes,
             workspace::git::git_diff,

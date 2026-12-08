@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { errorText } from "../../shared/error-text";
-import type { GitLog } from "./git-model";
+import type { GitBranches } from "./git-model";
 
-/**
- * The current branch and local branches for a view header, plus the switch
- * action. The list comes from git_log so every view sees the same branches.
- */
+/** The current branch and available local branches for the workspace. */
 export function useGitBranch({
   active,
   refreshToken,
@@ -16,7 +13,7 @@ export function useGitBranch({
   refreshToken: number;
   onRefresh: () => void;
 }) {
-  const [loaded, setLoaded] = useState<GitLog | null>(null);
+  const [loaded, setLoaded] = useState<GitBranches | null>(null);
   const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(false);
   const [switchingBranch, setSwitchingBranch] = useState<string | null>(null);
@@ -29,7 +26,7 @@ export function useGitBranch({
     let cancelled = false;
     setLoadError("");
     setLoading(true);
-    invoke<GitLog>("git_log", { includeCommits: false })
+    invoke<GitBranches>("git_branches")
       .then((log) => {
         if (!cancelled) setLoaded(log);
       })

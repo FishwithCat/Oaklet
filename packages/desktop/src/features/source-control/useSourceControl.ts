@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { errorText } from "../../shared/error-text";
-import { chooseReviewPath, sortReviewFiles, type ChangeInfo, type GitLog, type ReviewFile } from "./git-model";
+import { chooseReviewPath, sortReviewFiles, type ChangeInfo, type CommitInfo, type ReviewFile } from "./git-model";
 
 type RequestArgs = Record<string, unknown>;
 
@@ -63,9 +63,9 @@ export function useSourceControl({
 }) {
   const [tab, setTab] = useState<"changes" | "commits">("changes");
   const [selectedCommit, setSelectedCommit] = useState<string | null>(null);
-  const logArgs = useMemo(() => active && tab === "commits" ? { includeCommits: true, workspace } : null, [active, tab, workspace]);
-  const log = useRequest<GitLog>("git_log", logArgs, refreshToken);
-  const commits = log.value?.commits ?? [];
+  const logArgs = useMemo(() => active && tab === "commits" ? { workspace } : null, [active, tab, workspace]);
+  const log = useRequest<CommitInfo[]>("git_log", logArgs, refreshToken);
+  const commits = log.value ?? [];
   const commit = commits.find((entry) => entry.hash === selectedCommit) ?? commits[0] ?? null;
   const commitHash = commit?.hash;
   useLayoutEffect(() => {
