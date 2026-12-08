@@ -32,7 +32,7 @@ export function SourceControl({
 }) {
   const {
     tab, setTab, commits, commit, setSelectedCommit, files, selection, target,
-    patch, diffError, loading, error, loadingFiles, filesError,
+    patch, diffError, diffRevision, refreshCommit, loading, error, loadingFiles, filesError,
   } = useSourceControl({ active, workspace, changes, changesReady, refreshToken });
   const [listWidth, setListWidth] = useState(300);
   const [filters, setFilters] = useState({ changes: "", commits: "" });
@@ -58,6 +58,11 @@ export function SourceControl({
       focusedRow.current = row ?? null;
     }
   }, [active, landing, selectedPath]);
+
+  function refresh() {
+    refreshCommit();
+    onRefresh();
+  }
 
   function selectFile(path: string, edge: DiffEdge | null = null) {
     setLanding(edge);
@@ -108,7 +113,7 @@ export function SourceControl({
         <button
           type="button"
           className="ghost icon-button view-bar-refresh"
-          onClick={onRefresh}
+          onClick={refresh}
           disabled={loading}
           aria-label="Refresh source control"
           title="Refresh source control"
@@ -119,7 +124,7 @@ export function SourceControl({
 
       {loadError && (
         <p className="sc-note error" role="status">
-          {loadError} <button type="button" onClick={onRefresh}>Try again</button>
+          {loadError} <button type="button" onClick={refresh}>Try again</button>
         </p>
       )}
       <div className="sc-body" style={bodyStyle}>
@@ -183,9 +188,9 @@ export function SourceControl({
         <PaneResizer width={listWidth} label="Resize changed files" onChange={setListWidth} />
 
         <div className="sc-detail" ref={detail} tabIndex={-1}>
-          {target && selection.file ? (
+          {active && target ? (
             <Diff
-              key={JSON.stringify([workspace, tab, target, refreshToken])}
+              key={JSON.stringify([tab, target, diffRevision])}
               target={target}
               text={patch}
               error={tab === "changes" && changesError ? "Refresh to load this diff." : diffError}
