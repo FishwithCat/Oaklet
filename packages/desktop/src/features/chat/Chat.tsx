@@ -73,6 +73,7 @@ export function Chat({
   onSend,
   onEditMessage,
   onStop,
+  onCancelPush,
   onCompact,
   onLoadOlder,
   onApproval,
@@ -119,6 +120,7 @@ export function Chat({
   ) => Promise<boolean>;
   onEditMessage: (sessionId: string, seq: number, text: string) => Promise<void>;
   onStop: () => void;
+  onCancelPush: () => void;
   onCompact: () => void;
   onLoadOlder: (untilUser: boolean) => Promise<boolean>;
   onApproval: (item: ToolItem, choice: ApprovalChoice) => void;
@@ -463,6 +465,7 @@ export function Chat({
       }
       onSubmit={submit}
       onStop={onStop}
+      onCancelPush={onCancelPush}
       onCompact={onCompact}
     />
   );

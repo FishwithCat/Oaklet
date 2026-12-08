@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 
 use crate::AppState;
 use crate::store::{self, ContextUsage, RunEnd, StepUsage, Store};
-use crate::tools::CancelHandle;
+use crate::tools::{Cancel, CancelHandle};
 use transcript::{user_item, view_from_window};
 
 const INTERRUPTED_NOTICE: &str = "The app closed while this run was working. \
@@ -169,6 +169,9 @@ struct ChatLive {
     runs: HashMap<String, RunHandle>,
     compacting: HashMap<String, SessionOperation>,
     confirming: HashMap<String, SessionOperation>,
+    /// Chats whose queue decomposition is still running. The handle cancels
+    /// the planning request without touching an active chat run.
+    pushing: HashMap<String, CancelHandle>,
     closing: HashSet<String>,
     unsaved: HashMap<String, (String, Arc<RunEnd>)>,
     /// Job notices waiting for a busy session's next step.
@@ -371,6 +374,7 @@ impl ChatState {
     }
 
     /// Refuse a queue push while this session is producing or reviewing work.
+    #[cfg(test)]
     pub(crate) fn ensure_can_push(&self, session_id: &str) -> Result<(), String> {
         let live = self.live();
         if live.runs.values().any(|run| run.session_id == session_id) {
@@ -383,6 +387,44 @@ impl ChatState {
             return Err("Wait for plan confirmation to finish before pushing this chat.".into());
         }
         Ok(())
+    }
+
+    /// Reserve a queue push before decomposition starts.
+    ///
+    /// The reservation keeps the chat from being pushed twice while the
+    /// planner is already working, and gives the composer a cancel handle.
+    pub(crate) fn begin_push(&self, session_id: &str) -> Result<Cancel, String> {
+        let mut live = self.live();
+        if live.pushing.contains_key(session_id) {
+            return Err("This chat is already being pushed to the queue.".into());
+        }
+        if live.runs.values().any(|run| run.session_id == session_id) {
+            return Err("Wait for the current reply to finish before pushing this chat.".into());
+        }
+        if live.compacting.contains_key(session_id) {
+            return Err("Wait for compaction to finish before pushing this chat.".into());
+        }
+        if live.confirming.contains_key(session_id) {
+            return Err("Wait for plan confirmation to finish before pushing this chat.".into());
+        }
+        let (handle, cancel) = CancelHandle::new();
+        live.pushing.insert(session_id.to_string(), handle);
+        Ok(cancel)
+    }
+
+    /// Release a push reservation after the planner settles or is cancelled.
+    pub(crate) fn finish_push(&self, session_id: &str) {
+        self.live().pushing.remove(session_id);
+    }
+
+    /// Ask the background planner for this chat to stop, if it is still running.
+    pub(crate) fn cancel_push(&self, session_id: &str) -> bool {
+        let live = self.live();
+        let Some(handle) = live.pushing.get(session_id) else {
+            return false;
+        };
+        handle.cancel();
+        true
     }
 
     fn reserve_plan_confirmation<'a>(

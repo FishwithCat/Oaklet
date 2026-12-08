@@ -49,6 +49,23 @@ fn pushing_waits_for_plan_confirmation() {
     assert!(chat.ensure_can_push("s1").is_ok());
 }
 
+#[test]
+fn a_chat_can_only_be_pushed_once_at_a_time() {
+    let chat = ChatState::in_memory();
+    let cancel = chat.begin_push("s1").unwrap();
+    let error = match chat.begin_push("s1") {
+        Ok(_) => panic!("a second push must be rejected"),
+        Err(error) => error,
+    };
+    assert!(error.contains("already being pushed"), "{error}");
+
+    assert!(chat.cancel_push("s1"));
+    assert!(cancel.is_cancelled());
+    chat.finish_push("s1");
+    assert!(!chat.cancel_push("s1"));
+    assert!(chat.begin_push("s1").is_ok());
+}
+
 #[tokio::test]
 async fn draining_waits_for_cancelled_compaction_to_settle() {
     let state = ChatState::in_memory();

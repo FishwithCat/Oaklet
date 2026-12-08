@@ -25,6 +25,12 @@ import { pushCommand } from "./mentions.ts";
 
 type SendResult = { session: SessionView; queued: boolean };
 type PushedTask = { title: string; steps: readonly unknown[] };
+type PushFinished = {
+  sessionId: string;
+  task: PushedTask | null;
+  error: string | null;
+  cancelled: boolean;
+};
 
 type CompactResult = {
   session: SessionView;
@@ -90,8 +96,17 @@ export function useAgentSession({
   );
 
   const compactingIdsRef = useRef(new Set<string>());
+  const pushingIdsRef = useRef(new Set<string>());
   const loadingOlderRef = useRef(false);
   const startedForRef = useRef<string | null>(null);
+
+  function setPushing(id: string, pushing: boolean) {
+    const next = new Set(pushingIdsRef.current);
+    if (pushing) next.add(id);
+    else next.delete(id);
+    pushingIdsRef.current = next;
+    setPushingIds(next);
+  }
 
   useEffect(() => {
     if (!enabled || !workspace) return;
@@ -140,6 +155,47 @@ export function useAgentSession({
     showError,
     onWorkspaceRefresh,
   });
+
+  // Queue planning runs in the background so the composer never waits for the
+  // planner. The completion event carries the outcome back into the chat.
+  useEffect(() => {
+    let disposed = false;
+    let release: (() => void) | null = null;
+
+    listen<PushFinished>("queue://push", ({ payload }) => {
+      if (disposed) return;
+      setPushing(payload.sessionId, false);
+      const tab = sessionsRef.current[payload.sessionId];
+      if (!tab) return;
+      if (payload.cancelled) {
+        putSession(appendNotice(tab, "muted", "Push cancelled."));
+      } else if (payload.error) {
+        putSession(appendNotice(tab, "error", `Push failed: ${payload.error}`));
+      } else if (payload.task) {
+        putSession(
+          appendNotice(
+            tab,
+            "muted",
+            `Pushed to Queue: ${payload.task.title} · ${payload.task.steps.length} steps`,
+          ),
+        );
+      }
+    })
+      .then((unlisten) => {
+        if (disposed) unlisten();
+        else release = unlisten;
+      })
+      .catch((error) => {
+        if (!disposed) {
+          console.error(`Could not watch queue pushes: ${errorText(error)}`);
+        }
+      });
+
+    return () => {
+      disposed = true;
+      release?.();
+    };
+  }, []);
 
   useEffect(() => {
     let disposed = false;
@@ -287,40 +343,45 @@ export function useAgentSession({
       );
       return false;
     }
+    if (pushingIdsRef.current.has(tab.id)) {
+      putSession(
+        appendNotice(
+          tab,
+          "error",
+          "This chat is already being pushed to the queue.",
+        ),
+      );
+      return false;
+    }
     const workspaceAtSend = workspaceRef.current;
-    setPushingIds((ids) => new Set(ids).add(tab.id));
+    setPushing(tab.id, true);
     try {
-      const task = await invoke<PushedTask>("task_push", {
+      await invoke("task_push", {
         sessionId: tab.id,
         text,
       });
-      if (workspaceRef.current !== workspaceAtSend) return false;
-      const current = sessionsRef.current[tab.id];
-      if (current) {
-        putSession(
-          appendNotice(
-            current,
-            "muted",
-            `Pushed to Queue: ${task.title} · ${task.steps.length} steps`,
-          ),
-        );
+      if (workspaceRef.current !== workspaceAtSend) {
+        setPushing(tab.id, false);
+        return false;
       }
       return true;
     } catch (error) {
+      setPushing(tab.id, false);
       if (workspaceRef.current !== workspaceAtSend) return false;
       const current = sessionsRef.current[tab.id];
       if (current) {
         putSession(appendNotice(current, "error", errorText(error)));
       }
       return false;
-    } finally {
-      setPushingIds((ids) => {
-        if (!ids.has(tab.id)) return ids;
-        const next = new Set(ids);
-        next.delete(tab.id);
-        return next;
-      });
     }
+  }
+
+  function cancelPush() {
+    const tab = sessionsRef.current[activeTabIdRef.current];
+    if (!tab || !pushingIdsRef.current.has(tab.id)) return;
+    invoke("task_push_cancel", { sessionId: tab.id }).catch((error) =>
+      showError(errorText(error)),
+    );
   }
 
   async function editMessage(sessionId: string, seq: number, text: string): Promise<void> {
@@ -691,6 +752,7 @@ export function useAgentSession({
     loadPlanCompare,
     stop,
     compact,
+    cancelPush,
     restore,
     loadOlder,
     respondToApproval,

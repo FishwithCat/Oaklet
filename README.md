@@ -79,9 +79,10 @@ queue task instead of implementing it in the same chat:
 1. Finish the reply you want to queue. In **Chat**, make `/push` the first text
    in a message. Add a note after it to steer the breakdown, for example
    `/push start with the backend`.
-2. Oaklet asks the model for an ordered plan and adds it to **Queue Task** in
-   the sidebar. Review the objective, steps, files, verification, risks, and
-   open questions before running it.
+2. Oaklet asks the model for an ordered plan in the background, so the chat
+   stays usable while it works; **Cancel** stops the push. When the plan is
+   ready it appears in **Queue Task** in the sidebar. Review the objective,
+   steps, files, verification, risks, and open questions before running it.
 3. Select the task and click **Execute**. Oaklet creates a separate Git
    worktree and a new execution chat, then works through the steps in order.
 4. Each completed step is committed automatically on the task branch. The

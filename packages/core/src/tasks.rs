@@ -19,7 +19,7 @@ use crate::store::{
     NewTask, NewUserTurn, PlanDetails, PlanRecord, PlanStep, TaskPriority, TaskStatus,
     TaskStepStatus, TaskView,
 };
-use crate::tools::{Workspace, cap};
+use crate::tools::{Cancel, Workspace, cap};
 use crate::workspace::worktrees::{self, WorktreeRequest};
 use crate::{AppState, SharedState};
 
@@ -456,12 +456,24 @@ fn json_object(raw: &str) -> Option<&str> {
     (end > start).then(|| &raw[start..=end])
 }
 
-async fn push_task(
+/// Everything the planner needs, captured before a background push starts.
+///
+/// Snapshotting up front means messages typed while the planner runs cannot
+/// change the chat that is being pushed.
+struct PreparedPush {
+    workspace: String,
+    source_session_id: String,
+    source_title: String,
+    input: DecomposeInput,
+    config: AppConfig,
+}
+
+fn prepare_push(
     state: &AppState,
     workspace: &Path,
     session_id: &str,
     text: &str,
-) -> Result<TaskView, String> {
+) -> Result<PreparedPush, String> {
     let note = push_note(text).ok_or_else(|| "A queue push must start with /push.".to_string())?;
     let store = state.chat.store();
     let meta = store
@@ -473,7 +485,6 @@ async fn push_task(
     if meta.turns == 0 {
         return Err("There is nothing to push yet; send a message first.".into());
     }
-    state.chat.ensure_can_push(session_id)?;
     if store.worktree(session_id)?.active.last().is_some() {
         return Err(
             "/push only works from the project checkout, not a chat worktree. Finish that work first."
@@ -500,18 +511,69 @@ async fn push_task(
         transcript: snapshot.transcript,
         documents,
     };
-    let details = decompose(&config, &input).await?;
+    Ok(PreparedPush {
+        workspace: meta.workspace,
+        source_session_id: meta.id,
+        source_title: meta.title,
+        input,
+        config,
+    })
+}
+
+async fn finish_push(state: &AppState, prepared: PreparedPush) -> Result<TaskView, String> {
+    let store = state.chat.store();
+    let details = decompose(&prepared.config, &prepared.input).await?;
     let id = state.next_id();
     let created_at = crate::store::now_ms();
     store.create_task(NewTask {
         id,
-        workspace: meta.workspace.clone(),
-        source_session_id: Some(meta.id.clone()),
-        title: task_title(&details, &meta.title),
+        workspace: prepared.workspace,
+        source_session_id: Some(prepared.source_session_id),
+        title: task_title(&details, &prepared.source_title),
         plan: details,
         priority: TaskPriority::Normal,
         created_at,
     })
+}
+
+/// Plan and store a pushed chat. Kept separate from the command so tests can
+/// await the whole operation without the background event plumbing.
+#[cfg(test)]
+async fn push_task(
+    state: &AppState,
+    workspace: &Path,
+    session_id: &str,
+    text: &str,
+) -> Result<TaskView, String> {
+    state.chat.ensure_can_push(session_id)?;
+    let prepared = prepare_push(state, workspace, session_id, text)?;
+    finish_push(state, prepared).await
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PushFinished {
+    session_id: String,
+    task: Option<TaskView>,
+    error: Option<String>,
+    cancelled: bool,
+}
+
+fn emit_push_finished(app: &AppHandle, window: &str, payload: PushFinished) {
+    let _ = app.emit_to(window, "queue://push", payload);
+}
+
+/// Releases the in-flight push slot even when preparation fails.
+struct PushLease {
+    state: SharedState,
+    session_id: String,
+    cancel: Cancel,
+}
+
+impl Drop for PushLease {
+    fn drop(&mut self) {
+        self.state.chat.finish_push(&self.session_id);
+    }
 }
 
 #[tauri::command]
@@ -521,11 +583,68 @@ pub async fn task_push(
     state: State<'_, SharedState>,
     session_id: String,
     text: String,
-) -> Result<TaskView, String> {
+) -> Result<(), String> {
     let workspace = workspace_for_window(&state, window.label())?;
-    let task = push_task(state.inner(), &workspace, &session_id, &text).await?;
-    emit_changed(&app, window.label(), &task.id);
-    Ok(task)
+    let state = state.inner().clone();
+    let cancel = state.chat.begin_push(&session_id)?;
+    let lease = PushLease {
+        state: state.clone(),
+        session_id: session_id.clone(),
+        cancel,
+    };
+    let prepared = prepare_push(&state, &workspace, &session_id, &text)?;
+    let window = window.label().to_string();
+    tauri::async_runtime::spawn(async move {
+        let result = tokio::select! {
+            biased;
+            _ = lease.cancel.cancelled() => None,
+            result = finish_push(&state, prepared) => Some(result),
+        };
+        let cancelled = lease.cancel.is_cancelled();
+        drop(lease);
+        match result {
+            Some(Ok(task)) => {
+                emit_changed(&app, &window, &task.id);
+                emit_push_finished(
+                    &app,
+                    &window,
+                    PushFinished {
+                        session_id,
+                        task: Some(task),
+                        error: None,
+                        cancelled: false,
+                    },
+                );
+            }
+            Some(Err(error)) => emit_push_finished(
+                &app,
+                &window,
+                PushFinished {
+                    session_id,
+                    task: None,
+                    error: Some(error),
+                    cancelled: false,
+                },
+            ),
+            None => emit_push_finished(
+                &app,
+                &window,
+                PushFinished {
+                    session_id,
+                    task: None,
+                    error: None,
+                    cancelled,
+                },
+            ),
+        }
+    });
+    Ok(())
+}
+
+/// Stop the background planner for a pushed chat.
+#[tauri::command]
+pub fn task_push_cancel(state: State<'_, SharedState>, session_id: String) -> bool {
+    state.chat.cancel_push(&session_id)
 }
 
 /// Every task in the current project workspace.

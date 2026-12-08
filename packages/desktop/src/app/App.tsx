@@ -431,6 +431,7 @@ function App() {
           onSend={send}
           onEditMessage={session.editMessage}
           onStop={() => session.stop()}
+          onCancelPush={session.cancelPush}
           onCompact={session.compact}
           onLoadOlder={session.loadOlder}
           onApproval={session.respondToApproval}

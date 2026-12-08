@@ -70,6 +70,7 @@ pub fn run() {
             chat::commands::session_plan_baseline,
             chat::commands::session_plan_compare,
             tasks::task_push,
+            tasks::task_push_cancel,
             tasks::task_list,
             tasks::task_set_priority,
             tasks::task_remove,

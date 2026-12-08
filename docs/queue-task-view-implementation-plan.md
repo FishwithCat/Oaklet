@@ -17,7 +17,7 @@
 
 ### 1.1 一页结论
 
-- 新增 6 个 Tauri 命令：`task_push` / `task_list` / `task_execute` / `task_stop` / `task_remove` / `task_set_priority`。
+- 新增 7 个 Tauri 命令：`task_push` / `task_push_cancel` / `task_list` / `task_execute` / `task_stop` / `task_remove` / `task_set_priority`。
 - 新增 2 张表：`tasks`（不可变计划 + 状态 + 优先级）和 `task_steps`（可变进度 + commit SHA）。
 - 新增 1 个 `AppView`、1 个 `useQueue` hook、1 套纯模型测试。
 - Queue 页面采用「左侧任务列表 + 右侧子工作项看板」的 master-detail 结构；看板列是步骤状态，不是任务状态。
@@ -145,8 +145,8 @@ done / paused（可继续）
    - 当前模型可见的会话 surface（`store.context_snapshot`）；
    - `/push` 备注；
    - 最近助手消息或备注中引用到的 workspace 内 `.md` 计划文档（有上限）。
-5. 后端调用规划 Agent，得到一份 `PlanDetails` 形状的 JSON，规范化后写入任务。
-6. 当前 Chat 中出现一条 notice：「已加入 Queue：<标题>（N 步）」。
+5. 后端立即保存会话快照并在后台调用规划 Agent，得到一份 `PlanDetails` 形状的 JSON，规范化后写入任务；composer 只显示「Pushing to queue…」，不阻塞继续聊天，按钮可取消。
+6. 规划完成后当前 Chat 中出现一条 notice：「已加入 Queue：<标题>（N 步）」；失败或取消也会回报一条 notice。
 7. 用户切到 Queue Task 视图，选择任务查看看板上的子工作项。
 8. 用户点击「执行」。后端创建 worktree 和执行会话，启动 Agent，前端自动切到执行会话。
 9. Agent 每开始/完成一个步骤，调用 `task_step`；完成时自动 commit，看板实时刷新进度和 commit SHA。
@@ -266,7 +266,7 @@ pub async fn task_push(
     state: State<'_, SharedState>,
     session_id: String,
     text: String,
-) -> Result<TaskView, String>
+) -> Result<(), String>
 ```
 
 处理步骤：
@@ -274,13 +274,13 @@ pub async fn task_push(
 1. `push_note(&text)`：只接受消息开头的 `/push`（大小写不敏感），返回后面的可选备注；`/pushy`、`please /push` 都不算。
 2. `chat::worktree::session_in_project` 校验会话属于当前窗口的 workspace。
 3. 读取 `session_meta`；`turns == 0` 时拒绝。
-4. 检查会话空闲：没有活跃 run、没有 compaction、没有 plan confirmation。新增 `ChatState::ensure_can_push(session_id)` 之类的辅助方法，避免 `tasks` 模块直接碰 `ChatLive` 私有字段。
+4. 检查会话空闲：没有活跃 run、没有 compaction、没有 plan confirmation，也没有正在进行的 push。用 `ChatState::begin_push(session_id)` 原子地预留一个 push 槽位，避免 `tasks` 模块直接碰 `ChatLive` 私有字段。
 5. 如果当前会话有 active worktree（用户之前用了 `/worktree`），v1 直接拒绝并提示：`/push` 只从项目 checkout 推送，避免新 worktree 丢失原 worktree 中未提交的改动。后续再支持从 worktree 的 HEAD 创建。
 6. 读取 `store.latest_plan`、`store.context_snapshot`，构造分解输入。
-7. 调用规划 Agent（§7.2）。
-8. 插入 `tasks`，`status = 'ready'`；`task_steps` 只在后续产生进度时写入。
-9. `emit_to(window, "queue://changed", json!({ "taskId": id }))`。
-10. 返回 `TaskView`。
+7. 在后台调用规划 Agent（§7.2）；命令此时已经返回，composer 可以继续使用。
+8. 规划完成后插入 `tasks`，`status = 'ready'`；`task_steps` 只在后续产生进度时写入。
+9. `emit_to(window, "queue://changed", json!({ "taskId": id }))`，并发送 `queue://push` 事件携带任务标题/步骤数或错误；失败和取消也会发送事件。
+10. 后台任务结束（成功、失败、取消）后释放 push 槽位。
 
 不在 `session_send` 里静默拦截 `/push`。原因：
 
@@ -715,12 +715,12 @@ if (push) {
 
 - `pushToQueue`：
   - 本地 `pushing` 状态置 true；
-  - 调 `invoke("task_push", { sessionId: tab.id, text: trimmed })`；
-  - 成功：`appendNotice(tab, "muted", "Pushed to Queue: <title> · <N> steps")`，清空草稿（由 `Chat.submit` 的返回值处理）；
-  - 失败：`appendNotice(tab, "error", message)`；
-  - finally 复位 `pushing`。
+  - 调 `invoke("task_push", { sessionId: tab.id, text: trimmed })`，命令在保存快照后立即返回，规划在后台继续；
+  - 成功：草稿立即清空（由 `Chat.submit` 的返回值处理）；后台完成事件 `queue://push` 到达时显示 `Pushed to Queue: <title> · <N> steps` 并复位 `pushing`；
+  - 失败：命令同步错误直接 `appendNotice(tab, "error", message)`；后台失败显示 `Push failed: <message>`；
+  - 取消：`task_push_cancel` 结束后台规划，显示 `Push cancelled.`。
 - `/push` 在 `tab.running` / `tab.compacting` 时直接拒绝并提示等待；不要 steer，也不要 queue。
-- `pushing` 传到 `ChatComposer`，在 footer 显示 `Pushing to queue…`，并阻止重复提交。无需新增全局状态库。
+- `pushing` 传到 `ChatComposer`，在 footer 显示 `Pushing to queue…` 和 **Cancel**，但不再阻止发送普通消息；同一 chat 的重复 `/push` 由前后端共同拒绝。无需新增全局状态库。
 
 ### 8.2 Queue Task 页面框架
 
@@ -967,7 +967,8 @@ export type AppView = "chat" | "terminal" | "git" | "architecture" | "files" | "
 
 | 命令 | 参数 | 返回 |
 | --- | --- | --- |
-| `task_push` | `sessionId: string`, `text: string` | `TaskView` |
+| `task_push` | `sessionId: string`, `text: string` | `void`（后台通过 `queue://push` 回报结果） |
+| `task_push_cancel` | `sessionId: string` | `boolean` |
 | `task_list` | 无 | `TaskView[]` |
 | `task_execute` | `taskId: string` | `{ task: TaskView, sessionId: string }` |
 | `task_stop` | `taskId: string` | `void` |
@@ -1287,7 +1288,7 @@ docs: document the Queue Task workflow
 | --- | --- | --- |
 | 规划 Agent 拆解过粗/过细 | 执行质量差 | prompt 限制 1–20 步、每步可验证；Queue 展示后由用户决定是否执行；后续可加“重新拆解” |
 | 模型返回非法 JSON | `/push` 失败 | 提取 JSON + 复用 `present_plan` 规范化；清晰错误；必要时后续加一次修复重试 |
-| 分解耗时 | 用户等待 | 120–180 秒超时；composer 显示 `Pushing to queue…`；失败可重试 |
+| 分解耗时 | 用户等待 | 规划在后台进行；composer 显示 `Pushing to queue…` 且可继续聊天或取消；失败可重试 |
 | 一个长 run 中途停止 | 步骤未完成 | `task_step` 持续记录；finish 结算为 paused；继续复用 worktree |
 | 模型忘记调用 `task_step` | 任务显示不完整 | prompt 明确要求；finish 发现未完成就 paused 而不是误报 done；后续可加强制提醒 |
 | 自动 commit 失败（user.name/email 未配置、hook/签名问题） | 步骤无法完成 | 关闭 hooks/GPG 交互；返回原始 Git 错误；步骤保持 running，Agent 可修复后重试；不覆盖用户 Git identity |
@@ -1306,7 +1307,7 @@ docs: document the Queue Task workflow
 ### 13.1 有意简化（v1）
 
 - **一次 run 完成整个任务**，而不是每个步骤一个 run。`task_step` 提供进度；如果 run 中断，paused 后继续。这样避免实现「等待 run 结束 -> 启动下一步」的调度器。
-- **同步拆解**，不引入后台任务表。`/push` 命令等待模型返回；失败就重试。
+- **后台拆解**，但不引入后台任务表：命令先同步保存快照并返回，规划结果通过事件回报；应用退出时未完成的推送直接丢弃。
 - **串行执行**，同一 workspace 只允许一个 running。
 - **不做任务编辑**，要改计划就重新 `/push`。
 - **不做最终 merge / push / PR**；每个步骤自动 commit，worktree 和分支保留给用户审查。
@@ -1363,13 +1364,14 @@ ChatComposer
   -> invoke("task_push")
   -> tasks::task_push
        -> chat::worktree::session_in_project
-       -> ChatState::ensure_can_push
+       -> ChatState::begin_push
        -> Store::latest_plan / context_snapshot
-       -> tasks::decompose (model request)
-       -> plan_present::details_from_json
-       -> Store::insert_task
-       -> emit queue://changed
-  -> appendNotice
+       -> 返回（composer 解锁）
+       -> 后台 tasks::decompose (model request)
+            -> plan_present::details_from_json
+            -> Store::insert_task
+            -> emit queue://changed + queue://push
+  -> queue://push -> appendNotice
 ```
 
 ### 执行
