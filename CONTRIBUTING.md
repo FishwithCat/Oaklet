@@ -839,7 +839,7 @@ rereads the body on each load and resolves relative references from the
 skill's directory. Files are limited to 256 KiB and bodies to 24,000
 characters.
 
-The **Skills** sidebar popup lists discovered skills, their sources and
+**Settings → Skills** lists discovered skills, their sources and
 invocation flags, and skipped files. **Refresh** rescans the directories.
 
 ## Commits

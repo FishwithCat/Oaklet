@@ -14,7 +14,6 @@ import type { SendMode } from "../features/chat/session-model";
 import { useAgentSession } from "../features/chat/useAgentSession";
 import { SettingsPanel } from "../features/settings/SettingsPanel";
 import { applyTheme } from "../features/settings/theme";
-import { SkillsPopup } from "../features/skills/SkillsPopup";
 import { BranchMenu } from "../features/source-control/BranchMenu";
 import { SourceControl } from "../features/source-control/SourceControl";
 import { useGitBranch } from "../features/source-control/useGitBranch";
@@ -38,7 +37,6 @@ function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [home, setHome] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [skillsOpen, setSkillsOpen] = useState(false);
   const [view, setView] = useState<AppView>("chat");
   const [filesOpened, setFilesOpened] = useState(false);
   const [pendingFile, setPendingFile] = useState<(FileTarget & { workspace: string }) | null>(null);
@@ -270,10 +268,6 @@ function App() {
         if (action === "history") setHistoryOpen(false);
         return;
       }
-      if (skillsOpen) {
-        event.preventDefault();
-        return;
-      }
 
       event.preventDefault();
       if (action === "new-session") {
@@ -397,8 +391,6 @@ function App() {
             />
           ) : null
         }
-        skillsOpen={skillsOpen}
-        onToggleSkills={() => setSkillsOpen((open) => !open)}
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
@@ -411,7 +403,7 @@ function App() {
         <Chat
           ref={chatRef}
           active={view === "chat"}
-          overlayOpen={settingsOpen || historyOpen || skillsOpen}
+          overlayOpen={settingsOpen || historyOpen}
           tabs={session.tabs}
           activeTabId={session.activeTabId}
           workspace={worktreeInfo?.missing ? "" : viewWorkspace}
@@ -536,6 +528,7 @@ function App() {
         <SettingsPanel
           config={config}
           firstRun={!config.apiKey}
+          workspace={viewWorkspace}
           onClose={() => setSettingsOpen(false)}
           onSaved={(saved) => {
             setConfig(saved);
@@ -560,14 +553,6 @@ function App() {
             setView("chat");
             setHistoryOpen(false);
           }}
-        />
-      )}
-
-      {skillsOpen && viewWorkspace && (
-        <SkillsPopup
-          key={viewWorkspace}
-          workspace={viewWorkspace}
-          onClose={() => setSkillsOpen(false)}
         />
       )}
     </div>

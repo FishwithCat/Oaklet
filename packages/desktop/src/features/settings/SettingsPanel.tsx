@@ -9,6 +9,7 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { CloseRegular } from "@mingcute/react/core-regular";
 import { errorText } from "../../shared/error-text";
+import { SkillsSettings } from "../skills/SkillsSettings";
 import { DataSettings } from "./DataSettings";
 import { EconomizerSettings } from "./EconomizerSettings";
 import { McpSettings } from "./McpSettings";
@@ -34,6 +35,7 @@ type SettingsTab =
   | "web"
   | "commands"
   | "agent"
+  | "skills"
   | "mcp"
   | "appearance"
   | "data"
@@ -54,6 +56,7 @@ const TABS: { id: SettingsTab; label: string }[] = [
   { id: "web", label: "Web Search" },
   { id: "commands", label: "Commands" },
   { id: "agent", label: "Agent" },
+  { id: "skills", label: "Skills" },
   { id: "mcp", label: "MCP" },
   { id: "appearance", label: "Appearance" },
   { id: "data", label: "Data" },
@@ -67,6 +70,7 @@ const SUBTITLES: Record<SettingsTab, string> = {
   commands: "Choose whether the agent asks before running commands.",
   agent:
     "Review what this workspace actually uses and control the cost-saving guard, tool pruning, and learned command facts.",
+  skills: "Browse the reusable instructions available to the agent in this workspace.",
   mcp: "Connect MCP servers and choose which ones the agent can use.",
   appearance: "Choose how Oaklet looks. Auto follows your system appearance.",
   data: "Review the history stored on this machine and delete what you no longer need.",
@@ -86,11 +90,13 @@ function toDraft(config: AppConfig): SettingsDraft {
 export function SettingsPanel({
   config,
   firstRun,
+  workspace,
   onClose,
   onSaved,
 }: {
   config: AppConfig;
   firstRun: boolean;
+  workspace: string;
   onClose: () => void;
   onSaved: (config: AppConfig) => void;
 }) {
@@ -111,6 +117,7 @@ export function SettingsPanel({
     web: null,
     commands: null,
     agent: null,
+    skills: null,
     mcp: null,
     appearance: null,
     data: null,
@@ -301,6 +308,14 @@ export function SettingsPanel({
                 <CommandSettings draft={draft} onChange={updateDraft} />
               ) : tab === "agent" ? (
                 <EconomizerSettings draft={draft} onChange={updateDraft} />
+              ) : tab === "skills" ? (
+                workspace ? (
+                  <SkillsSettings key={workspace} workspace={workspace} />
+                ) : (
+                  <p className="field-hint" role="status">
+                    Loading workspace...
+                  </p>
+                )
               ) : tab === "mcp" ? (
                 <McpSettings
                   text={draft.mcpText}
@@ -337,7 +352,7 @@ export function SettingsPanel({
         {error && <p className="error-text settings-error">{error}</p>}
 
         <div className="modal-actions settings-actions">
-          {tab === "data" || tab === "updates" ? (
+          {tab === "data" || tab === "updates" || tab === "skills" ? (
             <button type="button" onClick={close} disabled={saving}>
               Close
             </button>

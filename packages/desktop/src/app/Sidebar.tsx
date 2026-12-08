@@ -7,7 +7,6 @@ import {
   Message4Regular,
   SafeLockRegular,
   Settings5Regular,
-  Sparkles3Regular,
   TerminalBoxRegular,
 } from "@mingcute/react/core-regular";
 import { FlashFilled } from "@mingcute/react/core-filled";
@@ -24,8 +23,6 @@ export function Sidebar({
   browsingWorkspace,
   workspace,
   branchControl,
-  skillsOpen,
-  onToggleSkills,
   onOpenSettings,
 }: {
   view: AppView;
@@ -36,8 +33,6 @@ export function Sidebar({
   browsingWorkspace: boolean;
   workspace: string;
   branchControl?: ReactNode;
-  skillsOpen: boolean;
-  onToggleSkills: () => void;
   onOpenSettings: () => void;
 }) {
   return (
@@ -131,18 +126,6 @@ export function Sidebar({
           <FolderOpenRegular size={16} />
         </button>
         {branchControl && <div className="sidebar-branch">{branchControl}</div>}
-        <button
-          type="button"
-          className={`ghost icon-button skills-toggle${
-            skillsOpen ? " active" : ""
-          }`}
-          onClick={onToggleSkills}
-          aria-label="Skills"
-          aria-pressed={skillsOpen}
-          title="Skills"
-        >
-          <Sparkles3Regular size={16} />
-        </button>
         <button
           type="button"
           className="ghost icon-button"

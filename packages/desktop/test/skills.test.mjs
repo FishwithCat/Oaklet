@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { sourceLabel } from "../src/features/skills/skills.ts";
 
-test("labels skill sources in the skills popup", () => {
+test("labels discovered skill sources", () => {
   assert.equal(sourceLabel("project-oaklet"), "Project · .oaklet");
   assert.equal(sourceLabel("project-agents"), "Project · .agents");
   assert.equal(sourceLabel("user-oaklet"), "User · .oaklet");

@@ -116,7 +116,7 @@ export function ChatFind({
       return;
     }
     function onKeyDown(event: KeyboardEvent) {
-      if (document.querySelector(".modal-backdrop, .skills-backdrop")) return;
+      if (document.querySelector(".modal-backdrop")) return;
       if (
         primaryModifier(event) &&
         !event.altKey &&
