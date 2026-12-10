@@ -414,6 +414,19 @@ export function applyDeltas(
   return { ...withItems(tab, items), running: true, activeRunId: runId };
 }
 
+/** Drop the partial reply a failed stream attempt showed before its retry. */
+export function applyStreamReset(tab: SessionView, runId: string): SessionView {
+  const items = tab.items.filter(
+    (item) =>
+      !(
+        (item.kind === "assistant" || item.kind === "reasoning") &&
+        item.streaming &&
+        item.runId === runId
+      ),
+  );
+  return { ...withItems(tab, items), running: true, activeRunId: runId };
+}
+
 export function applyToolStart(
   tab: SessionView,
   event: {

@@ -8,6 +8,12 @@ use crate::app::config::ProxyMode;
 static MODE: RwLock<ProxyMode> = RwLock::new(ProxyMode::System);
 static CLIENT: RwLock<Option<(ProxyMode, Client)>> = RwLock::new(None);
 
+/// Idle limit while reading a response body. A streamed model reply can pause
+/// for minutes while a reasoning model composes its next step, so this is much
+/// longer than a normal request timeout; it only catches a peer that stopped
+/// sending bytes for good.
+pub(crate) const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+
 fn read<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
     lock.read().unwrap_or_else(|error| error.into_inner())
 }
@@ -53,7 +59,7 @@ pub(crate) fn client() -> Result<Client, reqwest::Error> {
     }
     let client = builder_for(mode)
         .connect_timeout(Duration::from_secs(30))
-        .read_timeout(Duration::from_secs(120))
+        .read_timeout(STREAM_IDLE_TIMEOUT)
         .build()?;
     if crate::shared::shell_env::ready() {
         *write(&CLIENT) = Some((mode, client.clone()));

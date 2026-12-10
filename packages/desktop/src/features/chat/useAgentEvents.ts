@@ -9,6 +9,7 @@ import {
   applyDeltas,
   applyPending,
   applySteered,
+  applyStreamReset,
   applyToolResult,
   applyToolStart,
   mergeWindow,
@@ -86,6 +87,14 @@ export function useAgentEvents({
       onReasoning: (event) => {
         if (disposed) return;
         batch.push({ ...event, kind: "reasoning" });
+      },
+      onStreamReset: (event) => {
+        if (disposed) return;
+        // Flush first so the rows the deltas created are the ones removed.
+        batch.flush();
+        updateSession(event.sessionId, (tab) =>
+          applyStreamReset(tab, event.runId),
+        );
       },
       onToolStart: (event) => {
         if (disposed) return;

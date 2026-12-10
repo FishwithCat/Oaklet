@@ -28,6 +28,13 @@ struct ReasoningEvent {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+struct StreamResetEvent {
+    session_id: String,
+    run_id: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ToolStartEvent {
     session_id: String,
     run_id: String,
@@ -129,6 +136,34 @@ impl RunContext {
                 session_id: self.session_id.clone(),
                 run_id: self.run_id.clone(),
                 text: text.to_string(),
+            },
+        );
+    }
+
+    /// Drop everything the current attempt streamed, so a retry does not
+    /// repeat reasoning the user already saw.
+    pub fn reset_stream(&self) {
+        {
+            let mut partial = self.partial.lock().unwrap_or_else(|p| p.into_inner());
+            partial.content.clear();
+            partial.reasoning.clear();
+            partial.reasoning_started_at = None;
+            partial.reasoning_duration_ms = None;
+        }
+        self.update_view(|view| {
+            view.items.retain(|item| {
+                let kind = item.get("kind").and_then(Value::as_str);
+                let streaming = item.get("streaming").and_then(Value::as_bool) == Some(true);
+                let ours = item.get("runId").and_then(Value::as_str) == Some(self.run_id.as_str());
+                !(streaming && ours && matches!(kind, Some("assistant" | "reasoning")))
+            });
+            view.active_run_id = Some(self.run_id.clone());
+        });
+        self.emit(
+            "agent:stream_reset",
+            StreamResetEvent {
+                session_id: self.session_id.clone(),
+                run_id: self.run_id.clone(),
             },
         );
     }

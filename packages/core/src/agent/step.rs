@@ -53,6 +53,11 @@ pub(super) async fn request(
                 }));
             }
             Err(err) if err.is_transient() && attempt + 1 < MAX_ATTEMPTS => {
+                // A dropped stream may have shown reasoning but no answer; the
+                // retry re-streams it, so drop the partial copy first.
+                if err.discards_partial() {
+                    ctx.reset_stream();
+                }
                 let delay = err.retry_delay(attempt);
                 attempt += 1;
                 crate::shared::log::key(format_args!(

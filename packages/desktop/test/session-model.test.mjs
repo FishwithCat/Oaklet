@@ -11,6 +11,7 @@ import {
   applyEditedSend,
   applyPending,
   applySteered,
+  applyStreamReset,
   applyToolResult,
   applyToolStart,
   mergeWindow,
@@ -383,6 +384,30 @@ test("applyDeltas settles a stream at a kind or run boundary", () => {
     ],
   );
   assert.equal(second.activeRunId, "run-2");
+});
+
+test("applyStreamReset drops only the retried run's streaming rows", () => {
+  const tool = {
+    kind: "tool",
+    runId: "run-1",
+    id: "tool-1",
+    name: "read_file",
+    status: "ok",
+  };
+  const settled = {
+    kind: "reasoning",
+    runId: "run-1",
+    text: "kept",
+    streaming: false,
+  };
+  const partial = applyDeltas(session({ items: [tool, settled] }), "run-1", [
+    delta("reasoning", "partial"),
+  ]);
+  const reset = applyStreamReset(partial, "run-1");
+
+  assert.deepEqual(reset.items, [tool, settled]);
+  assert.equal(reset.running, true);
+  assert.equal(reset.activeRunId, "run-1");
 });
 
 test("applyToolStart settles the current stream before appending the tool", () => {

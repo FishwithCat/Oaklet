@@ -10,6 +10,7 @@ import type { FileDiff, ProcessOutcome } from "./process-model.ts";
 
 export type DeltaEvent = { sessionId: string; runId: string; text: string };
 export type ReasoningEvent = { sessionId: string; runId: string; text: string };
+export type StreamResetEvent = { sessionId: string; runId: string };
 export type ToolStartEvent = {
   sessionId: string;
   runId: string;
@@ -74,6 +75,7 @@ export type SteeredEvent = PendingEvent & {
 export type AgentEventHandlers = {
   onDelta: (event: DeltaEvent) => void;
   onReasoning: (event: ReasoningEvent) => void;
+  onStreamReset: (event: StreamResetEvent) => void;
   onToolStart: (event: ToolStartEvent) => void;
   onToolResult: (event: ToolResultEvent) => void;
   onApproval: (event: ApprovalEvent) => void;
@@ -118,6 +120,9 @@ export async function subscribeAgentEvents(
     await add<DeltaEvent>("agent:delta", (payload) => handlers.onDelta(payload));
     await add<ReasoningEvent>("agent:reasoning", (payload) =>
       handlers.onReasoning(payload),
+    );
+    await add<StreamResetEvent>("agent:stream_reset", (payload) =>
+      handlers.onStreamReset(payload),
     );
     await add<ToolStartEvent>("agent:tool_start", (payload) =>
       handlers.onToolStart(payload),

@@ -50,6 +50,8 @@ pub(super) struct RequestError {
     retryable: bool,
     /// Provider-requested delay before the next attempt.
     retry_after: Option<Duration>,
+    /// Set when a retry must first drop reasoning already shown to the user.
+    discard_partial: bool,
 }
 
 impl RequestError {
@@ -59,6 +61,7 @@ impl RequestError {
             body,
             retryable: false,
             retry_after: None,
+            discard_partial: false,
         }
     }
 
@@ -72,6 +75,7 @@ impl RequestError {
             body,
             retryable: true,
             retry_after,
+            discard_partial: false,
         }
     }
 
@@ -81,6 +85,19 @@ impl RequestError {
             body,
             retryable: false,
             retry_after: None,
+            discard_partial: false,
+        }
+    }
+
+    /// A stream that died before any assistant text arrived. Retrying cannot
+    /// duplicate an answer; reasoning already shown is dropped first.
+    fn stream_retry(body: String, discard_partial: bool) -> Self {
+        Self {
+            status: None,
+            body,
+            retryable: true,
+            retry_after: None,
+            discard_partial,
         }
     }
 
@@ -90,6 +107,7 @@ impl RequestError {
             body,
             retryable: true,
             retry_after: None,
+            discard_partial: false,
         }
     }
 
@@ -102,6 +120,11 @@ impl RequestError {
     /// reply would duplicate text the user already saw.
     pub(super) fn is_transient(&self) -> bool {
         self.retryable
+    }
+
+    /// Whether a retry must clear the reasoning this attempt streamed.
+    pub(super) fn discards_partial(&self) -> bool {
+        self.discard_partial
     }
 
     /// Honor `Retry-After` when present, otherwise back off exponentially.
@@ -268,6 +291,32 @@ fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
     Some(Duration::from_secs(seconds))
 }
 
+/// Explain a body read failure. reqwest's `Display` is only the error kind, so
+/// a read timeout and a reset peer both read "error decoding response body".
+fn stream_failure_message(error: &reqwest::Error) -> String {
+    if error.is_timeout() {
+        format!(
+            "Stream interrupted: no data for {}s.",
+            crate::shared::http::STREAM_IDLE_TIMEOUT.as_secs()
+        )
+    } else {
+        format!(
+            "Stream interrupted: connection lost ({}).",
+            deepest_source(error)
+        )
+    }
+}
+
+fn deepest_source(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut source = error.source();
+    let mut detail = error.to_string();
+    while let Some(inner) = source {
+        detail = inner.to_string();
+        source = inner.source();
+    }
+    detail
+}
+
 pub(super) async fn stream_step(
     ctx: &RunContext,
     client: &reqwest::Client,
@@ -339,8 +388,24 @@ pub(super) async fn stream_step(
             }
             item = stream.next() => {
                 let Some(chunk) = item else { break };
-                let chunk = chunk
-                    .map_err(|err| RequestError::stream(format!("Stream interrupted: {err}")))?;
+                let chunk = chunk.map_err(|err| {
+                    let message = stream_failure_message(&err);
+                    crate::shared::log::key(format_args!(
+                        "[oaklet] model stream interrupted after {} text lines ({} content bytes, \
+                         {} reasoning bytes, {} tool calls, timeout {}): {err:?}",
+                        text_lines,
+                        content.len(),
+                        reasoning.len(),
+                        calls.len(),
+                        err.is_timeout()
+                    ));
+                    // The user has seen text, so replaying would duplicate it.
+                    if content.is_empty() {
+                        RequestError::stream_retry(message, !reasoning.is_empty())
+                    } else {
+                        RequestError::stream(message)
+                    }
+                })?;
                 buffer.extend_from_slice(&chunk);
 
                 while let Some(pos) = buffer.iter().position(|byte| *byte == b'\n') {
@@ -389,6 +454,23 @@ pub(super) async fn stream_step(
     ));
 
     if let Some(message) = stream_end_error(saw_done, finish_reason.as_deref()) {
+        // A clean EOF without `[DONE]` is the same truncation as a body error,
+        // so give it the same restart rules.
+        let truncated = !saw_done && finish_reason.is_none();
+        crate::shared::log::key(format_args!(
+            "[oaklet] model stream ended early: {message} ({} text lines, {} content bytes, \
+             {} reasoning bytes, {} tool calls)",
+            text_lines,
+            content.len(),
+            reasoning.len(),
+            calls.len()
+        ));
+        if truncated && content.is_empty() {
+            return Err(RequestError::stream_retry(
+                message.into(),
+                !reasoning.is_empty(),
+            ));
+        }
         return Err(RequestError::stream(message.into()));
     }
 
@@ -686,6 +768,14 @@ mod tests {
         assert!(RequestError::transport("offline".into()).is_transient());
         // A stream that broke after emitting content must not replay it.
         assert!(!RequestError::stream("interrupted".into()).is_transient());
+        assert!(!RequestError::stream("interrupted".into()).discards_partial());
+        // Nothing visible yet, or only reasoning: safe to restart.
+        let fresh = RequestError::stream_retry("interrupted".into(), false);
+        assert!(fresh.is_transient());
+        assert!(!fresh.discards_partial());
+        let reasoning_only = RequestError::stream_retry("interrupted".into(), true);
+        assert!(reasoning_only.is_transient());
+        assert!(reasoning_only.discards_partial());
     }
 
     #[test]
@@ -1040,6 +1130,15 @@ mod tests {
     }
 
     fn sse_server(chunks: Vec<&'static str>) -> (String, std::thread::JoinHandle<()>) {
+        sse_server_with(chunks, None)
+    }
+
+    /// A test provider that writes `chunks` and closes. A `content_length`
+    /// larger than the bytes written simulates a connection cut mid-body.
+    fn sse_server_with(
+        chunks: Vec<&'static str>,
+        content_length: Option<usize>,
+    ) -> (String, std::thread::JoinHandle<()>) {
         use std::io::{Read, Write};
 
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1069,17 +1168,96 @@ mod tests {
                     }
                 }
             }
-            stream
-                .write_all(
-                    b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
-                )
-                .unwrap();
+            match content_length {
+                Some(length) => write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {length}\r\n\r\n"
+                ),
+                None => write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n"
+                ),
+            }
+            .unwrap();
             for chunk in chunks {
                 stream.write_all(chunk.as_bytes()).unwrap();
                 stream.flush().unwrap();
             }
         });
         (format!("http://{address}"), server)
+    }
+
+    async fn truncated_stream(
+        chunks: Vec<&'static str>,
+    ) -> (
+        RequestError,
+        std::path::PathBuf,
+        std::thread::JoinHandle<()>,
+    ) {
+        let (base_url, server) = sse_server_with(chunks, Some(4096));
+        let config = AppConfig {
+            base_url,
+            model: "test-model".into(),
+            ..AppConfig::default()
+        };
+        let (state, store, root) = crate::chat::test_support::state(config.clone());
+        store.create_session("s", "/tmp", 1).unwrap();
+        let started = store
+            .begin_run(
+                "s",
+                "r",
+                &crate::store::NewUserTurn {
+                    message: json!({"role":"user","content":"hi"}),
+                    display: None,
+                    title: None,
+                },
+                2,
+            )
+            .unwrap();
+        let ctx = RunContext::without_window(state, "s", "r", started);
+        let (_handle, cancel) = crate::tools::CancelHandle::new();
+        let client = reqwest::Client::new();
+        let messages = vec![json!({"role":"user","content":"hi"})];
+        let error = match stream_step(
+            &ctx,
+            &client,
+            &config,
+            &ToolRegistry::new(),
+            &messages,
+            &cancel,
+        )
+        .await
+        {
+            Ok(_) => panic!("a truncated response must fail"),
+            Err(error) => error,
+        };
+        (error, root, server)
+    }
+
+    #[tokio::test]
+    async fn stream_errors_before_content_are_retryable() {
+        let (error, root, server) = truncated_stream(vec![
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"thinking\"}}]}\n\n",
+        ])
+        .await;
+        assert!(error.is_transient());
+        assert!(error.discards_partial());
+        assert!(error.to_string().starts_with("Stream interrupted:"));
+        assert!(!error.to_string().contains("error decoding response body"));
+        server.join().unwrap();
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn stream_errors_after_content_are_not_retryable() {
+        let (error, root, server) = truncated_stream(vec![
+            "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n",
+        ])
+        .await;
+        assert!(!error.is_transient());
+        assert!(!error.discards_partial());
+        server.join().unwrap();
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[tokio::test]

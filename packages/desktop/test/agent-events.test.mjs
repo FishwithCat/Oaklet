@@ -5,6 +5,7 @@ import { subscribeAgentEvents } from "../src/features/chat/agent-events.ts";
 const handlers = () => ({
   onDelta: () => {},
   onReasoning: () => {},
+  onStreamReset: () => {},
   onToolStart: () => {},
   onToolResult: () => {},
   onApproval: () => {},
@@ -31,6 +32,7 @@ test("registers every agent event and releases all listeners", async () => {
   assert.deepEqual([...registered.keys()], [
     "agent:delta",
     "agent:reasoning",
+    "agent:stream_reset",
     "agent:tool_start",
     "agent:tool_result",
     "agent:approval",
