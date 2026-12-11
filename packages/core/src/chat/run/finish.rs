@@ -482,6 +482,18 @@ impl RunContext {
         let run_error = error.map(str::to_owned);
         let save_error = save_error.map(str::to_owned);
         let step = self.task_step();
+        let status = if self
+            .state
+            .chat
+            .live()
+            .runs
+            .get(&self.run_id)
+            .is_some_and(|run| run.cancel.is_cancelled())
+        {
+            "stopped"
+        } else {
+            status
+        };
         let settled = tauri::async_runtime::spawn_blocking(move || {
             settle_card_run(
                 &store,
@@ -499,18 +511,14 @@ impl RunContext {
                     if settlement.changed {
                         crate::tasks::emit_changed(app, &self.window_label, task_id);
                     }
-                    if settlement.next.is_some() {
+                    if let Some((next, attempt)) = settlement.next {
                         let app = app.clone();
                         let state = self.state.clone();
                         let window = self.window_label.clone();
                         let task_id = task_id.to_owned();
                         tauri::async_runtime::spawn(async move {
                             if let Err(error) = crate::tasks::advance_card(
-                                &app,
-                                &state,
-                                &window,
-                                &task_id,
-                                store::TaskStatus::Running,
+                                &app, &state, &window, &task_id, next, attempt,
                             )
                             .await
                             {
@@ -560,7 +568,7 @@ impl RunContext {
 #[derive(Debug, Default, PartialEq, Eq)]
 struct CardSettlement {
     changed: bool,
-    next: Option<u64>,
+    next: Option<(u64, u32)>,
 }
 
 /// Settle one card from the terminal state of its run.
@@ -639,11 +647,7 @@ fn settle_card_run(
                 next: None,
             });
         }
-        let next = task
-            .steps
-            .iter()
-            .find(|card| card.status != store::TaskStepStatus::Done)
-            .map(|card| card.number);
+        let next = crate::tasks::first_unfinished(&task).map(|card| (card.number, card.attempt));
         return match next {
             Some(next) => Ok(CardSettlement {
                 changed: true,

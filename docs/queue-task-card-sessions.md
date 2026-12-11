@@ -243,10 +243,9 @@ Worktree：分支 <branch>，基点 <base_sha>
 
 `task_stop`：
 
-- 只允许 `running` 任务；取当前卡的 session 并取消它的 run。
-- 结算把当前卡置 `failed`，`note = "Stopped."`，任务 `paused`。
-- 已 `done` 的卡保持不变。
-- 停止与自动推进竞争时，以任务状态为准：结算看到 `paused` 就不再推进。
+- 只允许停止 `running` 任务。当前卡有活跃 run 时，取消 run，结算把未完成卡置 `failed`，`note = "Stopped."`，任务置 `paused`。
+- 上一张卡已经完成、下一张卡还没有注册 run 时，Stop 直接把任务置 `paused`。已 `done` 的卡保留提交和摘要。
+- 自动推进领取下一张卡和注册 run 时都检查任务状态。Stop 先暂停任务时，下一张卡不会启动。
 
 ### 6.6 崩溃与启动修复
 

@@ -842,17 +842,13 @@ async fn execute_task(
     task_id: &str,
 ) -> Result<TaskExecution, String> {
     let (previous, _operation) = claim_task_for_execution(state, workspace, task_id).await?;
-    match start_next_card(app, state, window, task_id, previous).await {
-        Ok(execution) => {
-            emit_changed(app, window, task_id);
-            Ok(execution)
-        }
-        Err(error) => {
-            // `start_next_card` pauses or restores the task when a claimed card fails to start.
-            emit_changed(app, window, task_id);
-            Err(error)
-        }
-    }
+    let result = start_next_card(app, state, window, task_id, previous, None)
+        .await
+        .and_then(|started| {
+            started.ok_or_else(|| "This task was stopped before the card started.".into())
+        });
+    emit_changed(app, window, task_id);
+    result
 }
 
 async fn claim_task_for_execution(
@@ -868,6 +864,14 @@ async fn claim_task_for_execution(
     if !matches!(task.status, TaskStatus::Ready | TaskStatus::Paused) {
         return Err("Only ready or paused tasks can be executed.".into());
     }
+    if task
+        .steps
+        .iter()
+        .filter_map(|step| step.session_id.as_deref())
+        .any(|session_id| state.chat.has_live_run(session_id))
+    {
+        return Err("The previous card run is still finishing. Try Continue again shortly.".into());
+    }
     store.claim_task(workspace, task_id, crate::store::now_ms())?;
     Ok((task.status, operation))
 }
@@ -877,10 +881,20 @@ pub(crate) async fn advance_card(
     state: &SharedState,
     window: &str,
     task_id: &str,
-    previous: TaskStatus,
-) -> Result<TaskExecution, String> {
+    next: u64,
+    attempt: u32,
+) -> Result<(), String> {
     let _operation = state.task_operations.lock(task_id).await;
-    start_next_card(app, state, window, task_id, previous).await
+    start_next_card(
+        app,
+        state,
+        window,
+        task_id,
+        TaskStatus::Running,
+        Some((next, attempt)),
+    )
+    .await?;
+    Ok(())
 }
 
 /// Start the first unfinished card of a running task.
@@ -894,15 +908,20 @@ async fn start_next_card(
     window: &str,
     task_id: &str,
     previous: TaskStatus,
-) -> Result<TaskExecution, String> {
+    expected: Option<(u64, u32)>,
+) -> Result<Option<TaskExecution>, String> {
     let store = state.chat.store();
-    let task = store
-        .task_by_id(task_id)?
-        .ok_or_else(|| "This task no longer exists.".to_string())?;
+    let Some(task) = store.task_by_id(task_id)? else {
+        return Ok(None);
+    };
+    let next = first_unfinished(&task);
     if task.status != TaskStatus::Running {
-        return Err("This task is not running.".into());
+        return Ok(None);
     }
-    let Some(number) = first_unfinished(&task) else {
+    if expected.is_some() && next.map(|step| (step.number, step.attempt)) != expected {
+        return Ok(None);
+    }
+    let Some(number) = next.map(|step| step.number) else {
         store.settle_task(task_id, TaskStatus::Done, None, crate::store::now_ms())?;
         emit_changed(app, window, task_id);
         return Err("Every card in this task is already done.".into());
@@ -919,13 +938,13 @@ async fn start_next_card(
                 .find(|step| step.number == running)
                 .and_then(|step| step.session_id.clone());
             return match session_id {
-                Some(session_id) => Ok(TaskExecution { task, session_id }),
+                Some(session_id) => Ok(Some(TaskExecution { task, session_id })),
                 None => {
                     Err("Another card is already starting. Wait for it to attach a session.".into())
                 }
             };
         }
-        crate::store::StepClaim::NotRunning => return Err("This task is not running.".into()),
+        crate::store::StepClaim::NotRunning => return Ok(None),
     }
 
     let task = store
@@ -941,7 +960,7 @@ async fn start_next_card(
         .task_workspace(task_id)?
         .ok_or_else(|| "This task no longer exists.".to_string())?;
     match start_card(app, state, window, &task, &step, &workspace).await {
-        Ok(execution) => Ok(execution),
+        Ok(execution) => Ok(Some(execution)),
         Err(error) => {
             pause_failed_advance(store, task_id, number, previous, &error);
             emit_changed(app, window, task_id);
@@ -1011,13 +1030,6 @@ async fn start_card(
         cancel,
         cancel_handle,
     )?;
-    if !store
-        .task_by_id(&task.id)?
-        .is_some_and(|task| task.status == TaskStatus::Running)
-    {
-        crate::chat::stop_session_now(state, window, &session_id);
-        return Err("This task was stopped while the card was starting.".into());
-    }
     Ok(TaskExecution { task, session_id })
 }
 
@@ -1148,7 +1160,7 @@ fn pause_failed_advance(
     }
 }
 
-/// Stop the run that is advancing a task; the run settles the task as paused.
+/// Stop a running task, including when it is between card runs.
 #[tauri::command]
 pub fn task_stop(
     app: AppHandle,
@@ -1159,14 +1171,7 @@ pub fn task_stop(
     let workspace = workspace_for_window(&state, window.label())?
         .to_string_lossy()
         .into_owned();
-    let store = state.chat.store();
-    let task = store
-        .task(&workspace, &task_id)?
-        .ok_or_else(|| "Task not found in this workspace.".to_string())?;
-    if task.status != TaskStatus::Running {
-        return Err("Only running tasks can be stopped.".into());
-    }
-    let task = stop_running_task(state.inner(), window.label(), task)?;
+    let task = crate::chat::stop_task_now(state.inner(), window.label(), &workspace, &task_id)?;
     emit_changed(&app, window.label(), &task_id);
     Ok(task)
 }
@@ -1229,52 +1234,10 @@ fn task_step_commit(
     Ok(Some((path, sha)))
 }
 
-/// Stop whatever live card run a task owns, or settle it directly when idle.
-fn stop_running_task(state: &AppState, window: &str, task: TaskView) -> Result<TaskView, String> {
-    let store = state.chat.store();
-    let session_ids: Vec<String> = task
-        .steps
-        .iter()
-        .filter_map(|step| step.session_id.clone())
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
-    let stopped = session_ids
-        .iter()
-        .filter(|session_id| crate::chat::stop_session_now(state, window, session_id))
-        .count()
-        > 0;
-    if !stopped {
-        let now = crate::store::now_ms();
-        for step in task
-            .steps
-            .iter()
-            .filter(|step| step.status == TaskStepStatus::Running)
-        {
-            if let Err(error) = store.fail_task_step(&task.id, step.number, Some("Stopped."), now) {
-                crate::shared::log::key(format_args!(
-                    "[oaklet] could not fail stopped task {} step {}: {error}",
-                    task.id, step.number
-                ));
-            }
-        }
-        if let Err(error) = store.settle_task(&task.id, TaskStatus::Paused, Some("Stopped."), now) {
-            crate::shared::log::key(format_args!(
-                "[oaklet] could not settle stopped task {}: {error}",
-                task.id
-            ));
-        }
-    }
-    store
-        .task_by_id(&task.id)?
-        .ok_or_else(|| "This task no longer exists.".to_string())
-}
-
-fn first_unfinished(task: &TaskView) -> Option<u64> {
+pub(crate) fn first_unfinished(task: &TaskView) -> Option<&TaskStepView> {
     task.steps
         .iter()
         .find(|step| step.status != TaskStepStatus::Done)
-        .map(|step| step.number)
 }
 
 const MAX_BRIEF_CHARS: usize = 8_000;
@@ -2363,9 +2326,7 @@ mod tests {
         store
             .attach_task_worktree(&task.id, &workspace, Some("oaklet-task"), 6)
             .unwrap();
-        let running = store.task_by_id(&task.id).unwrap().unwrap();
-
-        let stopped = stop_running_task(state.as_ref(), "main", running).unwrap();
+        let stopped = crate::chat::stop_task_now(&state, "main", &workspace, &task.id).unwrap();
         assert_eq!(stopped.status, TaskStatus::Paused);
         assert_eq!(stopped.error.as_deref(), Some("Stopped."));
         assert_eq!(stopped.steps[0].status, TaskStepStatus::Done);

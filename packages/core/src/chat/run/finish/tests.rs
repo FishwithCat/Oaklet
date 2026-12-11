@@ -929,7 +929,7 @@ fn a_done_card_starts_the_next_card_and_the_last_card_finishes_the_task() {
         settlement,
         CardSettlement {
             changed: true,
-            next: Some(2),
+            next: Some((2, 0)),
         }
     );
     let task = store.task_by_id(&task_id).unwrap().unwrap();
@@ -1113,6 +1113,72 @@ fn a_stopped_run_keeps_a_done_card_and_pauses_the_task() {
     assert_eq!(task.steps[0].status, TaskStepStatus::Done);
     assert_eq!(task.steps[0].summary.as_deref(), Some("Done"));
     std::fs::remove_dir_all(root).ok();
+}
+
+#[tokio::test]
+async fn stop_during_a_done_runs_settlement_prevents_the_next_card_claim() {
+    let (state, store, root) = state(AppConfig::default());
+    let checkout = root.join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    initialized_repository(&checkout);
+    let workspace = checkout.to_str().unwrap();
+    let task_id = queued_task(&store, workspace, "t", task_plan());
+    store.claim_step(&task_id, 1, 5).unwrap();
+    store
+        .create_task_card_session("card", workspace, 6)
+        .unwrap();
+    store.set_step_session(&task_id, 1, "card").unwrap();
+    let run = prepare_card(&state, &task_id);
+    finish_step(&store, &task_id, 1);
+
+    // The run has chosen its terminal outcome but still owns its live handle.
+    let stopped = crate::chat::stop_task_now(&state, "test", workspace, &task_id).unwrap();
+    assert!(run.cancel.is_cancelled());
+    run.ctx.finish_done(run.messages).await;
+    let next_claim = store.claim_step(&task_id, 2, 20).unwrap();
+    let task = store.task_by_id(&task_id).unwrap().unwrap();
+
+    std::fs::remove_dir_all(root).ok();
+    assert_eq!(stopped.status, TaskStatus::Paused);
+    assert!(
+        matches!(next_claim, store::StepClaim::NotRunning),
+        "{next_claim:?}"
+    );
+    assert_eq!(task.status, TaskStatus::Paused);
+    assert_eq!(task.error.as_deref(), Some("Stopped."));
+    assert_eq!(task.steps[0].status, TaskStepStatus::Done);
+    assert_eq!(task.steps[1].attempt, 0);
+}
+
+#[tokio::test]
+async fn stop_during_a_card_commit_preserves_the_commit_and_pauses_the_task() {
+    let (state, store, root) = state(AppConfig::default());
+    let workspace = root.to_str().unwrap();
+    let task_id = queued_task(&store, workspace, "t", task_plan());
+    store.claim_step(&task_id, 1, 5).unwrap();
+    store
+        .create_task_card_session("card", workspace, 6)
+        .unwrap();
+    store.set_step_session(&task_id, 1, "card").unwrap();
+    let run = prepare_card(&state, &task_id);
+    run.ctx
+        .begin_card_commit(&Default::default(), &run.cancel)
+        .unwrap();
+
+    let stopped = crate::chat::stop_task_now(&state, "test", workspace, &task_id).unwrap();
+    assert_eq!(stopped.status, TaskStatus::Running);
+    assert!(run.cancel.is_cancelled());
+    store
+        .finish_task_step(&task_id, 1, Some("card-commit"), None, "Done", 11)
+        .unwrap();
+    run.ctx.finish_done(run.messages).await;
+    let task = store.task_by_id(&task_id).unwrap().unwrap();
+
+    std::fs::remove_dir_all(root).ok();
+    assert_eq!(task.status, TaskStatus::Paused);
+    assert_eq!(task.error.as_deref(), Some("Stopped."));
+    assert_eq!(task.steps[0].commit_sha.as_deref(), Some("card-commit"));
+    assert_eq!(task.steps[1].attempt, 0);
 }
 
 #[test]

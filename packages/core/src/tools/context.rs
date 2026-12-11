@@ -72,6 +72,10 @@ impl CancelHandle {
     pub fn cancel(&self) {
         let _ = self.sender.send(true);
     }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        *self.sender.borrow()
+    }
 }
 
 impl Cancel {

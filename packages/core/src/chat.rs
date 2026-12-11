@@ -841,19 +841,54 @@ pub fn stop_window(state: &AppState, label: &str) {
     }
 }
 
-/// Cancel the active run (or plan/compaction operation) for a task session.
-///
-/// Returns whether something was actually cancelled. The run settles the task
-/// when it finishes; callers handle the idle case themselves.
-pub(crate) fn stop_session_now(state: &AppState, window: &str, session_id: &str) -> bool {
-    let run_id = state
-        .chat
-        .live()
-        .stop_session(session_id, window, false, None, || true);
-    if let Some(run_id) = &run_id {
-        resolve_approvals(state, run_id);
+/// Cancel the current card or pause the queue if it is between card runs.
+pub(crate) fn stop_task_now(
+    state: &AppState,
+    window: &str,
+    workspace: &str,
+    task_id: &str,
+) -> Result<store::TaskView, String> {
+    let store = state.chat.store();
+    let (run_ids, paused) = {
+        // Order the pause with card-run registration and the finishing run's
+        // cancellation check. A claimed next card might not yet have a run.
+        let mut live = state.chat.live();
+        let task = store
+            .task(workspace, task_id)?
+            .ok_or_else(|| "Task not found in this workspace.".to_string())?;
+        if task.status != store::TaskStatus::Running {
+            return Err("Only running tasks can be stopped.".into());
+        }
+        let mut run_ids = Vec::new();
+        let mut active_card_cancelled = false;
+        for step in &task.steps {
+            if let Some(session_id) = &step.session_id
+                && let Some(run_id) = live.stop_session(session_id, window, false, None, || false)
+            {
+                active_card_cancelled |= step.status == store::TaskStepStatus::Running;
+                run_ids.push(run_id);
+            }
+        }
+        let paused = if active_card_cancelled {
+            // Let an in-flight tool finish recording its result before pausing.
+            Ok(())
+        } else {
+            store.settle_task(
+                task_id,
+                store::TaskStatus::Paused,
+                Some("Stopped."),
+                store::now_ms(),
+            )
+        };
+        (run_ids, paused)
+    };
+    for run_id in run_ids {
+        resolve_approvals(state, &run_id);
     }
-    run_id.is_some()
+    paused?;
+    store
+        .task(workspace, task_id)?
+        .ok_or_else(|| "This task no longer exists.".to_string())
 }
 
 fn resolve_approvals(state: &AppState, run_id: &str) {

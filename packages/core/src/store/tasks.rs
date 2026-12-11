@@ -647,7 +647,7 @@ impl Store {
             .ok_or_else(|| "The claimed task disappeared.".to_string())
     }
 
-    /// Move a started task to its terminal or paused state.
+    /// Move a running task to its terminal or paused state.
     ///
     /// Pausing also fails any step left `running`, so no card is stuck in
     /// progress after a stop, error, or shutdown.
@@ -663,7 +663,7 @@ impl Store {
         }
         let mut conn = self.connection()?;
         let tx = conn
-            .transaction()
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|error| format!("Could not settle the task: {error}"))?;
         let current = tx
             .query_row("SELECT status FROM tasks WHERE id = ?1", [id], |row| {
@@ -677,22 +677,15 @@ impl Store {
         if current == "ready" {
             return Err("Cannot settle a task that has not started.".into());
         }
-        if current == status.as_str() {
-            return tx
-                .commit()
-                .map_err(|error| format!("Could not settle the task: {error}"));
-        }
-        if current == "done" && status == TaskStatus::Paused {
-            return tx
-                .commit()
-                .map_err(|error| format!("Could not settle the task: {error}"));
+        if current != "running" {
+            return Ok(());
         }
         if status == TaskStatus::Paused {
             tx.execute(
                 "UPDATE task_steps SET status = 'failed', \
-                 note = COALESCE(note, 'Interrupted before completion'), finished_at = ?2 \
+                 note = COALESCE(?3, note, 'Interrupted before completion'), finished_at = ?2 \
                  WHERE task_id = ?1 AND status = 'running'",
-                params![id, now],
+                params![id, now, error],
             )
             .map_err(|error| format!("Could not stop the task steps: {error}"))?;
         }
@@ -1411,10 +1404,7 @@ mod tests {
         assert_eq!(paused.status, TaskStatus::Paused);
         assert_eq!(paused.error.as_deref(), Some("Stopped."));
         assert_eq!(paused.steps[0].status, TaskStepStatus::Failed);
-        assert_eq!(
-            paused.steps[0].note.as_deref(),
-            Some("Interrupted before completion")
-        );
+        assert_eq!(paused.steps[0].note.as_deref(), Some("Stopped."));
         assert_eq!(paused.steps[1].status, TaskStepStatus::Done);
         assert!(!store.all_steps_done("t1").unwrap());
         store
@@ -1439,6 +1429,13 @@ mod tests {
             )
             .unwrap();
         assert!(store.all_steps_done("t1").unwrap());
+        store.settle_task("t1", TaskStatus::Done, None, 29).unwrap();
+        assert_eq!(
+            store.task("/tmp/a", "t1").unwrap().unwrap().status,
+            TaskStatus::Paused,
+            "a stale settlement must respect Stop"
+        );
+        store.claim_task("/tmp/a", "t1", 29).unwrap();
         store.settle_task("t1", TaskStatus::Done, None, 30).unwrap();
         let done = store.task("/tmp/a", "t1").unwrap().unwrap();
         assert_eq!(done.status, TaskStatus::Done);
