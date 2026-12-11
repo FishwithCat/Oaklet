@@ -1573,7 +1573,9 @@ mod tests {
         assert!(!prompt.contains("已完成"));
 
         store.claim_task("/tmp/queue", &task.id, 2).unwrap();
-        store.finish_task_step(&task.id, 1, None, None, 3).unwrap();
+        store
+            .finish_task_step(&task.id, 1, None, None, "", 3)
+            .unwrap();
         let resumed = store.task_by_id(&task.id).unwrap().unwrap();
         let prompt = execution_prompt(&resumed, true);
         assert!(prompt.contains("已完成：01 First"));
@@ -1581,7 +1583,9 @@ mod tests {
         assert!(!prompt.contains("01. First\n"));
         assert!(prompt.contains("02. Second"));
 
-        store.finish_task_step(&task.id, 2, None, None, 4).unwrap();
+        store
+            .finish_task_step(&task.id, 2, None, None, "", 4)
+            .unwrap();
         let completed = store.task_by_id(&task.id).unwrap().unwrap();
         let prompt = execution_prompt(&completed, true);
         assert!(prompt.contains("所有步骤都已完成"), "{prompt}");

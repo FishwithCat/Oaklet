@@ -168,6 +168,7 @@ impl Tool for TaskStepTool {
                             args.step,
                             sha.as_deref(),
                             args.note.as_deref(),
+                            "",
                             crate::store::now_ms(),
                         )
                         .map_err(ToolError::Failed)?;

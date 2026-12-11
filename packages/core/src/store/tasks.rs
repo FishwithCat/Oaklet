@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use super::{PlanDetails, Store};
+use super::{PlanDetails, Session, Store};
 
 const TASK_COLUMNS: &str = "t.id, t.source_session_id, t.title, t.plan, t.status, \
      t.priority, t.session_id, t.worktree_path, t.branch, t.error, t.created_at, \
@@ -196,6 +196,18 @@ pub struct TaskRecovery {
     pub steps: usize,
 }
 
+/// Outcome of atomically claiming the next card of a task.
+#[allow(dead_code)] // Consumed by the card-session execution path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepClaim {
+    /// This caller started the card; the value is the new attempt number.
+    Started(u32),
+    /// Another caller already started this card.
+    AlreadyRunning(u64),
+    /// The task is no longer running.
+    NotRunning,
+}
+
 struct StoredTask {
     id: String,
     source_session_id: Option<String>,
@@ -314,6 +326,29 @@ impl Store {
         Ok(())
     }
 
+    /// Point a claimed task at the worktree it created.
+    #[allow(dead_code)] // Consumed by the card-session execution path.
+    pub fn attach_task_worktree(
+        &self,
+        id: &str,
+        worktree_path: &str,
+        branch: Option<&str>,
+        now: i64,
+    ) -> Result<(), String> {
+        let conn = self.connection()?;
+        let updated = conn
+            .execute(
+                "UPDATE tasks SET worktree_path = ?2, branch = ?3, updated_at = ?4 \
+                 WHERE id = ?1 AND status = 'running'",
+                params![id, worktree_path, branch, now],
+            )
+            .map_err(|error| format!("Could not attach the task worktree: {error}"))?;
+        if updated == 0 {
+            return Err("The task is no longer running.".into());
+        }
+        Ok(())
+    }
+
     /// Undo a claim that could not start, without touching step progress.
     pub fn restore_task(
         &self,
@@ -337,6 +372,151 @@ impl Store {
             return Err("The task is no longer running.".into());
         }
         Ok(())
+    }
+
+    /// Atomically start the next card of a task.
+    ///
+    /// The immediate transaction takes the write lock before reading, so a
+    /// Continue click and an automatic advance cannot both start a run.
+    #[allow(dead_code)] // Consumed by the card-session execution path.
+    pub fn claim_step(&self, task_id: &str, step: u64, now: i64) -> Result<StepClaim, String> {
+        let mut conn = self.connection()?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|error| format!("Could not claim the task step: {error}"))?;
+
+        let status = tx
+            .query_row("SELECT status FROM tasks WHERE id = ?1", [task_id], |row| {
+                row.get::<_, String>(0)
+            })
+            .optional()
+            .map_err(|error| format!("Could not read the task: {error}"))?;
+        if status.as_deref() != Some("running") {
+            return Ok(StepClaim::NotRunning);
+        }
+
+        let running = tx
+            .query_row(
+                "SELECT step FROM task_steps WHERE task_id = ?1 AND status = 'running' \
+                 ORDER BY step LIMIT 1",
+                [task_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(|error| format!("Could not read the task steps: {error}"))?;
+        if let Some(running) = running {
+            if running == step as i64 {
+                return Ok(StepClaim::AlreadyRunning(step));
+            }
+            return Err(format!("Step {running} is already running."));
+        }
+
+        let plan = tx
+            .query_row("SELECT plan FROM tasks WHERE id = ?1", [task_id], |row| {
+                row.get::<_, String>(0)
+            })
+            .map_err(|error| format!("Could not read the task: {error}"))?;
+        let plan: PlanDetails =
+            serde_json::from_str(&plan).map_err(|error| format!("Invalid task plan: {error}"))?;
+        let steps = plan.steps.len() as u64;
+        if step == 0 || step > steps {
+            return Err(format!("Step {step} is not part of this task."));
+        }
+
+        let done = {
+            let mut statement = tx
+                .prepare("SELECT step FROM task_steps WHERE task_id = ?1 AND status = 'done'")
+                .map_err(|error| format!("Could not read the task steps: {error}"))?;
+            let rows = statement
+                .query_map([task_id], |row| row.get::<_, i64>(0))
+                .map_err(|error| format!("Could not read the task steps: {error}"))?;
+            rows.collect::<Result<HashSet<_>, _>>()
+                .map_err(|error| format!("Could not read the task steps: {error}"))?
+        };
+        let first = (1..=steps as i64).find(|number| !done.contains(number));
+        match first {
+            Some(first) if first == step as i64 => {}
+            Some(first) => {
+                return Err(format!(
+                    "Step {step} cannot start while step {first} is unfinished."
+                ));
+            }
+            None => return Err("Every step in this task is already done.".into()),
+        }
+
+        let exists: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM task_steps WHERE task_id = ?1 AND step = ?2)",
+                params![task_id, step as i64],
+                |row| row.get(0),
+            )
+            .map_err(|error| format!("Could not read the task step: {error}"))?;
+        if exists {
+            tx.execute(
+                "UPDATE task_steps SET status = 'running', attempt = attempt + 1, \
+                 note = NULL, started_at = ?3, finished_at = NULL \
+                 WHERE task_id = ?1 AND step = ?2",
+                params![task_id, step as i64, now],
+            )
+            .map_err(|error| format!("Could not start the task step: {error}"))?;
+        } else {
+            tx.execute(
+                "INSERT INTO task_steps (task_id, step, status, attempt, started_at) \
+                 VALUES (?1, ?2, 'running', 1, ?3)",
+                params![task_id, step as i64, now],
+            )
+            .map_err(|error| format!("Could not start the task step: {error}"))?;
+        }
+        let attempt: i64 = tx
+            .query_row(
+                "SELECT attempt FROM task_steps WHERE task_id = ?1 AND step = ?2",
+                params![task_id, step as i64],
+                |row| row.get(0),
+            )
+            .map_err(|error| format!("Could not read the task step: {error}"))?;
+        Self::touch_task(&tx, task_id, now)?;
+        tx.commit()
+            .map_err(|error| format!("Could not claim the task step: {error}"))?;
+        Ok(StepClaim::Started(attempt.max(0) as u32))
+    }
+
+    /// Link the card's chat to its progress row.
+    #[allow(dead_code)] // Consumed by the card-session execution path.
+    pub fn set_step_session(
+        &self,
+        task_id: &str,
+        step: u64,
+        session_id: &str,
+    ) -> Result<(), String> {
+        let conn = self.connection()?;
+        let updated = conn
+            .execute(
+                "UPDATE task_steps SET session_id = ?3 WHERE task_id = ?1 AND step = ?2",
+                params![task_id, step as i64, session_id],
+            )
+            .map_err(|error| format!("Could not attach the card session: {error}"))?;
+        if updated == 0 {
+            return Err("The task step was not found.".into());
+        }
+        Ok(())
+    }
+
+    /// Create the hidden chat that records one card's run.
+    #[allow(dead_code)] // Consumed by the card-session execution path.
+    pub fn create_task_card_session(
+        &self,
+        id: &str,
+        workspace: &str,
+        now: i64,
+    ) -> Result<Session, String> {
+        let conn = self.connection()?;
+        conn.execute(
+            "INSERT INTO sessions (id, workspace, title, turns, created_at, updated_at, kind) \
+             VALUES (?1, ?2, '', 0, ?3, ?3, 'task_card')",
+            params![id, workspace, now],
+        )
+        .map_err(|error| format!("Could not create the card session: {error}"))?;
+        Self::get_with(&conn, id)?.ok_or_else(|| "The new card session disappeared.".to_string())
     }
 
     /// Record that one planned step started.
@@ -369,19 +549,22 @@ impl Store {
         step: u64,
         commit_sha: Option<&str>,
         note: Option<&str>,
+        summary: &str,
         now: i64,
     ) -> Result<(), String> {
         let conn = self.connection()?;
+        let summary = (!summary.is_empty()).then_some(summary);
         conn.execute(
             "INSERT INTO task_steps \
-                 (task_id, step, status, note, commit_sha, started_at, finished_at) \
-             VALUES (?1, ?2, 'done', ?3, ?4, ?5, ?5) \
+                 (task_id, step, status, note, commit_sha, summary, started_at, finished_at) \
+             VALUES (?1, ?2, 'done', ?3, ?4, ?5, ?6, ?6) \
              ON CONFLICT(task_id, step) DO UPDATE SET \
                  status = 'done', note = excluded.note, \
                  commit_sha = excluded.commit_sha, \
+                 summary = excluded.summary, \
                  started_at = COALESCE(task_steps.started_at, excluded.started_at), \
                  finished_at = excluded.finished_at",
-            params![task_id, step as i64, note, commit_sha, now],
+            params![task_id, step as i64, note, commit_sha, summary, now],
         )
         .map_err(|error| format!("Could not finish the task step: {error}"))?;
         Self::touch_task(&conn, task_id, now)
@@ -896,7 +1079,7 @@ mod tests {
             Some(1)
         );
 
-        store.finish_task_step("t1", 1, None, None, 12).unwrap();
+        store.finish_task_step("t1", 1, None, None, "", 12).unwrap();
         store.start_task_step("t1", 2, None, 13).unwrap();
         assert_eq!(
             store.task("/tmp/a", "t1").unwrap().unwrap().current_step,
@@ -911,6 +1094,198 @@ mod tests {
             None,
             "a failed card is not the board focus"
         );
+    }
+
+    #[test]
+    fn claims_one_card_at_a_time_and_retries_with_a_new_attempt() {
+        let store = Store::in_memory().unwrap();
+        store.create_task(new_task("t1", "/tmp/a", 1)).unwrap();
+        assert_eq!(store.claim_step("t1", 1, 5).unwrap(), StepClaim::NotRunning);
+
+        store.claim_task("/tmp/a", "t1", 10).unwrap();
+        assert_eq!(
+            store.claim_step("t1", 1, 11).unwrap(),
+            StepClaim::Started(1)
+        );
+        let started = store.task_by_id("t1").unwrap().unwrap();
+        assert_eq!(started.steps[0].status, TaskStepStatus::Running);
+        assert_eq!(started.steps[0].attempt, 1);
+        assert_eq!(started.steps[0].session_id, None);
+        assert_eq!(
+            store.claim_step("t1", 1, 12).unwrap(),
+            StepClaim::AlreadyRunning(1)
+        );
+        let error = store.claim_step("t1", 2, 13).unwrap_err();
+        assert!(error.contains("already running"), "{error}");
+
+        store
+            .fail_task_step("t1", 1, Some("The build is broken"), 14)
+            .unwrap();
+        assert_eq!(
+            store.claim_step("t1", 1, 15).unwrap(),
+            StepClaim::Started(2)
+        );
+        let retried = store.task_by_id("t1").unwrap().unwrap();
+        assert_eq!(retried.steps[0].status, TaskStepStatus::Running);
+        assert_eq!(retried.steps[0].attempt, 2);
+        assert_eq!(retried.steps[0].note, None);
+        let timing = store
+            .connection()
+            .unwrap()
+            .query_row(
+                "SELECT started_at, finished_at FROM task_steps \
+                 WHERE task_id = 't1' AND step = 1",
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?)),
+            )
+            .unwrap();
+        assert_eq!(timing.0, 15);
+        assert_eq!(timing.1, None);
+    }
+
+    #[test]
+    fn claim_step_rejects_a_jump_and_a_done_card() {
+        let store = Store::in_memory().unwrap();
+        store.create_task(new_task("t1", "/tmp/a", 1)).unwrap();
+        store.claim_task("/tmp/a", "t1", 10).unwrap();
+
+        let error = store.claim_step("t1", 2, 11).unwrap_err();
+        assert!(error.contains("step 1"), "{error}");
+        let error = store.claim_step("t1", 3, 12).unwrap_err();
+        assert!(error.contains("not part"), "{error}");
+        assert_eq!(
+            store.claim_step("t1", 1, 13).unwrap(),
+            StepClaim::Started(1)
+        );
+        store
+            .finish_task_step("t1", 1, None, None, "first done", 14)
+            .unwrap();
+        let error = store.claim_step("t1", 1, 15).unwrap_err();
+        assert!(error.contains("step 2"), "{error}");
+        assert_eq!(
+            store.claim_step("t1", 2, 16).unwrap(),
+            StepClaim::Started(1)
+        );
+    }
+
+    #[test]
+    fn concurrent_step_claims_have_one_winner() {
+        let root = crate::tools::test_support::temp_root("store-task-step-claim");
+        let path = root.join("oaklet.db");
+        let first = Store::open(&path).unwrap();
+        let second = Store::open(&path).unwrap();
+        first.create_task(new_task("t1", "/tmp/a", 1)).unwrap();
+        first.claim_task("/tmp/a", "t1", 2).unwrap();
+
+        let barrier = Arc::new(Barrier::new(8));
+        let handles = (0..8)
+            .map(|index| {
+                let store = if index % 2 == 0 {
+                    first.clone()
+                } else {
+                    second.clone()
+                };
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    store.claim_step("t1", 1, 10).unwrap()
+                })
+            })
+            .collect::<Vec<_>>();
+        let claims = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect::<Vec<_>>();
+        let started = claims
+            .iter()
+            .filter_map(|claim| match claim {
+                StepClaim::Started(attempt) => Some(*attempt),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(started, [1]);
+        assert_eq!(
+            claims
+                .iter()
+                .filter(|claim| **claim == StepClaim::AlreadyRunning(1))
+                .count(),
+            7
+        );
+        let step = first.task_by_id("t1").unwrap().unwrap().steps[0].clone();
+        assert_eq!(step.status, TaskStepStatus::Running);
+        assert_eq!(step.attempt, 1);
+        drop(first);
+        drop(second);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn creates_card_sessions_and_attaches_the_task_worktree() {
+        let store = Store::in_memory().unwrap();
+        store.create_task(new_task("t1", "/tmp/a", 1)).unwrap();
+        store.claim_task("/tmp/a", "t1", 2).unwrap();
+
+        let session = store.create_task_card_session("card", "/tmp/a", 3).unwrap();
+        assert_eq!(session.id, "card");
+        assert_eq!(session.workspace, "/tmp/a");
+        assert_eq!(session.title, "");
+        assert_eq!(session.turns, 0);
+        let kind: String = store
+            .connection()
+            .unwrap()
+            .query_row("SELECT kind FROM sessions WHERE id = 'card'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(kind, "task_card");
+
+        assert_eq!(store.claim_step("t1", 1, 4).unwrap(), StepClaim::Started(1));
+        store.set_step_session("t1", 1, "card").unwrap();
+        let attached = store.task_by_id("t1").unwrap().unwrap();
+        assert_eq!(attached.steps[0].session_id.as_deref(), Some("card"));
+        let error = store.set_step_session("t1", 2, "card").unwrap_err();
+        assert!(error.contains("not found"), "{error}");
+
+        store
+            .attach_task_worktree("t1", "/tmp/a/.agents/worktrees/t1", Some("oaklet-t1"), 5)
+            .unwrap();
+        let attached = store.task_by_id("t1").unwrap().unwrap();
+        assert_eq!(
+            attached.worktree_path.as_deref(),
+            Some("/tmp/a/.agents/worktrees/t1")
+        );
+        assert_eq!(attached.branch.as_deref(), Some("oaklet-t1"));
+        assert_eq!(
+            attached.session_id, None,
+            "the task no longer owns an execution chat"
+        );
+
+        store
+            .settle_task("t1", TaskStatus::Paused, None, 6)
+            .unwrap();
+        let error = store
+            .attach_task_worktree("t1", "/tmp/a/other", None, 7)
+            .unwrap_err();
+        assert!(error.contains("no longer running"), "{error}");
+    }
+
+    #[test]
+    fn finish_task_step_records_the_summary() {
+        let store = Store::in_memory().unwrap();
+        store.create_task(new_task("t1", "/tmp/a", 1)).unwrap();
+        store.claim_task("/tmp/a", "t1", 2).unwrap();
+        store.claim_step("t1", 1, 3).unwrap();
+        store
+            .finish_task_step("t1", 1, Some("abc123"), Some("note"), "What changed", 4)
+            .unwrap();
+        let task = store.task_by_id("t1").unwrap().unwrap();
+        assert_eq!(task.steps[0].summary.as_deref(), Some("What changed"));
+        assert_eq!(task.steps[0].note.as_deref(), Some("note"));
+        assert_eq!(task.steps[0].commit_sha.as_deref(), Some("abc123"));
+
+        store.finish_task_step("t1", 2, None, None, "", 5).unwrap();
+        let task = store.task_by_id("t1").unwrap().unwrap();
+        assert_eq!(task.steps[1].summary, None);
     }
 
     #[test]
@@ -1144,7 +1519,7 @@ mod tests {
             )
             .unwrap();
         store
-            .finish_task_step("t1", 1, Some("abc123"), None, 12)
+            .finish_task_step("t1", 1, Some("abc123"), None, "", 12)
             .unwrap();
         store.start_task_step("t1", 2, None, 13).unwrap();
 
@@ -1199,7 +1574,7 @@ mod tests {
         store.create_task(new_task("t1", "/tmp/a", 1)).unwrap();
         store.claim_task("/tmp/a", "t1", 10).unwrap();
         store
-            .finish_task_step("t1", 1, Some("abc123"), None, 11)
+            .finish_task_step("t1", 1, Some("abc123"), None, "", 11)
             .unwrap();
         store.start_task_step("t1", 2, None, 12).unwrap();
         store
@@ -1230,7 +1605,7 @@ mod tests {
         assert_eq!(timing.1, None, "a retried step is running, not finished");
 
         store
-            .finish_task_step("t1", 2, Some("def456"), None, 21)
+            .finish_task_step("t1", 2, Some("def456"), None, "", 21)
             .unwrap();
         assert!(store.all_steps_done("t1").unwrap());
     }
@@ -1283,7 +1658,7 @@ mod tests {
         assert_eq!(started.updated_at, 12);
 
         store
-            .finish_task_step("t1", 1, Some("abc1234"), None, 13)
+            .finish_task_step("t1", 1, Some("abc1234"), None, "", 13)
             .unwrap();
         let finished = store.task_by_id("t1").unwrap().unwrap();
         assert_eq!(finished.steps[0].status, TaskStepStatus::Done);
@@ -1297,7 +1672,7 @@ mod tests {
         let failed = store.task_by_id("t1").unwrap().unwrap();
         assert_eq!(failed.steps[1].status, TaskStepStatus::Failed);
         assert_eq!(failed.steps[1].note.as_deref(), Some("Verification failed"));
-        store.finish_task_step("t1", 2, None, None, 16).unwrap();
+        store.finish_task_step("t1", 2, None, None, "", 16).unwrap();
         assert!(store.all_steps_done("t1").unwrap());
     }
 

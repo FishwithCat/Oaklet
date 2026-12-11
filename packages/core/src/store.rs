@@ -32,7 +32,8 @@ pub(crate) use events::{checkpoint, is_checkpoint};
 pub use maintenance::WorkspaceUsage;
 #[allow(unused_imports)] // Consumed by the queue commands in later phases.
 pub use tasks::{
-    NewTask, TaskPriority, TaskRecovery, TaskStatus, TaskStepStatus, TaskStepView, TaskView,
+    NewTask, StepClaim, TaskPriority, TaskRecovery, TaskStatus, TaskStepStatus, TaskStepView,
+    TaskView,
 };
 #[cfg(test)]
 pub use types::CompactionRecord;

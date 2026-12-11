@@ -65,7 +65,7 @@ fn queued_task(
 fn finish_step(store: &crate::store::Store, task_id: &str, step: u64) {
     store.start_task_step(task_id, step, None, 10).unwrap();
     store
-        .finish_task_step(task_id, step, None, None, 11)
+        .finish_task_step(task_id, step, None, None, "", 11)
         .unwrap();
 }
 
