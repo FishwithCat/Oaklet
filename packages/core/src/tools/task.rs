@@ -17,6 +17,7 @@ use crate::workspace::git;
 pub(crate) struct TaskStepTool {
     pub store: Store,
     pub task_id: String,
+    pub step: u64,
     pub app: Option<AppHandle>,
     pub window: String,
 }
@@ -50,6 +51,13 @@ impl Tool for TaskStepTool {
 
     fn guidance(&self) -> &str {
         "For a queued task, report every step through task_step in numeric order. Never run git commit yourself; done commits the task worktree."
+    }
+
+    fn access(&self) -> super::ToolAccess {
+        // Progress reporting must stay callable if the run narrows to
+        // read-only after an architecture assessment; the task checks below
+        // decide whether a transition is still legal.
+        super::ToolAccess::ReadOnly
     }
 
     fn parameters(&self) -> Value {
@@ -93,6 +101,12 @@ impl Tool for TaskStepTool {
     ) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
         Box::pin(async move {
             let args: Arguments = parse_args(args)?;
+            if args.step != self.step {
+                return Err(ToolError::Failed(format!(
+                    "This run advances step {}; step {} belongs to another card.",
+                    self.step, args.step
+                )));
+            }
             let task = self
                 .store
                 .task_by_id(&self.task_id)
@@ -253,13 +267,14 @@ fn check_order(task: &TaskView, number: u64) -> Result<(), ToolError> {
 }
 
 fn next_hint(task: &TaskView, number: u64, commit: Option<&str>) -> String {
-    let Some(next) = task
+    if task
         .steps
         .iter()
         .find(|step| step.status != TaskStepStatus::Done)
-    else {
-        return "All steps are marked done. Finish with a short summary.".into();
-    };
+        .is_none()
+    {
+        return "All steps are done. End this turn with a short summary.".into();
+    }
     let done = match commit {
         Some(sha) => format!(
             "Step {number} committed as {}.",
@@ -267,7 +282,7 @@ fn next_hint(task: &TaskView, number: u64, commit: Option<&str>) -> String {
         ),
         None => format!("Step {number} completed with no changes to commit."),
     };
-    format!("{done} Next: step {} — {}.", next.number, next.title)
+    format!("{done} This card is complete. End this turn; the next card starts automatically.")
 }
 
 fn commit_message(task: &TaskView, number: u64) -> String {
@@ -345,7 +360,6 @@ mod tests {
             questions: Vec::new(),
             source_session_id: None,
             source_session_title: String::new(),
-            session_id: None,
             current_step: Some(2),
             branch: None,
             worktree_path: None,
@@ -370,13 +384,13 @@ mod tests {
         let hint = next_hint(&task, 1, Some("abcdef0123456789"));
         assert_eq!(
             hint,
-            "Step 1 committed as abcdef0. Next: step 2 — Add the board."
+            "Step 1 committed as abcdef0. This card is complete. End this turn; the next card starts automatically."
         );
         let mut done = task;
         done.steps[1].status = TaskStepStatus::Done;
         assert_eq!(
             next_hint(&done, 2, None),
-            "All steps are marked done. Finish with a short summary."
+            "All steps are done. End this turn with a short summary."
         );
     }
 
@@ -447,12 +461,8 @@ mod tests {
             .claim_task(&workspace.to_string_lossy(), &task.id, 2)
             .unwrap();
         store
-            .create_session("session", &workspace.to_string_lossy(), 3)
-            .unwrap();
-        store
-            .attach_task_session(
+            .attach_task_worktree(
                 &task.id,
-                "session",
                 &workspace.to_string_lossy(),
                 Some("oaklet-test"),
                 4,
@@ -487,6 +497,7 @@ mod tests {
         let tool = TaskStepTool {
             store: store.clone(),
             task_id: task_id.clone(),
+            step: 1,
             app: None,
             window: "main".into(),
         };
@@ -506,7 +517,11 @@ mod tests {
             .execute(&ctx, json!({ "step": 1, "status": "done" }))
             .await
             .unwrap();
-        assert!(done.text.contains("Next: step 2"), "{}", done.text);
+        assert!(
+            done.text.contains("next card starts automatically"),
+            "{}",
+            done.text
+        );
         let finished = store.task_by_id(&task_id).unwrap().unwrap();
         assert_eq!(finished.steps[0].status, TaskStepStatus::Done);
         let sha = finished.steps[0]
@@ -549,18 +564,21 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&count.stdout).trim(), before);
 
         // No changes in step 2 still completes without an empty commit.
-        let done = tool
+        let second = TaskStepTool {
+            store: store.clone(),
+            task_id: task_id.clone(),
+            step: 2,
+            app: None,
+            window: "main".into(),
+        };
+        let done = second
             .execute(
                 &ctx,
                 json!({ "step": 2, "status": "done", "note": "Read-only check" }),
             )
             .await
             .unwrap();
-        assert!(
-            done.text.contains("All steps are marked done"),
-            "{}",
-            done.text
-        );
+        assert!(done.text.contains("All steps are done"), "{}", done.text);
         let task = store.task_by_id(&task_id).unwrap().unwrap();
         assert_eq!(task.steps[1].status, TaskStepStatus::Done);
         assert_eq!(task.steps[1].commit_sha, None);
@@ -578,6 +596,7 @@ mod tests {
         let tool = TaskStepTool {
             store: store.clone(),
             task_id: task_id.clone(),
+            step: 2,
             app: None,
             window: "main".into(),
         };
@@ -593,7 +612,7 @@ mod tests {
             .await
             .unwrap_err()
             .to_string();
-        assert!(error.contains("does not exist"), "{error}");
+        assert!(error.contains("another card"), "{error}");
 
         store
             .settle_task(
@@ -603,7 +622,14 @@ mod tests {
                 crate::store::now_ms(),
             )
             .unwrap();
-        let error = tool
+        let first = TaskStepTool {
+            store: store.clone(),
+            task_id: task_id.clone(),
+            step: 1,
+            app: None,
+            window: "main".into(),
+        };
+        let error = first
             .execute(&ctx, json!({ "step": 1, "status": "started" }))
             .await
             .unwrap_err()
@@ -623,6 +649,7 @@ mod tests {
         let tool = TaskStepTool {
             store: store.clone(),
             task_id: task_id.clone(),
+            step: 1,
             app: None,
             window: "main".into(),
         };
@@ -635,36 +662,62 @@ mod tests {
             .await
             .unwrap();
 
-        tool.execute(
-            &ctx,
-            json!({ "step": 2, "status": "failed", "note": "Build failed" }),
-        )
-        .await
-        .unwrap();
+        let second = TaskStepTool {
+            store: store.clone(),
+            task_id: task_id.clone(),
+            step: 2,
+            app: None,
+            window: "main".into(),
+        };
+        second
+            .execute(
+                &ctx,
+                json!({ "step": 2, "status": "failed", "note": "Build failed" }),
+            )
+            .await
+            .unwrap();
         let failed = store.task_by_id(&task_id).unwrap().unwrap();
         assert_eq!(failed.steps[1].status, TaskStepStatus::Failed);
 
-        let retried = tool
+        let retried = second
             .execute(&ctx, json!({ "step": 2, "status": "started" }))
             .await
             .unwrap();
         assert!(retried.text.contains("Step 2 started"), "{}", retried.text);
         std::fs::write(root.join("step-two.txt"), "two\n").unwrap();
-        let done = tool
+        let done = second
             .execute(&ctx, json!({ "step": 2, "status": "done" }))
             .await
             .unwrap();
-        assert!(
-            done.text.contains("All steps are marked done"),
-            "{}",
-            done.text
-        );
+        assert!(done.text.contains("All steps are done"), "{}", done.text);
         let task = store.task_by_id(&task_id).unwrap().unwrap();
         assert_eq!(task.steps[0].status, TaskStepStatus::Done);
         assert_eq!(task.steps[1].status, TaskStepStatus::Done);
         assert!(task.steps[1].commit_sha.is_some());
         assert!(store.all_steps_done(&task_id).unwrap());
 
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn rejects_a_step_from_another_card_run() {
+        let root = temp_root("task-step-other-card");
+        let store = Store::in_memory().unwrap();
+        let ctx = context(&root);
+        let tool = TaskStepTool {
+            store,
+            task_id: "t1".into(),
+            step: 1,
+            app: None,
+            window: "main".into(),
+        };
+
+        let error = tool
+            .execute(&ctx, json!({ "step": 2, "status": "started" }))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("another card"), "{error}");
         std::fs::remove_dir_all(root).ok();
     }
 }

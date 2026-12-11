@@ -405,6 +405,7 @@ impl RunContext {
             cancel_handle,
             None,
             None,
+            None,
         )
     }
 
@@ -471,10 +472,12 @@ impl RunContext {
         let id = task_id.to_owned();
         let run_error = error.map(str::to_owned);
         let save_error = save_error.map(str::to_owned);
+        let step = self.task_step();
         let settled = tauri::async_runtime::spawn_blocking(move || {
-            settle_task_run(
+            settle_card_run(
                 &store,
                 &id,
+                step,
                 status,
                 run_error.as_deref(),
                 save_error.as_deref(),
@@ -482,12 +485,34 @@ impl RunContext {
         })
         .await;
         match settled {
-            Ok(Ok(true)) => {
+            Ok(Ok(settlement)) => {
                 if let Some(app) = &self.app {
-                    crate::tasks::emit_changed(app, &self.window_label, task_id);
+                    if settlement.changed {
+                        crate::tasks::emit_changed(app, &self.window_label, task_id);
+                    }
+                    if settlement.next.is_some() {
+                        let app = app.clone();
+                        let state = self.state.clone();
+                        let window = self.window_label.clone();
+                        let task_id = task_id.to_owned();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(error) = crate::tasks::advance_card(
+                                &app,
+                                &state,
+                                &window,
+                                &task_id,
+                                store::TaskStatus::Running,
+                            )
+                            .await
+                            {
+                                crate::shared::log::key(format_args!(
+                                    "[oaklet] could not advance task {task_id}: {error}"
+                                ));
+                            }
+                        });
+                    }
                 }
             }
-            Ok(Ok(false)) => {}
             Ok(Err(error)) => crate::shared::log::key(format_args!(
                 "[oaklet] could not settle task {task_id}: {error}"
             )),
@@ -523,34 +548,56 @@ impl RunContext {
     }
 }
 
-/// Settle a running task from the terminal state of its run.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct CardSettlement {
+    changed: bool,
+    next: Option<u64>,
+}
+
+/// Settle one card from the terminal state of its run.
 ///
-/// Returns whether this call changed the task. A completed run with unfinished
-/// steps pauses the task; the branch and worktree are always kept.
-fn settle_task_run(
+/// A done card with later work leaves the task running and returns the next
+/// card for the caller to start. Every failure pauses the task and keeps the
+/// worktree; a done card's summary and commit are never rolled back.
+fn settle_card_run(
     store: &crate::store::Store,
     task_id: &str,
+    step: Option<u64>,
     run_status: &str,
     run_error: Option<&str>,
     save_error: Option<&str>,
-) -> Result<bool, String> {
+) -> Result<CardSettlement, String> {
     let Some(task) = store.task_by_id(task_id)? else {
-        return Ok(false);
+        return Ok(CardSettlement::default());
     };
     if task.status != store::TaskStatus::Running {
-        return Ok(false);
+        return Ok(CardSettlement::default());
     }
     let now = store::now_ms();
-    if save_error.is_none() && store.all_steps_done(task_id)? {
-        let warning = task.worktree_path.as_deref().and_then(|path| {
-            crate::workspace::git::changes(Path::new(path))
-                .ok()
-                .filter(|changes| !changes.is_empty())
-                .map(|_| "Uncommitted changes remain in the task worktree.")
+    let Some(number) = step else {
+        store.settle_task(
+            task_id,
+            store::TaskStatus::Paused,
+            Some("This run did not record which card it was executing. Continue the task from the Queue."),
+            now,
+        )?;
+        return Ok(CardSettlement {
+            changed: true,
+            next: None,
         });
-        store.settle_task(task_id, store::TaskStatus::Done, warning, now)?;
-        return Ok(true);
-    }
+    };
+    let Some(card) = task.steps.iter().find(|card| card.number == number) else {
+        store.settle_task(
+            task_id,
+            store::TaskStatus::Paused,
+            Some("The running card is no longer part of this task."),
+            now,
+        )?;
+        return Ok(CardSettlement {
+            changed: true,
+            next: None,
+        });
+    };
     let message = if let Some(save_error) = save_error {
         format!("The reply could not be saved: {save_error}")
     } else if run_status == "stopped" {
@@ -558,10 +605,63 @@ fn settle_task_run(
     } else if run_status == "error" {
         run_error.unwrap_or("The run failed.").to_string()
     } else {
-        "The run ended before all task steps were completed.".into()
+        "The run ended before the current task card was completed.".into()
     };
+    if save_error.is_none() && run_status == "done" && card.status == store::TaskStepStatus::Done {
+        let dirty = task.worktree_path.as_deref().is_some_and(|path| {
+            crate::workspace::git::changes(Path::new(path)).is_ok_and(|changes| !changes.is_empty())
+        });
+        if dirty {
+            store.settle_task(
+                task_id,
+                store::TaskStatus::Paused,
+                Some("Uncommitted changes remain after the card commit."),
+                now,
+            )?;
+            return Ok(CardSettlement {
+                changed: true,
+                next: None,
+            });
+        }
+        if store.all_steps_done(task_id)? {
+            store.settle_task(task_id, store::TaskStatus::Done, None, now)?;
+            return Ok(CardSettlement {
+                changed: true,
+                next: None,
+            });
+        }
+        let next = task
+            .steps
+            .iter()
+            .find(|card| card.status != store::TaskStepStatus::Done)
+            .map(|card| card.number);
+        return match next {
+            Some(next) => Ok(CardSettlement {
+                changed: true,
+                next: Some(next),
+            }),
+            None => {
+                store.settle_task(
+                    task_id,
+                    store::TaskStatus::Paused,
+                    Some("The task plan is inconsistent: no unfinished card was found."),
+                    now,
+                )?;
+                Ok(CardSettlement {
+                    changed: true,
+                    next: None,
+                })
+            }
+        };
+    }
+    if card.status != store::TaskStepStatus::Done && card.status != store::TaskStepStatus::Failed {
+        store.fail_task_step(task_id, number, Some(&message), now)?;
+    }
     store.settle_task(task_id, store::TaskStatus::Paused, Some(&message), now)?;
-    Ok(true)
+    Ok(CardSettlement {
+        changed: true,
+        next: None,
+    })
 }
 
 fn message_text(content: Option<&Value>) -> Option<String> {

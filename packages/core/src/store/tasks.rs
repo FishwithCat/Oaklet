@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::{PlanDetails, Session, Store};
 
 const TASK_COLUMNS: &str = "t.id, t.source_session_id, t.title, t.plan, t.status, \
-     t.priority, t.session_id, t.worktree_path, t.branch, t.error, t.created_at, \
+     t.priority, t.worktree_path, t.branch, t.error, t.created_at, \
      t.updated_at, COALESCE(s.title, '')";
 
 /// Lifecycle of a queued task.
@@ -137,7 +137,6 @@ pub struct TaskView {
     pub questions: Vec<String>,
     pub source_session_id: Option<String>,
     pub source_session_title: String,
-    pub session_id: Option<String>,
     pub current_step: Option<u64>,
     pub branch: Option<String>,
     pub worktree_path: Option<String>,
@@ -215,7 +214,6 @@ struct StoredTask {
     plan: String,
     status: String,
     priority: String,
-    session_id: Option<String>,
     worktree_path: Option<String>,
     branch: Option<String>,
     error: Option<String>,
@@ -241,8 +239,8 @@ impl Store {
         let conn = self.connection()?;
         conn.execute(
             "INSERT INTO tasks (id, workspace, source_session_id, title, plan, status, \
-             priority, session_id, worktree_path, branch, error, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, 'ready', ?6, NULL, NULL, NULL, NULL, ?7, ?7)",
+             priority, worktree_path, branch, error, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, 'ready', ?6, NULL, NULL, NULL, ?7, ?7)",
             params![
                 task.id,
                 task.workspace,
@@ -285,45 +283,14 @@ impl Store {
         stored.map(|task| Self::hydrate(&conn, task)).transpose()
     }
 
-    /// The task whose execution chat is this session.
-    pub fn task_for_session(&self, session_id: &str) -> Result<Option<TaskView>, String> {
+    /// The project checkout a task belongs to.
+    pub fn task_workspace(&self, id: &str) -> Result<Option<String>, String> {
         let conn = self.connection()?;
-        let stored = conn
-            .query_row(
-                &format!(
-                    "SELECT {TASK_COLUMNS} FROM tasks t \
-                     LEFT JOIN sessions s ON s.id = t.source_session_id \
-                     WHERE t.session_id = ?1"
-                ),
-                [session_id],
-                read_stored,
-            )
-            .optional()
-            .map_err(|error| format!("Could not read the task: {error}"))?;
-        stored.map(|task| Self::hydrate(&conn, task)).transpose()
-    }
-
-    /// Point a claimed task at the execution session and worktree it created.
-    pub fn attach_task_session(
-        &self,
-        id: &str,
-        session_id: &str,
-        worktree_path: &str,
-        branch: Option<&str>,
-        now: i64,
-    ) -> Result<(), String> {
-        let conn = self.connection()?;
-        let updated = conn
-            .execute(
-                "UPDATE tasks SET session_id = ?2, worktree_path = ?3, branch = ?4, \
-                 updated_at = ?5 WHERE id = ?1 AND status = 'running'",
-                params![id, session_id, worktree_path, branch, now],
-            )
-            .map_err(|error| format!("Could not attach the task session: {error}"))?;
-        if updated == 0 {
-            return Err("The task is no longer running.".into());
-        }
-        Ok(())
+        conn.query_row("SELECT workspace FROM tasks WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(|error| format!("Could not read the task workspace: {error}"))
     }
 
     /// Point a claimed task at the worktree it created.
@@ -908,7 +875,6 @@ impl Store {
             questions: plan.questions,
             source_session_id: task.source_session_id,
             source_session_title: task.source_session_title,
-            session_id: task.session_id,
             current_step: None,
             branch: task.branch,
             worktree_path: task.worktree_path,
@@ -929,13 +895,12 @@ fn read_stored(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredTask> {
         plan: row.get(3)?,
         status: row.get(4)?,
         priority: row.get(5)?,
-        session_id: row.get(6)?,
-        worktree_path: row.get(7)?,
-        branch: row.get(8)?,
-        error: row.get(9)?,
-        created_at: row.get(10)?,
-        updated_at: row.get(11)?,
-        source_session_title: row.get(12)?,
+        worktree_path: row.get(6)?,
+        branch: row.get(7)?,
+        error: row.get(8)?,
+        created_at: row.get(9)?,
+        updated_at: row.get(10)?,
+        source_session_title: row.get(11)?,
     })
 }
 
@@ -1255,10 +1220,6 @@ mod tests {
             Some("/tmp/a/.agents/worktrees/t1")
         );
         assert_eq!(attached.branch.as_deref(), Some("oaklet-t1"));
-        assert_eq!(
-            attached.session_id, None,
-            "the task no longer owns an execution chat"
-        );
 
         store
             .settle_task("t1", TaskStatus::Paused, None, 6)
@@ -1507,21 +1468,19 @@ mod tests {
     fn repairs_a_crashed_execution_into_a_resumable_task() {
         let store = Store::in_memory().unwrap();
         store.create_task(new_task("t1", "/tmp/a", 1)).unwrap();
-        store.create_session("execution", "/tmp/a", 2).unwrap();
+        store
+            .create_task_card_session("execution", "/tmp/a", 2)
+            .unwrap();
         store.claim_task("/tmp/a", "t1", 10).unwrap();
         store
-            .attach_task_session(
-                "t1",
-                "execution",
-                "/tmp/a/.agents/worktrees/t1",
-                Some("oaklet-t1"),
-                11,
-            )
+            .attach_task_worktree("t1", "/tmp/a/.agents/worktrees/t1", Some("oaklet-t1"), 11)
             .unwrap();
+        store.claim_step("t1", 1, 12).unwrap();
+        store.set_step_session("t1", 1, "execution").unwrap();
         store
-            .finish_task_step("t1", 1, Some("abc123"), None, "", 12)
+            .finish_task_step("t1", 1, Some("abc123"), None, "", 13)
             .unwrap();
-        store.start_task_step("t1", 2, None, 13).unwrap();
+        store.claim_step("t1", 2, 14).unwrap();
 
         assert_eq!(
             store.recover_interrupted_tasks(20).unwrap(),
@@ -1535,33 +1494,22 @@ mod tests {
         );
         assert_eq!(paused.steps[0].status, TaskStepStatus::Done);
         assert_eq!(paused.steps[0].commit_sha.as_deref(), Some("abc123"));
-        assert_eq!(paused.steps[1].status, TaskStepStatus::Failed);
         assert_eq!(
-            paused.session_id.as_deref(),
+            paused.steps[0].session_id.as_deref(),
             Some("execution"),
-            "the crash repair must keep the worktree and chat for continuation"
+            "the crash repair must keep the card session for continuation"
         );
+        assert_eq!(paused.steps[1].status, TaskStepStatus::Failed);
         assert_eq!(
             paused.worktree_path.as_deref(),
             Some("/tmp/a/.agents/worktrees/t1")
-        );
-        assert_eq!(
-            store
-                .task_for_session("execution")
-                .unwrap()
-                .map(|task| task.id),
-            Some("t1".to_string())
         );
 
         let resumed = store.claim_task("/tmp/a", "t1", 30).unwrap();
         assert_eq!(resumed.status, TaskStatus::Running);
         assert_eq!(resumed.error, None);
         assert_eq!(resumed.steps[0].status, TaskStepStatus::Done);
-        assert_eq!(
-            resumed.session_id.as_deref(),
-            Some("execution"),
-            "continuing reuses the original execution chat"
-        );
+        assert_eq!(resumed.steps[0].session_id.as_deref(), Some("execution"));
         assert_eq!(
             resumed.worktree_path.as_deref(),
             Some("/tmp/a/.agents/worktrees/t1")
@@ -1628,22 +1576,15 @@ mod tests {
     }
 
     #[test]
-    fn records_step_progress_and_links_the_execution_session() {
+    fn records_step_progress_for_the_task_worktree() {
         let store = Store::in_memory().unwrap();
         store.create_task(new_task("t1", "/tmp/a", 1)).unwrap();
-        store.create_session("run-session", "/tmp/a", 2).unwrap();
         store.claim_task("/tmp/a", "t1", 10).unwrap();
         store
-            .attach_task_session(
-                "t1",
-                "run-session",
-                "/tmp/a/.agents/worktrees/t1",
-                Some("oaklet-t1"),
-                11,
-            )
+            .attach_task_worktree("t1", "/tmp/a/.agents/worktrees/t1", Some("oaklet-t1"), 11)
             .unwrap();
 
-        let running = store.task_for_session("run-session").unwrap().unwrap();
+        let running = store.task_by_id("t1").unwrap().unwrap();
         assert_eq!(running.id, "t1");
         assert_eq!(
             running.worktree_path.as_deref(),

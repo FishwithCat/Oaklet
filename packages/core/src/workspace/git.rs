@@ -207,6 +207,47 @@ fn recent_commits(workspace: &Path) -> Result<Vec<GitCommit>, String> {
     }
 }
 
+/// One line per commit reachable from `HEAD` after `base`, newest first.
+pub(crate) fn log_oneline(
+    workspace: &Path,
+    base: Option<&str>,
+    limit: usize,
+) -> Result<Vec<String>, String> {
+    if !is_repository(workspace) {
+        return Err("This workspace is not a git repository.".into());
+    }
+    let range = base.map_or_else(|| "HEAD".to_string(), |base| format!("{base}..HEAD"));
+    let limit = format!("--max-count={limit}");
+    let output = run_git(
+        workspace,
+        &["log", "--oneline", "--no-color", &limit, &range],
+    )?;
+    Ok(output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// The raw porcelain status of the checkout, with no trailing newline.
+pub(crate) fn status_porcelain(workspace: &Path) -> Result<String, String> {
+    if !is_repository(workspace) {
+        return Err("This workspace is not a git repository.".into());
+    }
+    run_git(
+        workspace,
+        &[
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=all",
+            "--",
+            ".",
+        ],
+    )
+    .map(|status| status.trim_end().to_string())
+}
+
 /// Branches checked out by another worktree, which this checkout cannot switch to.
 fn other_worktree_branches(workspace: &Path) -> Vec<String> {
     let current = run_git(workspace, &["rev-parse", "--show-toplevel"])

@@ -54,10 +54,8 @@ fn queued_task(
         })
         .unwrap();
     store.claim_task(workspace, &task.id, 2).unwrap();
-    let session_id = format!("execution-{id}");
-    store.create_session(&session_id, workspace, 3).unwrap();
     store
-        .attach_task_session(&task.id, &session_id, workspace, Some("oaklet-task"), 4)
+        .attach_task_worktree(&task.id, workspace, Some("oaklet-task"), 4)
         .unwrap();
     task.id
 }
@@ -742,38 +740,67 @@ async fn stopping_drops_the_queue_without_adding_a_turn() {
 }
 
 #[test]
-fn settles_a_completed_task_and_warns_about_leftover_changes() {
+fn a_done_card_starts_the_next_card_and_the_last_card_finishes_the_task() {
     let root = crate::tools::test_support::temp_root("task-settle-done");
     initialized_repository(&root);
     let store = crate::store::Store::in_memory().unwrap();
     let workspace = root.to_string_lossy().into_owned();
     let task_id = queued_task(&store, &workspace, "task", task_plan());
     finish_step(&store, &task_id, 1);
-    finish_step(&store, &task_id, 2);
 
-    assert!(settle_task_run(&store, &task_id, "done", None, None).unwrap());
+    let settlement = settle_card_run(&store, &task_id, Some(1), "done", None, None).unwrap();
+    assert_eq!(
+        settlement,
+        CardSettlement {
+            changed: true,
+            next: Some(2),
+        }
+    );
+    let task = store.task_by_id(&task_id).unwrap().unwrap();
+    assert_eq!(task.status, TaskStatus::Running);
+    assert_eq!(task.current_step, Some(2));
+
+    finish_step(&store, &task_id, 2);
+    let settlement = settle_card_run(&store, &task_id, Some(2), "done", None, None).unwrap();
+    assert_eq!(
+        settlement,
+        CardSettlement {
+            changed: true,
+            next: None,
+        }
+    );
     let task = store.task_by_id(&task_id).unwrap().unwrap();
     assert_eq!(task.status, TaskStatus::Done);
     assert_eq!(task.error, None);
-
-    // A second task leaves an uncommitted change behind: done plus a warning.
-    let mut plan = task_plan();
-    plan.steps.truncate(1);
-    let second_id = queued_task(&store, &workspace, "task-2", plan);
-    finish_step(&store, &second_id, 1);
-    std::fs::write(root.join("left-behind.txt"), "dirty\n").unwrap();
-    assert!(settle_task_run(&store, &second_id, "done", None, None).unwrap());
-    let task = store.task_by_id(&second_id).unwrap().unwrap();
-    assert_eq!(task.status, TaskStatus::Done);
-    assert_eq!(
-        task.error.as_deref(),
-        Some("Uncommitted changes remain in the task worktree.")
-    );
     std::fs::remove_dir_all(root).ok();
 }
 
 #[test]
-fn pauses_a_task_that_ended_early_and_fails_its_running_step() {
+fn done_card_with_leftover_changes_pauses_instead_of_advancing() {
+    let root = crate::tools::test_support::temp_root("task-settle-dirty");
+    initialized_repository(&root);
+    let store = crate::store::Store::in_memory().unwrap();
+    let workspace = root.to_string_lossy().into_owned();
+    let mut plan = task_plan();
+    plan.steps.truncate(1);
+    let task_id = queued_task(&store, &workspace, "task", plan);
+    finish_step(&store, &task_id, 1);
+    std::fs::write(root.join("left-behind.txt"), "dirty\n").unwrap();
+
+    let settlement = settle_card_run(&store, &task_id, Some(1), "done", None, None).unwrap();
+    assert_eq!(settlement.next, None);
+    let task = store.task_by_id(&task_id).unwrap().unwrap();
+    assert_eq!(task.status, TaskStatus::Paused);
+    assert_eq!(
+        task.error.as_deref(),
+        Some("Uncommitted changes remain after the card commit.")
+    );
+    assert_eq!(task.steps[0].status, TaskStepStatus::Done);
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn pauses_a_task_that_ended_early_and_fails_its_running_card() {
     let root = crate::tools::test_support::temp_root("task-settle-paused");
     initialized_repository(&root);
     let store = crate::store::Store::in_memory().unwrap();
@@ -782,18 +809,21 @@ fn pauses_a_task_that_ended_early_and_fails_its_running_step() {
     finish_step(&store, &task_id, 1);
     store.start_task_step(&task_id, 2, None, 30).unwrap();
 
-    assert!(settle_task_run(&store, &task_id, "stopped", None, None).unwrap());
+    let settlement = settle_card_run(&store, &task_id, Some(2), "stopped", None, None).unwrap();
+    assert!(settlement.changed);
+    assert_eq!(settlement.next, None);
     let task = store.task_by_id(&task_id).unwrap().unwrap();
     assert_eq!(task.status, TaskStatus::Paused);
     assert_eq!(task.error.as_deref(), Some("Stopped."));
     assert_eq!(task.steps[1].status, TaskStepStatus::Failed);
-    assert_eq!(
-        task.steps[1].note.as_deref(),
-        Some("Interrupted before completion")
-    );
+    assert_eq!(task.steps[1].note.as_deref(), Some("Stopped."));
 
-    let error = settle_task_run(&store, &task_id, "done", None, Some("disk full")).unwrap();
-    assert!(!error, "an already paused task is not settled twice");
+    let second =
+        settle_card_run(&store, &task_id, Some(2), "done", None, Some("disk full")).unwrap();
+    assert!(
+        !second.changed,
+        "an already paused task is not settled twice"
+    );
     std::fs::remove_dir_all(root).ok();
 }
 
@@ -808,14 +838,16 @@ fn pauses_a_task_with_the_run_error() {
     store.start_task_step(&task_id, 2, None, 30).unwrap();
 
     assert!(
-        settle_task_run(
+        settle_card_run(
             &store,
             &task_id,
+            Some(2),
             "error",
             Some("The provider is unavailable."),
             None,
         )
         .unwrap()
+        .changed
     );
     let task = store.task_by_id(&task_id).unwrap().unwrap();
     assert_eq!(task.status, TaskStatus::Paused);
@@ -835,13 +867,94 @@ fn a_save_failure_pauses_even_a_fully_completed_task() {
     finish_step(&store, &task_id, 1);
     finish_step(&store, &task_id, 2);
 
-    assert!(settle_task_run(&store, &task_id, "done", None, Some("database is locked"),).unwrap());
+    assert!(
+        settle_card_run(
+            &store,
+            &task_id,
+            Some(2),
+            "done",
+            None,
+            Some("database is locked"),
+        )
+        .unwrap()
+        .changed
+    );
     let task = store.task_by_id(&task_id).unwrap().unwrap();
     assert_eq!(task.status, TaskStatus::Paused);
     assert!(
         task.error
             .as_deref()
             .is_some_and(|error| error.contains("database is locked")),
+        "{:?}",
+        task.error
+    );
+    assert_eq!(
+        task.steps[1].status,
+        TaskStepStatus::Done,
+        "a save failure must not roll a done card back to failed"
+    );
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn a_done_run_without_a_done_card_fails_the_card() {
+    let root = crate::tools::test_support::temp_root("task-settle-not-done");
+    initialized_repository(&root);
+    let store = crate::store::Store::in_memory().unwrap();
+    let workspace = root.to_string_lossy().into_owned();
+    let task_id = queued_task(&store, &workspace, "task", task_plan());
+    store.start_task_step(&task_id, 1, None, 10).unwrap();
+
+    let settlement = settle_card_run(&store, &task_id, Some(1), "done", None, None).unwrap();
+    assert_eq!(settlement.next, None);
+    let task = store.task_by_id(&task_id).unwrap().unwrap();
+    assert_eq!(task.status, TaskStatus::Paused);
+    assert_eq!(task.steps[0].status, TaskStepStatus::Failed);
+    assert!(
+        task.steps[0]
+            .note
+            .as_deref()
+            .is_some_and(|note| note.contains("before the current task card")),
+        "{:?}",
+        task.steps[0].note
+    );
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn a_stopped_run_keeps_a_done_card_and_pauses_the_task() {
+    let root = crate::tools::test_support::temp_root("task-settle-stopped-done");
+    initialized_repository(&root);
+    let store = crate::store::Store::in_memory().unwrap();
+    let workspace = root.to_string_lossy().into_owned();
+    let task_id = queued_task(&store, &workspace, "task", task_plan());
+    finish_step(&store, &task_id, 1);
+
+    let settlement = settle_card_run(&store, &task_id, Some(1), "stopped", None, None).unwrap();
+    assert_eq!(settlement.next, None);
+    let task = store.task_by_id(&task_id).unwrap().unwrap();
+    assert_eq!(task.status, TaskStatus::Paused);
+    assert_eq!(task.steps[0].status, TaskStepStatus::Done);
+    assert_eq!(task.steps[0].summary, None);
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn a_run_without_a_card_identity_pauses_instead_of_guessing() {
+    let root = crate::tools::test_support::temp_root("task-settle-no-card");
+    initialized_repository(&root);
+    let store = crate::store::Store::in_memory().unwrap();
+    let workspace = root.to_string_lossy().into_owned();
+    let task_id = queued_task(&store, &workspace, "task", task_plan());
+
+    let settlement = settle_card_run(&store, &task_id, None, "done", None, None).unwrap();
+    assert!(settlement.changed);
+    let task = store.task_by_id(&task_id).unwrap().unwrap();
+    assert_eq!(task.status, TaskStatus::Paused);
+    assert!(
+        task.error
+            .as_deref()
+            .is_some_and(|error| error.contains("did not record which card")),
         "{:?}",
         task.error
     );

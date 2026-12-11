@@ -128,7 +128,7 @@ export function useQueue({
     }
   }
 
-  /** Claim and start a task, returning the execution chat to open. */
+  /** Claim and start a task, returning the card session attached to the run. */
   async function executeTask(taskId: string): Promise<string | null> {
     setBusy({ id: taskId, action: "execute" });
     try {

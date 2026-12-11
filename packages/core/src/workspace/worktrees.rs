@@ -519,6 +519,40 @@ pub(crate) async fn validate(entry: &Checkout) -> Result<(), String> {
     Ok(())
 }
 
+/// Reconstruct the checkout record tasks keep only as path and branch.
+pub(crate) async fn checkout_at(
+    source: &Path,
+    path: &Path,
+    branch: Option<&str>,
+) -> Result<Checkout, String> {
+    let source = source.canonicalize().map_err(|error| {
+        format!(
+            "The project checkout is unavailable at {}: {error}",
+            source.display()
+        )
+    })?;
+    let target = path.canonicalize().map_err(|error| {
+        format!(
+            "The task worktree is unavailable at {}: {error}",
+            path.display()
+        )
+    })?;
+    if root(&target).await? != target {
+        return Err(format!(
+            "The task worktree is unavailable: {}",
+            target.display()
+        ));
+    }
+    let common_dir = common(&target).await?;
+    Ok(Checkout {
+        path: text(&target)?.to_owned(),
+        source: text(&source)?.to_owned(),
+        common_dir: text(&common_dir)?.to_owned(),
+        branch: branch.map(str::to_owned),
+        base_commit: None,
+    })
+}
+
 pub(crate) async fn cleanup(store: &Store, entry: &Checkout) -> Result<bool, String> {
     let source = Path::new(&entry.source);
     let path = recorded_target(entry).await?;

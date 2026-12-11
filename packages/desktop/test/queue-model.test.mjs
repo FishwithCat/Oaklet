@@ -30,6 +30,9 @@ function makeStep(number, status = "pending", extra = {}) {
     status,
     note: null,
     commitSha: null,
+    sessionId: null,
+    attempt: 0,
+    summary: null,
     ...extra,
   };
 }
@@ -47,7 +50,7 @@ function makeTask(overrides = {}) {
     questions: [],
     sourceSessionId: "s1",
     sourceSessionTitle: "Queue discussion",
-    sessionId: null,
+    currentStep: null,
     branch: null,
     worktreePath: null,
     error: null,
@@ -68,9 +71,20 @@ test("stepColumn maps progress rows to the four board columns", () => {
 test("a running task shows its first unfinished step as in progress", () => {
   const running = makeTask({
     status: "running",
+    currentStep: 1,
     steps: [makeStep(1, "pending"), makeStep(2, "pending")],
   });
   assert.equal(currentStepNumber(running), 1);
+  assert.equal(
+    currentStepNumber(
+      makeTask({
+        status: "running",
+        currentStep: 2,
+        steps: [makeStep(1, "done"), makeStep(2, "pending")],
+      }),
+    ),
+    2,
+  );
   assert.equal(stepStatusLabel(running.steps[0], true), "Running");
   const columns = boardColumns(running);
   assert.deepEqual(columns[0].steps.map(({ number }) => number), [2]);
@@ -81,6 +95,7 @@ test("a running task shows its first unfinished step as in progress", () => {
     currentStepNumber(
       makeTask({
         status: "running",
+        currentStep: 1,
         steps: [makeStep(1, "running"), makeStep(2, "pending")],
       }),
     ),
@@ -90,6 +105,7 @@ test("a running task shows its first unfinished step as in progress", () => {
     currentStepNumber(
       makeTask({
         status: "running",
+        currentStep: null,
         steps: [makeStep(1, "failed"), makeStep(2, "pending")],
       }),
     ),

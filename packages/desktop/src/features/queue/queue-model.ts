@@ -19,6 +19,9 @@ export type TaskStepView = {
   status: TaskStepStatus;
   note: string | null;
   commitSha: string | null;
+  sessionId: string | null;
+  attempt: number;
+  summary: string | null;
 };
 
 export type TaskView = {
@@ -33,7 +36,7 @@ export type TaskView = {
   questions: string[];
   sourceSessionId: string | null;
   sourceSessionTitle: string;
-  sessionId: string | null;
+  currentStep: number | null;
   branch: string | null;
   worktreePath: string | null;
   error: string | null;
@@ -76,6 +79,7 @@ const PRIORITY_RANK: Record<TaskPriority, number> = {
  * instead of leaving it pending.
  */
 export function currentStepNumber(task: TaskView): number | null {
+  if (task.currentStep != null) return task.currentStep;
   const running = task.steps.find((step) => step.status === "running");
   if (running) return running.number;
   if (task.status !== "running") return null;

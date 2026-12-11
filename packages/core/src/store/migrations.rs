@@ -207,7 +207,7 @@ mod tests {
                 .unwrap();
             assert!(exists, "missing runs.{column}");
         }
-        for column in ["priority", "plan", "session_id", "worktree_path"] {
+        for column in ["priority", "plan", "worktree_path"] {
             let exists: bool = conn
                 .query_row(
                     "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tasks') WHERE name = ?1)",
@@ -217,6 +217,15 @@ mod tests {
                 .unwrap();
             assert!(exists, "missing tasks.{column}");
         }
+        let task_session: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tasks') \
+                 WHERE name = 'session_id')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!task_session, "tasks.session_id must be dropped by V6");
         let commit_sha: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('task_steps') \

@@ -127,6 +127,12 @@ impl Access {
         Self::new(ToolAccess::Execute, true, false, true)
     }
 
+    /// A queued card run: execute, but never present a plan or generate a
+    /// second review card. Architecture work must fail the card instead.
+    pub fn task_execution() -> Arc<Self> {
+        Self::new(ToolAccess::Execute, true, false, false)
+    }
+
     pub fn mode(&self) -> ToolAccess {
         self.lock().mode
     }

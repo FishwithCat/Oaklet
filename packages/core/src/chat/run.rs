@@ -66,6 +66,7 @@ pub(super) fn start_run(
         cancel_handle,
         None,
         None,
+        None,
     )?
     .expect("A direct run always has an input");
     let view = run
@@ -81,8 +82,8 @@ pub(super) fn start_run(
 /// Start the execution run for a queued task.
 ///
 /// Task id travels beside the `Copy` trigger so `RunContext` can settle the
-/// queue entry when the run ends. A confirmed architecture plan can turn this
-/// into a plan-consuming run without losing the task association.
+/// queue entry when the run ends. `step` is the one card this run may report
+/// through `task_step`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn start_task_run(
     app: &AppHandle,
@@ -92,6 +93,7 @@ pub(crate) fn start_task_run(
     config: crate::AppConfig,
     turn: NewUserTurn,
     task_id: &str,
+    step: u64,
     confirmed_plan: Option<u64>,
     cancel: crate::tools::Cancel,
     cancel_handle: CancelHandle,
@@ -106,6 +108,7 @@ pub(crate) fn start_task_run(
         cancel,
         cancel_handle,
         Some(task_id.to_owned()),
+        Some(step),
         confirmed_plan,
     )?
     .expect("A direct run always has an input");
@@ -147,6 +150,7 @@ pub(super) fn resume_queued(
         cancel_handle,
         None,
         None,
+        None,
     )?
     else {
         return Ok(None);
@@ -174,6 +178,7 @@ fn prepare_run(
     cancel: crate::tools::Cancel,
     cancel_handle: CancelHandle,
     task_id: Option<String>,
+    task_step: Option<u64>,
     confirmed_plan: Option<u64>,
 ) -> Result<Option<PreparedRun>, String> {
     let store = state.chat.store.clone();
@@ -346,6 +351,7 @@ fn prepare_run(
         records_plan: plan_turn,
         auto_resume,
         task_id,
+        task_step,
     };
     Ok(Some(PreparedRun {
         ctx,
@@ -554,6 +560,8 @@ pub struct RunContext {
     auto_resume: bool,
     /// Queue task whose execution this run advances, if any.
     task_id: Option<String>,
+    /// Card this run may report through `task_step`.
+    task_step: Option<u64>,
 }
 
 #[derive(Default)]
@@ -596,6 +604,10 @@ impl RunContext {
 
     pub fn task_id(&self) -> Option<&str> {
         self.task_id.as_deref()
+    }
+
+    pub fn task_step(&self) -> Option<u64> {
+        self.task_step
     }
 
     /// Job notices that settled while this run was busy; they join the next
@@ -803,6 +815,7 @@ impl RunContext {
             records_plan: true,
             auto_resume: false,
             task_id: None,
+            task_step: None,
         }
     }
 
@@ -831,13 +844,14 @@ struct SteeredEvent {
 fn plans_turn(trigger: RunTrigger, pending_plan: bool) -> bool {
     matches!(
         trigger,
-        RunTrigger::Arch | RunTrigger::Plan(_) | RunTrigger::Worktree(true) | RunTrigger::Task
+        RunTrigger::Arch | RunTrigger::Plan(_) | RunTrigger::Worktree(true)
     ) || (matches!(trigger, RunTrigger::User | RunTrigger::Worktree(false)) && pending_plan)
 }
 
 fn access_for(trigger: RunTrigger, pending_plan: bool) -> Arc<Access> {
     match trigger {
-        RunTrigger::Plan(_) | RunTrigger::Task => Access::approved(),
+        RunTrigger::Task => Access::task_execution(),
+        RunTrigger::Plan(_) => Access::approved(),
         RunTrigger::Notice => Access::locked_read_only(),
         RunTrigger::Arch | RunTrigger::Worktree(true) => Access::planning(),
         // A follow-up on a plan under review keeps the turn read-only even
@@ -876,6 +890,7 @@ mod tests {
                 }),
                 cancel,
                 handle,
+                None,
                 None,
                 None,
             )
@@ -989,7 +1004,7 @@ mod tests {
         assert!(plans_turn(RunTrigger::Arch, false));
         assert!(plans_turn(RunTrigger::User, true));
         assert!(plans_turn(RunTrigger::Plan(1), false));
-        assert!(plans_turn(RunTrigger::Task, false));
+        assert!(!plans_turn(RunTrigger::Task, false));
         assert!(!plans_turn(RunTrigger::Notice, true));
 
         let access = access_for(RunTrigger::User, false);
@@ -1050,6 +1065,7 @@ mod tests {
         let task = access_for(RunTrigger::Task, false);
         assert!(task.is_locked());
         assert_eq!(task.mode(), ToolAccess::Execute);
+        assert!(!task.plan_tools());
         assert_eq!(
             task.assess(Assessment {
                 intent: Intent::Implement,

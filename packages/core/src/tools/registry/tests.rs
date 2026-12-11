@@ -269,6 +269,10 @@ fn plan_tools_appear_only_in_planning_runs() {
     registry.set_access(Access::planning());
     assert!(names(&registry).contains(&"assess_change".to_string()));
     assert!(names(&registry).contains(&"present_plan".to_string()));
+
+    registry.set_access(Access::task_execution());
+    assert!(!names(&registry).contains(&"assess_change".to_string()));
+    assert!(!names(&registry).contains(&"present_plan".to_string()));
 }
 
 #[test]

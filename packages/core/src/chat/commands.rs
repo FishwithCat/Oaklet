@@ -361,63 +361,17 @@ pub async fn session_confirm_plan(
         .clone();
     config.workspace = directory;
 
-    // A plan confirmed from a task's execution chat must keep advancing the
-    // queue task; a plain run would not register `task_step`.
-    let task = session_store.task_for_session(&session_id)?.filter(|task| {
-        matches!(
-            task.status,
-            crate::store::TaskStatus::Running | crate::store::TaskStatus::Paused
-        )
-    });
-    let session = match task {
-        Some(task) => {
-            // The run that produced the plan ended, so settle the task back to
-            // running before its confirmation run starts.
-            let claimed = session_store.claim_task(&meta.workspace, &task.id, store::now_ms())?;
-            crate::tasks::emit_changed(&app, window.label(), &claimed.id);
-            let started = crate::chat::start_task_run(
-                &app,
-                state.inner(),
-                window.label(),
-                &session_id,
-                config,
-                turn,
-                &claimed.id,
-                Some(version),
-                cancel,
-                cancel_handle,
-            );
-            match started {
-                Ok(session) => session,
-                Err(error) => {
-                    if let Err(restore) = session_store.restore_task(
-                        &claimed.id,
-                        store::TaskStatus::Paused,
-                        Some(&error),
-                        store::now_ms(),
-                    ) {
-                        crate::shared::log::key(format_args!(
-                            "[oaklet] could not release task {}: {restore}",
-                            claimed.id
-                        ));
-                    }
-                    crate::tasks::emit_changed(&app, window.label(), &claimed.id);
-                    return Err(error);
-                }
-            }
-        }
-        None => start_run(
-            &app,
-            state.inner(),
-            window.label(),
-            &session_id,
-            RunTrigger::Plan(version),
-            config,
-            RunInput::Direct(turn),
-            cancel,
-            cancel_handle,
-        )?,
-    };
+    let session = start_run(
+        &app,
+        state.inner(),
+        window.label(),
+        &session_id,
+        RunTrigger::Plan(version),
+        config,
+        RunInput::Direct(turn),
+        cancel,
+        cancel_handle,
+    )?;
     Ok(SendResult {
         session,
         queued: false,

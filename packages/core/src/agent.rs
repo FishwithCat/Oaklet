@@ -398,17 +398,20 @@ async fn workspace_tools(ctx: &RunContext, config: &AppConfig, cancel: &Cancel) 
     tools.set_access(ctx.access().clone());
     tools.set_planning_scope(ctx.planning_scope().cloned());
     tools.set_approved_plan(ctx.confirmed_plan());
-    for exiting in [false, true] {
-        tools.push(Box::new(crate::tools::worktree::WorktreeTool {
-            store: ctx.store(),
-            app: ctx.app().clone(),
-            exiting,
-        }));
+    if ctx.task_id().is_none() {
+        for exiting in [false, true] {
+            tools.push(Box::new(crate::tools::worktree::WorktreeTool {
+                store: ctx.store(),
+                app: ctx.app().clone(),
+                exiting,
+            }));
+        }
     }
-    if let Some(task_id) = ctx.task_id() {
+    if let (Some(task_id), Some(step)) = (ctx.task_id(), ctx.task_step()) {
         tools.push(Box::new(crate::tools::task::TaskStepTool {
             store: ctx.store(),
             task_id: task_id.to_string(),
+            step,
             app: Some(ctx.app().clone()),
             window: ctx.window_label().to_string(),
         }));

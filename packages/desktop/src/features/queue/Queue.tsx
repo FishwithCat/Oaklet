@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import {
   BulbRegular,
-  Chat3Regular,
   Delete2Regular,
   GitBranch2Regular,
   LoadingRegular,
@@ -94,8 +93,7 @@ export function Queue({
   }
 
   async function execute(task: TaskView) {
-    const sessionId = await executeTask(task.id);
-    if (sessionId) onOpenSession(sessionId);
+    await executeTask(task.id);
   }
 
   function moveTask(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -384,16 +382,6 @@ function TaskDetail({
             >
               <StopCircleRegular size={13} aria-hidden="true" />
               {busyAction === "stop" ? "Stopping…" : "Stop"}
-            </button>
-          )}
-          {actions.includes("open") && task.sessionId && (
-            <button
-              type="button"
-              className="ghost"
-              onClick={() => onOpenSession(task.sessionId!)}
-            >
-              <Chat3Regular size={13} aria-hidden="true" />
-              Open chat
             </button>
           )}
           {actions.includes("remove") && (

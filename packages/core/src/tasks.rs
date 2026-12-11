@@ -17,10 +17,10 @@ use crate::app::config::AppConfig;
 use crate::app::windows::workspace_for_window;
 use crate::store::{
     NewTask, NewUserTurn, PlanDetails, PlanRecord, PlanStep, TaskPriority, TaskStatus,
-    TaskStepStatus, TaskView,
+    TaskStepStatus, TaskStepView, TaskView,
 };
 use crate::tools::{Cancel, Workspace, cap};
-use crate::workspace::worktrees::{self, WorktreeRequest};
+use crate::workspace::worktrees::{self, Checkout, WorktreeRequest};
 use crate::{AppState, SharedState};
 
 const PLANNER_TIMEOUT: Duration = Duration::from_secs(150);
@@ -694,7 +694,7 @@ pub fn task_remove(
     Ok(())
 }
 
-/// Result of starting a queued task: the refreshed task and its chat.
+/// Result of starting a queued task: the refreshed task and its card session.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskExecution {
@@ -732,58 +732,134 @@ async fn execute_task(
     }
     let previous = task.status;
     let claimed = store.claim_task(workspace, task_id, crate::store::now_ms())?;
-    match prepare_execution(app, state, window, workspace, &claimed, previous).await {
+    match advance_card(app, state, window, &claimed.id, previous).await {
         Ok(execution) => {
             emit_changed(app, window, task_id);
             Ok(execution)
         }
         Err(error) => {
-            // A claimed task must never stay running when nothing started.
-            let attached = store
-                .task_by_id(task_id)?
-                .is_some_and(|task| task.session_id.is_some());
-            let status = if attached {
-                TaskStatus::Paused
-            } else {
-                previous
-            };
-            let now = crate::store::now_ms();
-            if let Err(restore) = store.restore_task(task_id, status, Some(&error), now) {
-                crate::shared::log::key(format_args!(
-                    "[oaklet] could not release task {task_id}: {restore}"
-                ));
-            }
+            // `advance_card` pauses or restores the task on every path that
+            // claimed a card. A concurrent starter is the one exception: it
+            // keeps running and owns the cleanup.
             emit_changed(app, window, task_id);
             Err(error)
         }
     }
 }
 
-async fn prepare_execution(
+/// Start the first unfinished card of a running task.
+///
+/// `previous` is the state the task was claimed from, so a failure before the
+/// worktree exists can restore it instead of leaving a paused task that never
+/// started.
+pub(crate) async fn advance_card(
     app: &AppHandle,
     state: &SharedState,
     window: &str,
-    workspace: &str,
-    claimed: &TaskView,
+    task_id: &str,
     previous: TaskStatus,
 ) -> Result<TaskExecution, String> {
     let store = state.chat.store();
-    let (session_id, directory, resume) =
-        execution_target(state, workspace, claimed, previous).await?;
+    let task = store
+        .task_by_id(task_id)?
+        .ok_or_else(|| "This task no longer exists.".to_string())?;
+    if task.status != TaskStatus::Running {
+        return Err("This task is not running.".into());
+    }
+    let Some(number) = first_unfinished(&task) else {
+        store.settle_task(task_id, TaskStatus::Done, None, crate::store::now_ms())?;
+        emit_changed(app, window, task_id);
+        return Err("Every card in this task is already done.".into());
+    };
+    match store.claim_step(task_id, number, crate::store::now_ms())? {
+        crate::store::StepClaim::Started(_) => {}
+        crate::store::StepClaim::AlreadyRunning(running) => {
+            let task = store
+                .task_by_id(task_id)?
+                .ok_or_else(|| "This task no longer exists.".to_string())?;
+            let session_id = task
+                .steps
+                .iter()
+                .find(|step| step.number == running)
+                .and_then(|step| step.session_id.clone());
+            return match session_id {
+                Some(session_id) => Ok(TaskExecution { task, session_id }),
+                None => {
+                    Err("Another card is already starting. Wait for it to attach a session.".into())
+                }
+            };
+        }
+        crate::store::StepClaim::NotRunning => return Err("This task is not running.".into()),
+    }
 
     let task = store
-        .task_by_id(&claimed.id)?
+        .task_by_id(task_id)?
         .ok_or_else(|| "This task no longer exists.".to_string())?;
+    let step = task
+        .steps
+        .iter()
+        .find(|step| step.number == number)
+        .cloned()
+        .ok_or_else(|| format!("Step {number} is not part of this task."))?;
+    let workspace = store
+        .task_workspace(task_id)?
+        .ok_or_else(|| "This task no longer exists.".to_string())?;
+    match start_card(app, state, window, &task, &step, &workspace).await {
+        Ok(execution) => Ok(execution),
+        Err(error) => {
+            pause_failed_advance(store, task_id, number, previous, &error);
+            emit_changed(app, window, task_id);
+            Err(error)
+        }
+    }
+}
+
+async fn start_card(
+    app: &AppHandle,
+    state: &SharedState,
+    window: &str,
+    task: &TaskView,
+    step: &TaskStepView,
+    workspace: &str,
+) -> Result<TaskExecution, String> {
+    let store = state.chat.store();
+    let (entry, created) = ensure_task_worktree(state, workspace, task).await?;
+    let (session_id, directory, resume) =
+        ensure_card_session(state, workspace, task, step, &entry, created).await?;
+    let task = store
+        .task_by_id(&task.id)?
+        .ok_or_else(|| "This task no longer exists.".to_string())?;
+    let step = task
+        .steps
+        .iter()
+        .find(|candidate| candidate.number == step.number)
+        .cloned()
+        .ok_or_else(|| "The card disappeared before it could start.".to_string())?;
+    if task.status != TaskStatus::Running || step.status != TaskStepStatus::Running {
+        return Err("This task was stopped before the card started.".into());
+    }
     let mut config = state
         .config
         .lock()
         .map_err(|_| "Agent state is unavailable.".to_string())?
         .clone();
     config.workspace = directory;
+    let title = format!(
+        "{} · {:02}/{:02} {}",
+        task.title,
+        step.number,
+        task.steps.len(),
+        step.title
+    );
     let turn = NewUserTurn {
-        message: json!({ "role": "user", "content": execution_prompt(&task, resume) }),
-        display: Some(json!({ "text": format!("Execute queued task: {}", task.title) })),
-        title: (!resume).then(|| task.title.clone()),
+        message: json!({
+            "role": "user",
+            "content": card_brief(&task, &step, resume, &entry),
+        }),
+        display: Some(json!({
+            "text": format!("Execute card {:02}: {}", step.number, step.title),
+        })),
+        title: (!resume).then_some(title),
     };
     let (cancel_handle, cancel) = crate::tools::CancelHandle::new();
     crate::chat::start_task_run(
@@ -794,98 +870,145 @@ async fn prepare_execution(
         config,
         turn,
         &task.id,
+        step.number,
         None,
         cancel,
         cancel_handle,
     )?;
-    // `task` was read after the session/worktree was attached and before the
-    // run started; starting a run does not change the task row. Avoid a second
-    // read that could fail after the run is already active and make the caller
-    // pause a task that is actually running.
+    if !store
+        .task_by_id(&task.id)?
+        .is_some_and(|task| task.status == TaskStatus::Running)
+    {
+        crate::chat::stop_session_now(state, window, &session_id);
+        return Err("This task was stopped while the card was starting.".into());
+    }
     Ok(TaskExecution { task, session_id })
 }
 
-/// Choose the execution chat and worktree for a claimed task.
-///
-/// A paused task continues in the chat and worktree it already owns. A ready
-/// task, or a paused one with no recorded checkout, gets a fresh isolated
-/// worktree before its run starts.
-async fn execution_target(
+/// Reuse the task's one worktree, or create and attach it on first execution.
+async fn ensure_task_worktree(
     state: &SharedState,
     workspace: &str,
-    claimed: &TaskView,
-    previous: TaskStatus,
-) -> Result<(String, String, bool), String> {
+    task: &TaskView,
+) -> Result<(Checkout, bool), String> {
     let store = state.chat.store();
-    match (
-        previous,
-        claimed.session_id.as_deref(),
-        claimed.worktree_path.as_deref(),
-    ) {
-        (TaskStatus::Paused, Some(session_id), Some(path)) => {
-            let checkout = store.worktree(session_id)?;
-            if checkout.archived {
-                return Err(
-                    "This task's execution chat is archived. Unarchive it before continuing."
-                        .into(),
-                );
-            }
-            if checkout.restoring {
-                return Err("This task's worktree has an incomplete restoration.".into());
-            }
-            let entry = checkout
-                .active
-                .last()
-                .filter(|entry| entry.path == path)
-                .ok_or_else(|| {
-                    "The task worktree is no longer attached to its chat. Recover it from the execution chat before continuing."
-                        .to_string()
-                })?;
-            worktrees::validate(entry)
-                .await
-                .map_err(|error| format!("The task worktree is unavailable: {error}"))?;
-            if store.plan_state(session_id)?.pending {
-                return Err(
-                    "This task is waiting for plan confirmation. Confirm the plan in its chat before continuing."
-                        .into(),
-                );
-            }
-            Ok((session_id.to_string(), path.to_string(), true))
-        }
-        _ => {
-            let session_id = state.next_id();
-            let generated = crate::chat::worktree::generated_name(state, &session_id);
-            let (_handle, cancel) = crate::tools::CancelHandle::new();
-            let entry = {
-                let _mutation = worktrees::MUTATION.lock().await;
-                worktrees::create(
+    if let Some(path) = task.worktree_path.as_deref() {
+        let attached = task
+            .steps
+            .iter()
+            .filter_map(|step| step.session_id.as_deref())
+            .find_map(|session_id| {
+                store.worktree(session_id).ok().and_then(|checkout| {
+                    checkout.active.into_iter().find(|entry| entry.path == path)
+                })
+            });
+        let entry = match attached {
+            Some(entry) => entry,
+            None => {
+                worktrees::checkout_at(
                     Path::new(workspace),
-                    WorktreeRequest::default(),
-                    &generated,
-                    &cancel,
-                    |_| {},
+                    Path::new(path),
+                    task.branch.as_deref(),
                 )
                 .await?
-            };
-            let now = crate::store::now_ms();
-            store.create_session(&session_id, workspace, now)?;
-            let mut checkout = store.worktree(&session_id)?;
-            crate::chat::worktree::save_entry(
-                store,
-                &session_id,
-                &mut checkout,
-                entry.clone(),
-                true,
-            )?;
-            store.attach_task_session(
-                &claimed.id,
-                &session_id,
-                &entry.path,
-                entry.branch.as_deref(),
-                now,
-            )?;
-            Ok((session_id, entry.path, false))
+            }
+        };
+        worktrees::validate(&entry)
+            .await
+            .map_err(|error| format!("The task worktree is unavailable: {error}"))?;
+        return Ok((entry, false));
+    }
+
+    let id = state.next_id();
+    let generated = crate::chat::worktree::generated_name(state, &id);
+    let (_handle, cancel) = crate::tools::CancelHandle::new();
+    let entry = {
+        let _mutation = worktrees::MUTATION.lock().await;
+        worktrees::create(
+            Path::new(workspace),
+            WorktreeRequest::default(),
+            &generated,
+            &cancel,
+            |_| {},
+        )
+        .await?
+    };
+    store.attach_task_worktree(
+        &task.id,
+        &entry.path,
+        entry.branch.as_deref(),
+        crate::store::now_ms(),
+    )?;
+    Ok((entry, true))
+}
+
+/// Lazily create the hidden chat for one card, or reuse its existing chat.
+async fn ensure_card_session(
+    state: &SharedState,
+    workspace: &str,
+    task: &TaskView,
+    step: &TaskStepView,
+    entry: &Checkout,
+    created: bool,
+) -> Result<(String, String, bool), String> {
+    let store = state.chat.store();
+    if let Some(session_id) = step.session_id.as_deref() {
+        let checkout = store.worktree(session_id)?;
+        if checkout.archived {
+            return Err("This card's session is archived and cannot be continued.".into());
         }
+        if checkout.restoring {
+            return Err("This card's worktree has an incomplete restoration.".into());
+        }
+        let active = checkout
+            .active
+            .last()
+            .filter(|active| active.path == entry.path)
+            .ok_or_else(|| {
+                "This card's session is attached to a different worktree.".to_string()
+            })?;
+        worktrees::validate(active).await?;
+        return Ok((session_id.to_string(), entry.path.clone(), true));
+    }
+
+    let session_id = state.next_id();
+    store.create_task_card_session(&session_id, workspace, crate::store::now_ms())?;
+    let mut checkout = store.worktree(&session_id)?;
+    // A worktree created by an earlier attempt may not have a card session
+    // yet. The first session to attach it owns the `created` marker.
+    let created = created || !task.steps.iter().any(|step| step.session_id.is_some());
+    crate::chat::worktree::save_entry(store, &session_id, &mut checkout, entry.clone(), created)?;
+    store.set_step_session(&task.id, step.number, &session_id)?;
+    Ok((session_id, entry.path.clone(), false))
+}
+
+/// Fail the claimed card and settle the task without ever leaving it running.
+fn pause_failed_advance(
+    store: &crate::store::Store,
+    task_id: &str,
+    step: u64,
+    previous: TaskStatus,
+    error: &str,
+) {
+    let now = crate::store::now_ms();
+    let current = match store.task_by_id(task_id) {
+        Ok(Some(task)) if task.status == TaskStatus::Running => task,
+        _ => return,
+    };
+    if let Err(failure) = store.fail_task_step(task_id, step, Some(error), now) {
+        crate::shared::log::key(format_args!(
+            "[oaklet] could not fail task {task_id} step {step}: {failure}"
+        ));
+    }
+    let result = if current.worktree_path.is_some() {
+        store.settle_task(task_id, TaskStatus::Paused, Some(error), now)
+    } else {
+        store.restore_task(task_id, previous, Some(error), now)
+    };
+    if let Err(failure) = result {
+        crate::shared::log::key(format_args!(
+            "[oaklet] could not settle task {task_id} after a card failed to start: {failure}"
+        ));
     }
 }
 
@@ -907,26 +1030,49 @@ pub fn task_stop(
     if task.status != TaskStatus::Running {
         return Err("Only running tasks can be stopped.".into());
     }
-    let session_id = task
-        .session_id
-        .clone()
-        .ok_or_else(|| "This task has no execution chat yet.".to_string())?;
-    if !crate::chat::stop_session_now(state.inner(), window.label(), &session_id)
-        && let Err(error) = store.settle_task(
-            &task.id,
-            TaskStatus::Paused,
-            Some("Stopped."),
-            crate::store::now_ms(),
-        )
-    {
-        crate::shared::log::key(format_args!(
-            "[oaklet] could not settle stopped task {}: {error}",
-            task.id
-        ));
-    }
+    let task = stop_running_task(state.inner(), window.label(), task)?;
     emit_changed(&app, window.label(), &task_id);
+    Ok(task)
+}
+
+/// Stop whatever live card run a task owns, or settle it directly when idle.
+fn stop_running_task(state: &AppState, window: &str, task: TaskView) -> Result<TaskView, String> {
+    let store = state.chat.store();
+    let session_ids: Vec<String> = task
+        .steps
+        .iter()
+        .filter_map(|step| step.session_id.clone())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let stopped = session_ids
+        .iter()
+        .filter(|session_id| crate::chat::stop_session_now(state, window, session_id))
+        .count()
+        > 0;
+    if !stopped {
+        let now = crate::store::now_ms();
+        for step in task
+            .steps
+            .iter()
+            .filter(|step| step.status == TaskStepStatus::Running)
+        {
+            if let Err(error) = store.fail_task_step(&task.id, step.number, Some("Stopped."), now) {
+                crate::shared::log::key(format_args!(
+                    "[oaklet] could not fail stopped task {} step {}: {error}",
+                    task.id, step.number
+                ));
+            }
+        }
+        if let Err(error) = store.settle_task(&task.id, TaskStatus::Paused, Some("Stopped."), now) {
+            crate::shared::log::key(format_args!(
+                "[oaklet] could not settle stopped task {}: {error}",
+                task.id
+            ));
+        }
+    }
     store
-        .task_by_id(&task_id)?
+        .task_by_id(&task.id)?
         .ok_or_else(|| "This task no longer exists.".to_string())
 }
 
@@ -937,89 +1083,139 @@ fn first_unfinished(task: &TaskView) -> Option<u64> {
         .map(|step| step.number)
 }
 
-fn execution_prompt(task: &TaskView, resume: bool) -> String {
-    let mut prompt = String::from(
-        "用户把下面这个任务从已结束的讨论中推送到队列，并点击了执行。\n\
-         请在当前 worktree 中按给定顺序实施。\n\n\
-         对每一步：\n\
-         1. 开始前调用 task_step，status = \"started\"。\n\
-         2. 完成修改并运行该步骤的验证。\n\
-         3. 验证通过后调用 task_step，status = \"done\"；如果被阻塞，调用 task_step，status = \"failed\" 并写 note，然后停下来说明。\n\n\
-         task_step 的 done 会在任务 worktree 中自动 git add/commit 当前改动；\n\
-         不要自行执行 git commit，也不要把多个步骤的改动攒到最后一起提交。\n\
-         不要创建或切换到其他 worktree；所有改动都在当前任务 worktree 中完成。\n\
-         如果自动 commit 失败（例如 Git user.name/user.email 未配置），停下来说明原因，不要擅自修改 Git 身份。\n\n\
-         严格按 01、02、03… 的编号顺序执行，不要开始依赖尚未完成的步骤，不要跳过验证。\n\
-         如果计划本身有问题，或实施需要架构变更，停下来说明并等待用户；不要自行扩大范围。\n\n",
-    );
-    prompt.push_str(&format!(
-        "任务：{}\n目标：{}\n改动：{}\n",
+const MAX_BRIEF_CHARS: usize = 8_000;
+const MAX_SUMMARY_CHARS: usize = 400;
+
+/// The self-contained brief for one card: the plan, prior handoffs, and the
+/// current worktree state. It deliberately carries no earlier transcript.
+fn card_brief(
+    task: &TaskView,
+    current: &TaskStepView,
+    resume: bool,
+    worktree: &Checkout,
+) -> String {
+    let mut brief = render_card_brief(task, current, resume, worktree, MAX_SUMMARY_CHARS);
+    if brief.chars().count() > MAX_BRIEF_CHARS {
+        brief = render_card_brief(task, current, resume, worktree, 200);
+    }
+    if brief.chars().count() > MAX_BRIEF_CHARS {
+        brief = render_card_brief(task, current, resume, worktree, 80);
+    }
+    truncate_chars(&brief, MAX_BRIEF_CHARS)
+}
+
+fn render_card_brief(
+    task: &TaskView,
+    current: &TaskStepView,
+    resume: bool,
+    worktree: &Checkout,
+    summary_limit: usize,
+) -> String {
+    let mut brief = String::new();
+    brief.push_str("你正在执行一个队列任务中的一张卡。只做当前卡，不要提前做后面的卡，也不要重做已完成的卡。\n\n");
+    brief.push_str(&format!(
+        "任务：{}\n目标：{}\n改动：{}\n\n",
         task.title, task.objective, task.changes
     ));
-    if resume {
-        let completed = task
-            .steps
-            .iter()
-            .filter(|step| step.status == TaskStepStatus::Done)
-            .map(|step| format!("{:02} {}", step.number, step.title))
-            .collect::<Vec<_>>();
-        if !completed.is_empty() {
-            prompt.push_str(&format!("已完成：{}\n", completed.join("；")));
+    brief.push_str(&format!("计划（共 {} 张卡）：\n", task.steps.len()));
+    for step in &task.steps {
+        let marker = if step.number == current.number {
+            " [current]"
+        } else if step.status == TaskStepStatus::Done {
+            " [done]"
+        } else {
+            ""
+        };
+        brief.push_str(&format!("{:02}{marker} {}\n", step.number, step.title));
+        if step.status == TaskStepStatus::Done {
+            let summary = step
+                .summary
+                .as_deref()
+                .map(str::trim)
+                .filter(|summary| !summary.is_empty())
+                .map(|summary| truncate_chars(summary, summary_limit))
+                .unwrap_or_else(|| step.title.clone());
+            let commit = step
+                .commit_sha
+                .as_deref()
+                .map(|sha| format!(" (commit {})", short_sha(sha)))
+                .unwrap_or_default();
+            brief.push_str(&format!("    — {summary}{commit}\n"));
         }
-        match first_unfinished(task) {
-            Some(next) => prompt.push_str(&format!(
-                "从第 {next} 步继续。不要重做已完成步骤。只执行以下未完成步骤：\n"
-            )),
-            // A crash can land after the last step committed but before the
-            // run settled. Continue into a short verification turn instead of
-            // telling the model to resume from step 1.
-            None => prompt.push_str(
-                "所有步骤都已完成。请检查 worktree 的最终状态和未提交改动，\
-                 确认没有遗留工作后结束本轮。\n",
-            ),
-        }
-    } else {
-        prompt.push_str("步骤：\n");
     }
-    for step in task
-        .steps
-        .iter()
-        .filter(|step| !resume || step.status != TaskStepStatus::Done)
-    {
-        prompt.push_str(&format!(
-            "{:02}. {}\n    Outcome: {}\n",
-            step.number, step.title, step.outcome
-        ));
-        if !step.files.is_empty() {
-            prompt.push_str(&format!("    Files: {}\n", step.files.join(", ")));
-        }
-        if !step.depends_on.is_empty() {
-            let dependencies = step
+    brief.push_str(&format!(
+        "\n当前卡 {:02}：{}\n  Outcome: {}\n",
+        current.number, current.title, current.outcome
+    ));
+    if !current.files.is_empty() {
+        brief.push_str(&format!("  Files: {}\n", current.files.join(", ")));
+    }
+    if !current.depends_on.is_empty() {
+        brief.push_str(&format!(
+            "  Depends on: {}\n",
+            current
                 .depends_on
                 .iter()
                 .map(u64::to_string)
                 .collect::<Vec<_>>()
-                .join(", ");
-            prompt.push_str(&format!("    Depends on: {dependencies}\n"));
-        }
-        if let Some(note) = step.note.as_deref().filter(|note| !note.is_empty()) {
-            prompt.push_str(&format!("    Previous note: {note}\n"));
-        }
-        prompt.push_str(&format!("    Verification: {}\n", step.verification));
+                .join(", ")
+        ));
     }
-    if !task.risks.is_empty() {
-        prompt.push_str("\n风险：\n");
-        for risk in &task.risks {
-            prompt.push_str(&format!("- {risk}\n"));
-        }
+    brief.push_str(&format!("  Verification: {}\n", current.verification));
+    brief.push_str(&format!("  Attempt: {}\n", current.attempt.max(1)));
+    if let Some(note) = current.note.as_deref().filter(|note| !note.is_empty()) {
+        brief.push_str(&format!("  Previous note: {note}\n"));
     }
-    if !task.questions.is_empty() {
-        prompt.push_str("\n待确认问题：\n");
-        for question in &task.questions {
-            prompt.push_str(&format!("- {question}\n"));
-        }
+    if resume {
+        brief.push_str("  这是同一张卡的后续尝试；先检查已有改动，不要重做已完成的卡。\n");
     }
-    prompt
+
+    brief.push_str("\nWorktree：");
+    match task.branch.as_deref().or(worktree.branch.as_deref()) {
+        Some(branch) => brief.push_str(&format!("分支 {branch}")),
+        None => brief.push_str("分支未知"),
+    }
+    if let Some(base) = worktree.base_commit.as_deref() {
+        brief.push_str(&format!("，基点 {}", short_sha(base)));
+    }
+    brief.push('\n');
+
+    let path = Path::new(&worktree.path);
+    match crate::workspace::git::log_oneline(path, worktree.base_commit.as_deref(), 20) {
+        Ok(commits) if !commits.is_empty() => {
+            brief.push_str("最近提交：\n");
+            for commit in commits {
+                brief.push_str(&format!("  {commit}\n"));
+            }
+        }
+        Ok(_) => {}
+        Err(error) => brief.push_str(&format!("最近提交：无法读取（{error}）\n")),
+    }
+    match crate::workspace::git::status_porcelain(path) {
+        Ok(status) if status.is_empty() => brief.push_str("工作区状态：clean\n"),
+        Ok(status) => {
+            brief.push_str("工作区状态：\n");
+            for line in status.lines().take(30) {
+                brief.push_str(&format!("  {line}\n"));
+            }
+        }
+        Err(error) => brief.push_str(&format!("工作区状态：无法读取（{error}）\n")),
+    }
+
+    brief.push_str(
+        "\n规则：\n\
+         - 只做当前卡；不要开始后面的卡，也不要改已完成的卡。\n\
+         - 开始前调用 task_step(started)；验证通过后调用 task_step(done)。\n\
+         - done 会自动 add/commit 当前 worktree；不要自行执行 git commit。\n\
+         - done 后立即结束本轮，不要继续工作；下一张卡会自动开始。\n\
+         - 不要创建或切换 worktree，所有改动都在当前 worktree 中完成。\n\
+         - 如果需要架构变更或计划本身有问题，调用 task_step(failed, note) 并停下来说明。\n",
+    );
+    brief
+}
+
+fn short_sha(sha: &str) -> String {
+    sha.chars().take(7).collect()
 }
 
 /// Tell one window that a task row or its step board changed.
@@ -1526,75 +1722,151 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
+    fn head_sha(root: &Path) -> String {
+        let output = std::process::Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    fn two_card_plan() -> PlanDetails {
+        PlanDetails {
+            objective: "Ship it".into(),
+            changes: "Add the queue".into(),
+            steps: vec![
+                PlanStep {
+                    title: "First".into(),
+                    outcome: "First works".into(),
+                    files: vec!["src/first.rs".into()],
+                    components: Vec::new(),
+                    depends_on: Vec::new(),
+                    verification: "cargo test".into(),
+                },
+                PlanStep {
+                    title: "Second".into(),
+                    outcome: "Second works".into(),
+                    files: vec!["src/second.rs".into()],
+                    components: Vec::new(),
+                    depends_on: vec![1],
+                    verification: "pnpm test".into(),
+                },
+            ],
+            risks: Vec::new(),
+            questions: Vec::new(),
+        }
+    }
+
     #[test]
-    fn execution_prompt_lists_steps_and_resumes_only_unfinished_ones() {
+    fn card_brief_describes_only_the_current_card_and_prior_handoffs() {
+        let root = temp_root("task-card-brief");
+        initialized_repository(&root);
+        let base = head_sha(&root);
         let store = crate::store::Store::in_memory().unwrap();
         let task = store
             .create_task(NewTask {
                 id: "t1".into(),
-                workspace: "/tmp/queue".into(),
+                workspace: root.to_string_lossy().into_owned(),
                 source_session_id: None,
                 title: "Ship the queue".into(),
-                plan: PlanDetails {
-                    objective: "Ship it".into(),
-                    changes: "Add the queue".into(),
-                    steps: vec![
-                        PlanStep {
-                            title: "First".into(),
-                            outcome: "First works".into(),
-                            files: vec!["src/first.rs".into()],
-                            components: Vec::new(),
-                            depends_on: Vec::new(),
-                            verification: "cargo test".into(),
-                        },
-                        PlanStep {
-                            title: "Second".into(),
-                            outcome: "Second works".into(),
-                            files: Vec::new(),
-                            components: Vec::new(),
-                            depends_on: vec![1],
-                            verification: "pnpm test".into(),
-                        },
-                    ],
-                    risks: vec!["Keep it small".into()],
-                    questions: vec!["Read-only?".into()],
-                },
+                plan: two_card_plan(),
                 priority: TaskPriority::Normal,
                 created_at: 1,
             })
             .unwrap();
-
-        let prompt = execution_prompt(&task, false);
-        assert!(prompt.contains("01. First"));
-        assert!(prompt.contains("Verification: cargo test"));
-        assert!(prompt.contains("Depends on: 1"));
-        assert!(prompt.contains("风险：\n- Keep it small"));
-        assert!(prompt.contains("待确认问题：\n- Read-only?"));
-        assert!(!prompt.contains("已完成"));
-
-        store.claim_task("/tmp/queue", &task.id, 2).unwrap();
         store
-            .finish_task_step(&task.id, 1, None, None, "", 3)
+            .claim_task(&root.to_string_lossy(), &task.id, 2)
             .unwrap();
-        let resumed = store.task_by_id(&task.id).unwrap().unwrap();
-        let prompt = execution_prompt(&resumed, true);
-        assert!(prompt.contains("已完成：01 First"));
-        assert!(prompt.contains("从第 2 步继续"));
-        assert!(!prompt.contains("01. First\n"));
-        assert!(prompt.contains("02. Second"));
-
+        store.claim_step(&task.id, 1, 3).unwrap();
         store
-            .finish_task_step(&task.id, 2, None, None, "", 4)
+            .finish_task_step(
+                &task.id,
+                1,
+                Some("abcdef0123456789"),
+                None,
+                "The first card changed the store.",
+                4,
+            )
             .unwrap();
-        let completed = store.task_by_id(&task.id).unwrap().unwrap();
-        let prompt = execution_prompt(&completed, true);
-        assert!(prompt.contains("所有步骤都已完成"), "{prompt}");
-        assert!(!prompt.contains("从第"), "{prompt}");
-        assert!(!prompt.contains("02. Second"), "{prompt}");
+        store.claim_step(&task.id, 2, 5).unwrap();
+        store
+            .fail_task_step(&task.id, 2, Some("Compiler failed"), 6)
+            .unwrap();
+        store.claim_step(&task.id, 2, 7).unwrap();
+        store
+            .fail_task_step(&task.id, 2, Some("Compiler failed again"), 8)
+            .unwrap();
+        let task = store.task_by_id(&task.id).unwrap().unwrap();
+        let checkout = Checkout {
+            path: root.to_string_lossy().into_owned(),
+            source: root.to_string_lossy().into_owned(),
+            common_dir: root.join(".git").to_string_lossy().into_owned(),
+            branch: Some("main".into()),
+            base_commit: Some(base),
+        };
+        let brief = card_brief(&task, &task.steps[1], true, &checkout);
+
+        assert!(brief.contains("02 [current] Second"), "{brief}");
+        assert!(brief.contains("Outcome: Second works"), "{brief}");
+        assert!(brief.contains("Files: src/second.rs"), "{brief}");
+        assert!(brief.contains("Depends on: 1"), "{brief}");
+        assert!(brief.contains("Verification: pnpm test"), "{brief}");
+        assert!(
+            brief.contains("The first card changed the store."),
+            "{brief}"
+        );
+        assert!(brief.contains("(commit abcdef0)"), "{brief}");
+        assert!(brief.contains("Attempt: 2"), "{brief}");
+        assert!(
+            brief.contains("Previous note: Compiler failed again"),
+            "{brief}"
+        );
+        assert!(!brief.contains("Outcome: First works"), "{brief}");
+        assert!(brief.contains("不要自行执行 git commit"), "{brief}");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn card_brief_falls_back_to_the_title_for_a_done_card_without_a_summary() {
+        let root = temp_root("task-card-brief-legacy");
+        initialized_repository(&root);
+        let store = crate::store::Store::in_memory().unwrap();
+        let task = store
+            .create_task(NewTask {
+                id: "t1".into(),
+                workspace: root.to_string_lossy().into_owned(),
+                source_session_id: None,
+                title: "Ship the queue".into(),
+                plan: two_card_plan(),
+                priority: TaskPriority::Normal,
+                created_at: 1,
+            })
+            .unwrap();
+        store
+            .claim_task(&root.to_string_lossy(), &task.id, 2)
+            .unwrap();
+        store.claim_step(&task.id, 1, 3).unwrap();
+        store
+            .finish_task_step(&task.id, 1, Some("abcdef0123456789"), None, "", 4)
+            .unwrap();
+        let task = store.task_by_id(&task.id).unwrap().unwrap();
+        let checkout = Checkout {
+            path: root.to_string_lossy().into_owned(),
+            source: root.to_string_lossy().into_owned(),
+            common_dir: root.join(".git").to_string_lossy().into_owned(),
+            branch: Some("main".into()),
+            base_commit: None,
+        };
+        let brief = card_brief(&task, &task.steps[1], false, &checkout);
+        assert!(brief.contains("01 [done] First"), "{brief}");
+        assert!(brief.contains("— First (commit abcdef0)"), "{brief}");
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[tokio::test]
-    async fn execution_reuses_the_worktree_and_chat_after_a_pause() {
+    async fn execution_reuses_the_worktree_and_card_session_after_a_pause() {
         let (state, store, state_root) = crate::chat::test_support::state(AppConfig::default());
         let workspace = temp_root("task-execution-reuse");
         initialized_repository(&workspace);
@@ -1605,35 +1877,39 @@ mod tests {
                 workspace: workspace_string.clone(),
                 source_session_id: None,
                 title: "Ship the queue".into(),
-                plan: PlanDetails {
-                    objective: "Ship it".into(),
-                    changes: "Add the queue".into(),
-                    steps: vec![PlanStep {
-                        title: "First".into(),
-                        outcome: "First works".into(),
-                        files: Vec::new(),
-                        components: Vec::new(),
-                        depends_on: Vec::new(),
-                        verification: "cargo test".into(),
-                    }],
-                    risks: Vec::new(),
-                    questions: Vec::new(),
-                },
+                plan: two_card_plan(),
                 priority: TaskPriority::Normal,
                 created_at: 1,
             })
             .unwrap();
         store.claim_task(&workspace_string, &task.id, 10).unwrap();
         let claimed = store.task_by_id(&task.id).unwrap().unwrap();
-
-        let (session_id, path, resume) =
-            execution_target(&state, &workspace_string, &claimed, TaskStatus::Ready)
-                .await
-                .unwrap();
+        assert_eq!(
+            store.claim_step(&task.id, 1, 11).unwrap(),
+            crate::store::StepClaim::Started(1)
+        );
+        let (entry, created) = ensure_task_worktree(&state, &workspace_string, &claimed)
+            .await
+            .unwrap();
+        assert!(created);
+        let claimed = store.task_by_id(&task.id).unwrap().unwrap();
+        let (session_id, path, resume) = ensure_card_session(
+            &state,
+            &workspace_string,
+            &claimed,
+            &claimed.steps[0],
+            &entry,
+            created,
+        )
+        .await
+        .unwrap();
         assert!(!resume);
         assert!(Path::new(&path).is_dir(), "the task worktree was created");
         let attached = store.task_by_id(&task.id).unwrap().unwrap();
-        assert_eq!(attached.session_id.as_deref(), Some(session_id.as_str()));
+        assert_eq!(
+            attached.steps[0].session_id.as_deref(),
+            Some(session_id.as_str())
+        );
         assert_eq!(attached.worktree_path.as_deref(), Some(path.as_str()));
         assert!(attached.branch.is_some());
         let checkout = store.worktree(&session_id).unwrap();
@@ -1644,16 +1920,35 @@ mod tests {
         assert_eq!(checkout.created.len(), 1);
 
         store
+            .fail_task_step(&task.id, 1, Some("Tests failed"), 15)
+            .unwrap();
+        store
             .settle_task(&task.id, TaskStatus::Paused, Some("Stopped."), 20)
             .unwrap();
-        let claimed = store.claim_task(&workspace_string, &task.id, 30).unwrap();
-        let (resumed_session, resumed_path, resume) =
-            execution_target(&state, &workspace_string, &claimed, TaskStatus::Paused)
-                .await
-                .unwrap();
+        store.claim_task(&workspace_string, &task.id, 30).unwrap();
+        assert_eq!(
+            store.claim_step(&task.id, 1, 31).unwrap(),
+            crate::store::StepClaim::Started(2)
+        );
+        let claimed = store.task_by_id(&task.id).unwrap().unwrap();
+        let (entry, created) = ensure_task_worktree(&state, &workspace_string, &claimed)
+            .await
+            .unwrap();
+        assert!(!created);
+        let (resumed_session, resumed_path, resume) = ensure_card_session(
+            &state,
+            &workspace_string,
+            &claimed,
+            &claimed.steps[0],
+            &entry,
+            created,
+        )
+        .await
+        .unwrap();
         assert!(resume);
         assert_eq!(resumed_session, session_id);
         assert_eq!(resumed_path, path);
+        assert_eq!(claimed.steps[0].attempt, 2);
         let checkout = store.worktree(&session_id).unwrap();
         assert_eq!(checkout.created.len(), 1, "no second worktree was created");
         assert_eq!(checkout.active.len(), 1);
@@ -1662,5 +1957,111 @@ mod tests {
         drop(state);
         std::fs::remove_dir_all(workspace).ok();
         std::fs::remove_dir_all(state_root).ok();
+    }
+
+    #[tokio::test]
+    async fn two_cards_share_the_worktree_but_get_different_sessions() {
+        let (state, store, state_root) = crate::chat::test_support::state(AppConfig::default());
+        let workspace = temp_root("task-two-cards");
+        initialized_repository(&workspace);
+        let workspace_string = workspace.to_string_lossy().into_owned();
+        let task = store
+            .create_task(NewTask {
+                id: "t1".into(),
+                workspace: workspace_string.clone(),
+                source_session_id: None,
+                title: "Ship the queue".into(),
+                plan: two_card_plan(),
+                priority: TaskPriority::Normal,
+                created_at: 1,
+            })
+            .unwrap();
+        store.claim_task(&workspace_string, &task.id, 10).unwrap();
+        store.claim_step(&task.id, 1, 11).unwrap();
+        let task_view = store.task_by_id(&task.id).unwrap().unwrap();
+        let (first_entry, created) = ensure_task_worktree(&state, &workspace_string, &task_view)
+            .await
+            .unwrap();
+        let task_view = store.task_by_id(&task.id).unwrap().unwrap();
+        let (first_session, first_path, _) = ensure_card_session(
+            &state,
+            &workspace_string,
+            &task_view,
+            &task_view.steps[0],
+            &first_entry,
+            created,
+        )
+        .await
+        .unwrap();
+        store
+            .finish_task_step(&task.id, 1, None, None, "first done", 12)
+            .unwrap();
+
+        store.claim_step(&task.id, 2, 13).unwrap();
+        let task_view = store.task_by_id(&task.id).unwrap().unwrap();
+        assert_eq!(task_view.current_step, Some(2));
+        let (second_entry, created) = ensure_task_worktree(&state, &workspace_string, &task_view)
+            .await
+            .unwrap();
+        let task_view = store.task_by_id(&task.id).unwrap().unwrap();
+        let (second_session, second_path, _) = ensure_card_session(
+            &state,
+            &workspace_string,
+            &task_view,
+            &task_view.steps[1],
+            &second_entry,
+            created,
+        )
+        .await
+        .unwrap();
+        assert_eq!(first_path, second_path);
+        assert_ne!(first_session, second_session);
+        assert!(!created, "the second card must not create a worktree");
+        let second_checkout = store.worktree(&second_session).unwrap();
+        assert!(second_checkout.created.is_empty());
+        assert_eq!(second_checkout.active.len(), 1);
+
+        drop(store);
+        drop(state);
+        std::fs::remove_dir_all(workspace).ok();
+        std::fs::remove_dir_all(state_root).ok();
+    }
+
+    #[test]
+    fn stopping_an_idle_task_settles_it_without_a_live_run() {
+        let (state, store, root) = crate::chat::test_support::state(AppConfig::default());
+        let workspace = root.to_string_lossy().into_owned();
+        let task = store
+            .create_task(NewTask {
+                id: "t1".into(),
+                workspace: workspace.clone(),
+                source_session_id: None,
+                title: "Ship the queue".into(),
+                plan: two_card_plan(),
+                priority: TaskPriority::Normal,
+                created_at: 1,
+            })
+            .unwrap();
+        store.claim_task(&workspace, &task.id, 2).unwrap();
+        store.claim_step(&task.id, 1, 3).unwrap();
+        store
+            .finish_task_step(&task.id, 1, None, None, "first done", 4)
+            .unwrap();
+        store.claim_step(&task.id, 2, 5).unwrap();
+        store
+            .attach_task_worktree(&task.id, &workspace, Some("oaklet-task"), 6)
+            .unwrap();
+        let running = store.task_by_id(&task.id).unwrap().unwrap();
+
+        let stopped = stop_running_task(state.as_ref(), "main", running).unwrap();
+        assert_eq!(stopped.status, TaskStatus::Paused);
+        assert_eq!(stopped.error.as_deref(), Some("Stopped."));
+        assert_eq!(stopped.steps[0].status, TaskStepStatus::Done);
+        assert_eq!(stopped.steps[1].status, TaskStepStatus::Failed);
+        assert_eq!(stopped.steps[1].note.as_deref(), Some("Stopped."));
+
+        drop(store);
+        drop(state);
+        std::fs::remove_dir_all(root).ok();
     }
 }
