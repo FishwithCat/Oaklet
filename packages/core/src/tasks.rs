@@ -71,7 +71,7 @@ steps (array of objects with title, outcome, and verification strings, files and
 risks (array of strings), questions (array of strings)
 
 Rules:
-- Provide 1 to 20 steps in execution order.
+- Choose the number of steps based on the work discussed and list them in execution order.
 - Make each step small enough for one focused change and independently verifiable.
 - Use zero-based step indices in dependsOn. Reference only earlier steps and use [] when there are no dependencies.
 - Use workspace-relative paths in files.
@@ -1310,32 +1310,6 @@ fn render_card_brief(
         "Task: {}\nObjective: {}\nChanges: {}\n\n",
         task.title, task.objective, task.changes
     ));
-    brief.push_str(&format!("Plan ({} cards):\n", task.steps.len()));
-    for step in &task.steps {
-        let marker = if step.number == current.number {
-            " [current]"
-        } else if step.status == TaskStepStatus::Done {
-            " [done]"
-        } else {
-            ""
-        };
-        brief.push_str(&format!("{:02}{marker} {}\n", step.number, step.title));
-        if step.status == TaskStepStatus::Done {
-            let summary = step
-                .summary
-                .as_deref()
-                .map(str::trim)
-                .filter(|summary| !summary.is_empty())
-                .map(|summary| truncate_chars(summary, summary_limit))
-                .unwrap_or_else(|| step.title.clone());
-            let commit = step
-                .commit_sha
-                .as_deref()
-                .map(|sha| format!(" (commit {})", short_sha(sha)))
-                .unwrap_or_default();
-            brief.push_str(&format!("    — {summary}{commit}\n"));
-        }
-    }
     brief.push_str(&format!(
         "\nCurrent card {:02}: {}\n  Outcome: {}\n",
         current.number, current.title, current.outcome
@@ -1408,6 +1382,32 @@ fn render_card_brief(
          - Make all changes in the current worktree. Do not create or switch worktrees.\n\
          - If the card requires an architecture change or the plan has a problem, call task_step(failed, note), stop, and explain the blocker.\n",
     );
+    brief.push_str(&format!("\nPlan ({} cards):\n", task.steps.len()));
+    for step in &task.steps {
+        let marker = if step.number == current.number {
+            " [current]"
+        } else if step.status == TaskStepStatus::Done {
+            " [done]"
+        } else {
+            ""
+        };
+        brief.push_str(&format!("{:02}{marker} {}\n", step.number, step.title));
+        if step.status == TaskStepStatus::Done {
+            let summary = step
+                .summary
+                .as_deref()
+                .map(str::trim)
+                .filter(|summary| !summary.is_empty())
+                .map(|summary| truncate_chars(summary, summary_limit))
+                .unwrap_or_else(|| step.title.clone());
+            let commit = step
+                .commit_sha
+                .as_deref()
+                .map(|sha| format!(" (commit {})", short_sha(sha)))
+                .unwrap_or_default();
+            brief.push_str(&format!("    — {summary}{commit}\n"));
+        }
+    }
     brief
 }
 
@@ -1773,7 +1773,19 @@ mod tests {
 
     #[tokio::test]
     async fn push_creates_a_ready_task_without_a_worktree() {
-        let response = planner_response(&plan_body());
+        let mut plan: Value = serde_json::from_str(&plan_body()).unwrap();
+        plan["steps"]
+            .as_array_mut()
+            .unwrap()
+            .extend((3..=21).map(|number| {
+                json!({
+                    "title": format!("Add queue view {number}"),
+                    "outcome": "The view renders.",
+                    "dependsOn": [number - 2],
+                    "verification": "pnpm test"
+                })
+            }));
+        let response = planner_response(&plan.to_string());
         let (base_url, seen, handle) = server(&response);
         let (state, store, root) = crate::chat::test_support::state(config(base_url));
         let workspace = root.to_string_lossy().into_owned();
@@ -1790,7 +1802,8 @@ mod tests {
         assert_eq!(task.status, crate::store::TaskStatus::Ready);
         assert_eq!(task.title, "Implement the Queue view");
         assert_eq!(task.source_session_id.as_deref(), Some("s"));
-        assert_eq!(task.steps.len(), 2);
+        assert_eq!(task.steps.len(), 21);
+        assert_eq!(task.steps[20].depends_on, vec![20]);
         assert_eq!(task.steps[0].status, crate::store::TaskStepStatus::Pending);
         assert!(store.worktree("s").unwrap().active.is_empty());
         assert_eq!(
@@ -2043,6 +2056,20 @@ mod tests {
         assert!(!brief.contains("Outcome: First works"), "{brief}");
         assert!(brief.contains("commit_subject=..."), "{brief}");
         assert!(brief.contains("Do not run git commit yourself"), "{brief}");
+
+        let mut task = task;
+        let template = task.steps[1].clone();
+        let title = "An implementation step ".repeat(12);
+        task.steps.extend((3..=40).map(|number| TaskStepView {
+            number,
+            title: format!("{title}{number}"),
+            ..template.clone()
+        }));
+        let brief = card_brief(&task, &task.steps[1], true, &checkout);
+        assert!(brief.ends_with('…'));
+        assert!(brief.contains("Verification: pnpm test"));
+        assert!(brief.contains("commit_subject=..."));
+        assert!(brief.contains("The first card changed the store."));
         std::fs::remove_dir_all(root).ok();
     }
 

@@ -22,9 +22,8 @@ pub struct PresentPlan;
 
 /// Parse and validate the JSON object a planning model returns.
 ///
-/// Queue decomposition reuses the same limits as `present_plan` so a pushed
-/// plan can never contain step shapes the chat planner would reject. The
-/// planner reports `dependsOn` zero-based; `PlanDetails` stores one-based.
+/// Queue decomposition shares field and dependency validation with `present_plan`.
+/// The planner reports `dependsOn` zero-based; `PlanDetails` stores one-based.
 pub(crate) fn details_from_json(value: Value) -> Result<PlanDetails, String> {
     let args: Args =
         serde_json::from_value(value).map_err(|error| format!("Invalid plan JSON: {error}"))?;
@@ -200,6 +199,13 @@ impl Tool for PresentPlan {
     ) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
         Box::pin(async move {
             let args: Args = parse_args(args)?;
+            if let OneOrMany::Many(steps) = &args.steps
+                && steps.len() > MAX_STEPS
+            {
+                return Err(ToolError::InvalidArguments(format!(
+                    "A plan can have at most {MAX_STEPS} implementation steps."
+                )));
+            }
             let details = normalize(args, false)?;
             ctx.record_plan_details(&details);
             Ok(ToolOutput::text(
@@ -224,11 +230,6 @@ fn normalize(args: Args, zero_based: bool) -> Result<PlanDetails, ToolError> {
         return Err(ToolError::InvalidArguments(
             "A plan needs at least one implementation step.".into(),
         ));
-    }
-    if steps.len() > MAX_STEPS {
-        return Err(ToolError::InvalidArguments(format!(
-            "A plan can have at most {MAX_STEPS} implementation steps."
-        )));
     }
     let count = steps.len();
     let mut normalized = Vec::with_capacity(count);
