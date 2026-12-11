@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   BulbRegular,
   Delete2Regular,
@@ -11,7 +11,9 @@ import {
 import { confirm } from "@tauri-apps/plugin-dialog";
 import {
   TASK_FILTERS,
+  currentStepNumber,
   filterTasks,
+  followedStepNumber,
   initialStepNumber,
   priorityLabel,
   relativeTime,
@@ -325,6 +327,22 @@ function TaskDetail({
   const [selectedStep, setSelectedStep] = useState<number | null>(() =>
     initialStepNumber(task),
   );
+  const followCurrent = useRef(true);
+  const current = currentStepNumber(task);
+
+  // Auto-advance moves the current card without any queue action, so follow it
+  // until the user opens another card.
+  useEffect(() => {
+    setSelectedStep((selected) =>
+      followedStepNumber(task, selected, followCurrent.current),
+    );
+  }, [task]);
+
+  function selectStep(number: number) {
+    followCurrent.current = number === current;
+    setSelectedStep(number);
+  }
+
   const actions = taskActions(task);
   const progress = taskProgress(task);
   const percent = progress.total === 0 ? 0 : Math.round((progress.done / progress.total) * 100);
@@ -458,7 +476,7 @@ function TaskDetail({
         <StepBoard
           task={task}
           selected={selectedCard?.number ?? null}
-          onSelect={setSelectedStep}
+          onSelect={selectStep}
         />
         {selectedCard && (
           <TaskCard

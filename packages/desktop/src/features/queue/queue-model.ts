@@ -6,7 +6,7 @@ export type TaskPriority = "low" | "normal" | "high" | "urgent";
 export type TaskFilter = "all" | TaskStatus;
 export type TaskSort = "priority" | "newest";
 export type StepColumn = "pending" | "running" | "blocked" | "done";
-export type TaskAction = "execute" | "continue" | "stop" | "open" | "remove";
+export type TaskAction = "execute" | "continue" | "stop" | "remove";
 
 export type TaskStepView = {
   number: number;
@@ -87,13 +87,29 @@ export function currentStepNumber(task: TaskView): number | null {
   return task.steps.find((step) => step.status === "pending")?.number ?? null;
 }
 
-/** The card a task opens with; later refresh behavior is C6's follow logic. */
+/** The card a task opens with; refreshes use `followedStepNumber`. */
 export function initialStepNumber(task: TaskView): number | null {
   return (
     currentStepNumber(task) ??
     task.steps.find((step) => step.status !== "done")?.number ??
     null
   );
+}
+
+/**
+ * The card the detail pane shows after a task refresh.
+ *
+ * A running task follows its current card. Once the user picks a different
+ * card the selection stays put until they return to the current card, so a
+ * refresh never pulls them out of a record they are reading.
+ */
+export function followedStepNumber(
+  task: TaskView,
+  selected: number | null,
+  following: boolean,
+): number | null {
+  if (!following) return selected;
+  return currentStepNumber(task) ?? selected;
 }
 
 export function stepColumn(step: TaskStepView, current = false): StepColumn {
@@ -148,11 +164,11 @@ export function taskActions(task: TaskView): TaskAction[] {
     case "ready":
       return ["execute", "remove"];
     case "running":
-      return ["stop", "open"];
+      return ["stop"];
     case "paused":
-      return ["continue", "open"];
+      return ["continue"];
     case "done":
-      return ["open"];
+      return [];
   }
 }
 

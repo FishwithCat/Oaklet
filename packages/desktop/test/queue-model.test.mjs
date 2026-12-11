@@ -5,6 +5,7 @@ import {
   boardColumns,
   currentStepNumber,
   filterTasks,
+  followedStepNumber,
   initialStepNumber,
   priorityLabel,
   relativeTime,
@@ -146,6 +147,24 @@ test("initialStepNumber prefers the current card, then the first unfinished card
   );
 });
 
+test("followedStepNumber tracks the running card until the user picks another", () => {
+  const running = makeTask({
+    status: "running",
+    currentStep: 2,
+    steps: [makeStep(1, "done"), makeStep(2, "running")],
+  });
+  assert.equal(followedStepNumber(running, 1, true), 2);
+  assert.equal(followedStepNumber(running, 1, false), 1);
+  assert.equal(followedStepNumber(running, null, true), 2);
+
+  const paused = makeTask({
+    status: "paused",
+    steps: [makeStep(1, "done"), makeStep(2, "failed")],
+  });
+  assert.equal(followedStepNumber(paused, 2, true), 2);
+  assert.equal(followedStepNumber(paused, 1, false), 1);
+});
+
 test("boardColumns keeps the fixed order and sorts each column by step number", () => {
   const task = makeTask({
     steps: [
@@ -202,9 +221,9 @@ test("taskProgress counts only completed steps", () => {
 
 test("taskActions follows the task status", () => {
   assert.deepEqual(taskActions(makeTask({ status: "ready" })), ["execute", "remove"]);
-  assert.deepEqual(taskActions(makeTask({ status: "running" })), ["stop", "open"]);
-  assert.deepEqual(taskActions(makeTask({ status: "paused" })), ["continue", "open"]);
-  assert.deepEqual(taskActions(makeTask({ status: "done" })), ["open"]);
+  assert.deepEqual(taskActions(makeTask({ status: "running" })), ["stop"]);
+  assert.deepEqual(taskActions(makeTask({ status: "paused" })), ["continue"]);
+  assert.deepEqual(taskActions(makeTask({ status: "done" })), []);
 });
 
 test("sortTasks prioritizes running work then urgency, and newest by update time", () => {
