@@ -7,11 +7,9 @@ import {
   filterTasks,
   followedStepNumber,
   initialStepNumber,
-  priorityLabel,
   relativeTime,
   removeTaskMessage,
   shortSha,
-  sortTasks,
   stepColumn,
   stepFileLabel,
   stepStatusLabel,
@@ -45,7 +43,6 @@ function makeTask(overrides = {}) {
     id: "t1",
     title: "Implement the queue",
     status: "ready",
-    priority: "normal",
     objective: "Add the queue view.",
     changes: "Add pages and tests.",
     steps: [makeStep(1), makeStep(2)],
@@ -237,24 +234,6 @@ test("removeTaskMessage names the branch and the remote branches it keeps", () =
   assert.doesNotMatch(removeTaskMessage(makeTask({ status: "paused" })), /local branch/);
 });
 
-test("sortTasks prioritizes running work then urgency, and newest by update time", () => {
-  const tasks = [
-    makeTask({ id: "low", status: "ready", priority: "low", updatedAt: 50 }),
-    makeTask({ id: "urgent", status: "done", priority: "urgent", updatedAt: 10 }),
-    makeTask({ id: "running", status: "running", priority: "normal", updatedAt: 1 }),
-    makeTask({ id: "high", status: "paused", priority: "high", updatedAt: 20 }),
-    makeTask({ id: "normal", status: "ready", priority: "normal", updatedAt: 30 }),
-  ];
-  const original = tasks.map(({ id }) => id);
-  assert.deepEqual(sortTasks(tasks, "priority").map(({ id }) => id), [
-    "running", "urgent", "high", "normal", "low",
-  ]);
-  assert.deepEqual(sortTasks(tasks, "newest").map(({ id }) => id), [
-    "low", "normal", "high", "urgent", "running",
-  ]);
-  assert.deepEqual(tasks.map(({ id }) => id), original);
-});
-
 test("filterTasks and taskCounts keep an all bucket", () => {
   const tasks = [
     makeTask({ id: "a", status: "ready" }),
@@ -272,8 +251,6 @@ test("filterTasks and taskCounts keep an all bucket", () => {
 });
 
 test("labels distinguish a failed step from a paused task", () => {
-  assert.equal(priorityLabel("urgent"), "Urgent");
-  assert.equal(priorityLabel("normal"), "Normal");
   assert.equal(taskStatusLabel("paused"), "Paused");
   assert.equal(stepStatusLabel(makeStep(1, "failed")), "Blocked");
   assert.equal(stepStatusLabel(makeStep(1, "running")), "Running");

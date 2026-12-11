@@ -3,9 +3,7 @@ use crate::AppConfig;
 use crate::agent::Usage;
 use crate::chat::{RunHandle, SendMode, test_support::state};
 use crate::compaction::test_support::user;
-use crate::store::{
-    NewTask, NewUserTurn, PlanDetails, PlanStep, TaskPriority, TaskStatus, TaskStepStatus,
-};
+use crate::store::{NewTask, NewUserTurn, PlanDetails, PlanStep, TaskStatus, TaskStepStatus};
 use crate::tools::CancelHandle;
 use crate::tools::{ArchitectureImpact, Assessment, Intent, ProcessOutcome};
 
@@ -49,7 +47,6 @@ fn queued_task(
             source_session_id: None,
             title: "Ship the queue".into(),
             plan,
-            priority: TaskPriority::Normal,
             created_at: 1,
         })
         .unwrap();

@@ -91,7 +91,8 @@ queue task instead of implementing it in the same chat:
    chat. If Oaklet closes before a task finishes, the next launch marks it
    paused instead of leaving it running.
 
-Queue tasks are per project, and only one task runs at a time in a workspace.
+Queue tasks are listed newest first by creation time. Only one task runs at a
+time in each project workspace.
 An existing Plan in the chat is used as the basis for the breakdown. Completed
 tasks stay in the queue with their branch and worktree; Oaklet does not merge,
 push, or open a pull request. Only tasks that have not started can be removed.

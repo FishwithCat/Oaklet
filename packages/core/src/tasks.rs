@@ -18,8 +18,8 @@ use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use crate::app::config::AppConfig;
 use crate::app::windows::workspace_for_window;
 use crate::store::{
-    NewTask, NewUserTurn, PlanDetails, PlanRecord, PlanStep, SessionKind, Store, TaskPriority,
-    TaskStatus, TaskStepStatus, TaskStepView, TaskView,
+    NewTask, NewUserTurn, PlanDetails, PlanRecord, PlanStep, SessionKind, Store, TaskStatus,
+    TaskStepStatus, TaskStepView, TaskView,
 };
 use crate::tools::{Cancel, Workspace, cap};
 use crate::workspace::worktrees::{self, Checkout, WorktreeRequest};
@@ -601,7 +601,6 @@ async fn finish_push(state: &AppState, prepared: PreparedPush) -> Result<TaskVie
         source_session_id: Some(prepared.source_session_id),
         title: task_title(&details, &prepared.source_title),
         plan: details,
-        priority: TaskPriority::Normal,
         created_at,
     })
 }
@@ -725,26 +724,6 @@ pub fn task_list(
 ) -> Result<Vec<TaskView>, String> {
     let workspace = workspace_for_window(&state, window.label())?;
     state.chat.store().list_tasks(&workspace.to_string_lossy())
-}
-
-/// Reorder the queue without changing the plan or its step order.
-#[tauri::command]
-pub fn task_set_priority(
-    app: AppHandle,
-    window: WebviewWindow,
-    state: State<'_, SharedState>,
-    task_id: String,
-    priority: TaskPriority,
-) -> Result<TaskView, String> {
-    let workspace = workspace_for_window(&state, window.label())?;
-    let task = state.chat.store().set_task_priority(
-        &workspace.to_string_lossy(),
-        &task_id,
-        priority,
-        crate::store::now_ms(),
-    )?;
-    emit_changed(&app, window.label(), &task.id);
-    Ok(task)
 }
 
 /// Remove an idle task together with its worktree, local branch, and cards.
@@ -1946,7 +1925,6 @@ mod tests {
                 source_session_id: None,
                 title: "Ship the queue".into(),
                 plan: two_card_plan(),
-                priority: TaskPriority::Normal,
                 created_at: 1,
             })
             .unwrap();
@@ -2014,7 +1992,6 @@ mod tests {
                 source_session_id: None,
                 title: "Ship the queue".into(),
                 plan: two_card_plan(),
-                priority: TaskPriority::Normal,
                 created_at: 1,
             })
             .unwrap();
@@ -2055,7 +2032,6 @@ mod tests {
                 source_session_id: None,
                 title: "Ship the queue".into(),
                 plan: two_card_plan(),
-                priority: TaskPriority::Normal,
                 created_at: 4,
             })
             .unwrap();
@@ -2110,7 +2086,6 @@ mod tests {
                 source_session_id: None,
                 title: "Ship the queue".into(),
                 plan: two_card_plan(),
-                priority: TaskPriority::Normal,
                 created_at: 1,
             })
             .unwrap();
@@ -2153,7 +2128,6 @@ mod tests {
                 source_session_id: None,
                 title: "Ship the queue".into(),
                 plan: two_card_plan(),
-                priority: TaskPriority::Normal,
                 created_at: 1,
             })
             .unwrap();
@@ -2247,7 +2221,6 @@ mod tests {
                 source_session_id: None,
                 title: "Ship the queue".into(),
                 plan: two_card_plan(),
-                priority: TaskPriority::Normal,
                 created_at: 1,
             })
             .unwrap();
@@ -2313,7 +2286,6 @@ mod tests {
                 source_session_id: None,
                 title: "Ship the queue".into(),
                 plan: two_card_plan(),
-                priority: TaskPriority::Normal,
                 created_at: 1,
             })
             .unwrap();
@@ -2354,7 +2326,6 @@ mod tests {
                 source_session_id: Some("source".into()),
                 title: "Ship the queue".into(),
                 plan: two_card_plan(),
-                priority: TaskPriority::Normal,
                 created_at: 2,
             })
             .unwrap();
@@ -2420,7 +2391,6 @@ mod tests {
                 source_session_id: None,
                 title: "Ship the queue".into(),
                 plan: two_card_plan(),
-                priority: TaskPriority::Normal,
                 created_at: 1,
             })
             .unwrap();
@@ -2450,7 +2420,6 @@ mod tests {
                 source_session_id: None,
                 title: "Ship the queue".into(),
                 plan: two_card_plan(),
-                priority: TaskPriority::Normal,
                 created_at: 1,
             })
             .unwrap();

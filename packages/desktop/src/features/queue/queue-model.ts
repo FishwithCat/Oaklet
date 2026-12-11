@@ -2,9 +2,7 @@
 
 export type TaskStatus = "ready" | "running" | "paused" | "done";
 export type TaskStepStatus = "pending" | "running" | "done" | "failed";
-export type TaskPriority = "low" | "normal" | "high" | "urgent";
 export type TaskFilter = "all" | TaskStatus;
-export type TaskSort = "priority" | "newest";
 export type StepColumn = "pending" | "running" | "blocked" | "done";
 export type TaskAction = "execute" | "continue" | "stop" | "remove";
 
@@ -28,7 +26,6 @@ export type TaskView = {
   id: string;
   title: string;
   status: TaskStatus;
-  priority: TaskPriority;
   objective: string;
   changes: string;
   steps: TaskStepView[];
@@ -62,13 +59,6 @@ export const STEP_COLUMNS: readonly {
   { id: "blocked", title: "Blocked", empty: "No blocked steps" },
   { id: "done", title: "Done", empty: "Nothing done yet" },
 ];
-
-const PRIORITY_RANK: Record<TaskPriority, number> = {
-  urgent: 0,
-  high: 1,
-  normal: 2,
-  low: 3,
-};
 
 /**
  * The step a running task is working on.
@@ -183,18 +173,6 @@ export function removeTaskMessage(task: TaskView): string {
   return `Remove "${task.title}"? This deletes its card sessions, task worktree${branch}. Pushed remote branches are kept.`;
 }
 
-export function sortTasks(tasks: TaskView[], sort: TaskSort): TaskView[] {
-  return [...tasks].sort((left, right) => {
-    if (sort === "priority") {
-      const running = Number(right.status === "running") - Number(left.status === "running");
-      if (running !== 0) return running;
-      const priority = PRIORITY_RANK[left.priority] - PRIORITY_RANK[right.priority];
-      if (priority !== 0) return priority;
-    }
-    return right.updatedAt - left.updatedAt || left.id.localeCompare(right.id);
-  });
-}
-
 export function filterTasks(tasks: TaskView[], filter: TaskFilter): TaskView[] {
   return filter === "all" ? tasks : tasks.filter((task) => task.status === filter);
 }
@@ -209,19 +187,6 @@ export function taskCounts(tasks: TaskView[]): Record<TaskFilter, number> {
   };
   for (const task of tasks) counts[task.status] += 1;
   return counts;
-}
-
-export function priorityLabel(priority: TaskPriority): string {
-  switch (priority) {
-    case "low":
-      return "Low";
-    case "high":
-      return "High";
-    case "urgent":
-      return "Urgent";
-    default:
-      return "Normal";
-  }
 }
 
 export function taskStatusLabel(status: TaskStatus): string {

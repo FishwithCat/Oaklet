@@ -205,7 +205,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::store::{NewTask, NewUserTurn, PlanDetails, PlanStep, TaskPriority};
+    use crate::store::{NewTask, NewUserTurn, PlanDetails, PlanStep};
     use crate::workspace::worktrees::{Checkout, WaitingTurn};
 
     fn task_plan() -> PlanDetails {
@@ -232,7 +232,6 @@ mod tests {
             source_session_id: None,
             title: format!("Task {id}"),
             plan: task_plan(),
-            priority: TaskPriority::Normal,
             created_at: 1,
         }
     }

@@ -375,7 +375,7 @@ fn single_line(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::{NewTask, PlanDetails, PlanStep, TaskPriority};
+    use crate::store::{NewTask, PlanDetails, PlanStep};
     use crate::tools::test_support::temp_root;
     use crate::tools::{Access, Workspace};
 
@@ -384,7 +384,6 @@ mod tests {
             id: "t1".into(),
             title: "Ship the queue".into(),
             status: TaskStatus::Running,
-            priority: crate::store::TaskPriority::Normal,
             objective: "Ship it".into(),
             changes: "Add cards".into(),
             steps: vec![
@@ -526,7 +525,6 @@ mod tests {
                     risks: Vec::new(),
                     questions: Vec::new(),
                 },
-                priority: TaskPriority::Normal,
                 created_at: 1,
             })
             .unwrap();

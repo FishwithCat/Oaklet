@@ -732,7 +732,7 @@ pub(crate) async fn remove_task_worktree(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::{NewTask, PlanDetails, PlanStep, TaskPriority, TaskStatus};
+    use crate::store::{NewTask, PlanDetails, PlanStep, TaskStatus};
     use crate::tools::{CancelHandle, test_support::temp_root};
 
     fn task_plan() -> PlanDetails {
@@ -910,7 +910,6 @@ mod tests {
                 source_session_id: None,
                 title: "Ship the queue".into(),
                 plan: task_plan(),
-                priority: TaskPriority::Normal,
                 created_at: 1,
             })
             .unwrap();
@@ -966,7 +965,6 @@ mod tests {
                 source_session_id: None,
                 title: "Ship the queue".into(),
                 plan: task_plan(),
-                priority: TaskPriority::Normal,
                 created_at: 1,
             })
             .unwrap();
@@ -1054,7 +1052,6 @@ mod tests {
                 source_session_id: None,
                 title: "Ship the queue".into(),
                 plan: task_plan(),
-                priority: TaskPriority::Normal,
                 created_at: 1,
             })
             .unwrap();

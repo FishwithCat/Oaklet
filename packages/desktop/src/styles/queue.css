@@ -107,27 +107,6 @@
   text-transform: uppercase;
 }
 
-.queue-sort,
-.queue-priority {
-  max-width: 112px;
-  padding: 3px 5px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--text);
-  font-size: 10.5px;
-}
-
-.queue-sort {
-  margin-left: auto;
-}
-
-.queue-sort:focus-visible,
-.queue-priority:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
-}
-
 .queue-list-body {
   flex: 1;
   min-height: 0;
@@ -205,18 +184,6 @@
 .queue-task[data-status="done"] .queue-status-dot {
   background: var(--green);
   opacity: 1;
-}
-
-.queue-task-priority {
-  color: var(--muted);
-}
-
-.queue-task-priority.high {
-  color: var(--yellow);
-}
-
-.queue-task-priority.urgent {
-  color: var(--red);
 }
 
 .queue-task-progress,

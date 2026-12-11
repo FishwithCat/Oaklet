@@ -207,7 +207,7 @@ mod tests {
                 .unwrap();
             assert!(exists, "missing runs.{column}");
         }
-        for column in ["priority", "plan", "worktree_path"] {
+        for column in ["plan", "worktree_path"] {
             let exists: bool = conn
                 .query_row(
                     "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tasks') WHERE name = ?1)",
@@ -217,15 +217,16 @@ mod tests {
                 .unwrap();
             assert!(exists, "missing tasks.{column}");
         }
-        let task_session: bool = conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tasks') \
-                 WHERE name = 'session_id')",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(!task_session, "tasks.session_id must be dropped by V6");
+        for column in ["session_id", "priority"] {
+            let exists: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tasks') WHERE name = ?1)",
+                    [column],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(!exists, "obsolete tasks.{column} column");
+        }
         let commit_sha: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('task_steps') \
@@ -293,9 +294,9 @@ mod tests {
         assert_eq!(version, latest_version());
     }
 
-    #[test]
-    fn upgrades_a_v2_database_to_the_latest_schema() {
+    fn database_at(version: i64) -> rusqlite::Connection {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
         conn.execute_batch(
             "CREATE TABLE schema_migrations (
                version INTEGER PRIMARY KEY, name TEXT NOT NULL,
@@ -305,13 +306,19 @@ mod tests {
         .unwrap();
         for migration in super::MIGRATIONS
             .iter()
-            .filter(|migration| migration.version <= 2)
+            .filter(|migration| migration.version <= version)
         {
             let tx = conn.unchecked_transaction().unwrap();
             tx.execute_batch(migration.sql).unwrap();
             super::record(&tx, migration, 0).unwrap();
             tx.commit().unwrap();
         }
+        conn
+    }
+
+    #[test]
+    fn upgrades_a_v2_database_to_the_latest_schema() {
+        let conn = database_at(2);
         assert!(!crate::store::has_table(&conn, "repo_facts").unwrap());
         super::migrate(&conn).unwrap();
         for table in [
@@ -331,6 +338,42 @@ mod tests {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
         assert_eq!(version, latest_version());
+    }
+
+    #[test]
+    fn removes_priority_from_a_v6_database_and_keeps_tasks_and_card_sessions() {
+        let conn = database_at(6);
+        conn.execute_batch(
+            "INSERT INTO sessions (id, workspace, kind, created_at, updated_at)
+                 VALUES ('source', '/tmp', 'chat', 1, 1), ('card', '/tmp', 'task_card', 2, 2);
+             INSERT INTO tasks (id, workspace, source_session_id, title, plan, status, priority,
+                                branch, created_at, updated_at)
+                 VALUES ('t1', '/tmp', 'source', 'Keep the task', '{}', 'done', 'urgent',
+                         'oaklet-task', 3, 9);
+             INSERT INTO task_steps (task_id, step, status, commit_sha, session_id)
+                 VALUES ('t1', 1, 'done', 'abc123', 'card');",
+        )
+        .unwrap();
+
+        super::migrate(&conn).unwrap();
+        let preserved: bool = conn
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM tasks t
+                    JOIN sessions source ON source.id = t.source_session_id
+                    JOIN task_steps step ON step.task_id = t.id
+                    JOIN sessions card ON card.id = step.session_id
+                    WHERE t.id = 't1' AND source.id = 'source' AND t.title = 'Keep the task'
+                      AND t.plan = '{}' AND t.status = 'done' AND t.branch = 'oaklet-task'
+                      AND t.created_at = 3 AND t.updated_at = 9
+                      AND step.status = 'done' AND step.commit_sha = 'abc123' AND card.id = 'card'
+                )",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(preserved);
+        assert!(conn.prepare("SELECT priority FROM tasks").is_err());
     }
 
     #[test]

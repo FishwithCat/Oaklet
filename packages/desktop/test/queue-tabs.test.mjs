@@ -49,7 +49,6 @@ test("Queue opens step results over the board and loads sessions on demand", asy
     id: "task-1",
     title: "Implement the queue",
     status: "running",
-    priority: "normal",
     objective: "Add the queue view.",
     changes: "Add a step reader.",
     steps: [
@@ -71,8 +70,18 @@ test("Queue opens step results over the board and loads sessions on demand", asy
     branch: null,
     worktreePath: null,
     error: null,
+    createdAt: 2,
+    updatedAt: 3,
+  };
+  const olderTask = {
+    ...task,
+    id: "older-task",
+    title: "Older task",
+    status: "ready",
+    currentStep: null,
+    steps: [],
     createdAt: 1,
-    updatedAt: 2,
+    updatedAt: 4,
   };
 
   mockWindows("main");
@@ -80,7 +89,7 @@ test("Queue opens step results over the board and loads sessions on demand", asy
     (command) => {
       switch (command) {
         case "task_list":
-          return [task];
+          return [task, olderTask];
         default:
           return null;
       }
@@ -107,6 +116,12 @@ test("Queue opens step results over the board and loads sessions on demand", asy
     ),
   );
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+  assert.deepEqual(
+    [...container.querySelectorAll(".queue-task-title")].map((title) => title.textContent),
+    [task.title, olderTask.title],
+  );
+  assert.equal(container.querySelector(".queue-list-head select, .queue-actions select"), null);
 
   const tabs = () => [...container.querySelectorAll('[role="tab"]')];
   assert.deepEqual(
@@ -175,4 +190,5 @@ test("Queue opens step results over the board and loads sessions on demand", asy
   await act(() => tabs()[1].click());
   assert.equal(panel("overview").hidden, false);
   assert.match(panel("overview").textContent, /Add the queue view\./);
+
 });

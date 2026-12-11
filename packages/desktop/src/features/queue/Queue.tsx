@@ -16,17 +16,13 @@ import {
   filterTasks,
   followedStepNumber,
   initialStepNumber,
-  priorityLabel,
   relativeTime,
   removeTaskMessage,
-  sortTasks,
   taskActions,
   taskCounts,
   taskProgress,
   taskStatusLabel,
   type TaskFilter,
-  type TaskPriority,
-  type TaskSort,
   type TaskView,
 } from "./queue-model";
 import { StepBoard } from "./StepBoard";
@@ -34,8 +30,6 @@ import { TaskCardDialog } from "./TaskCard";
 import { useQueue } from "./useQueue";
 import type { ApprovalChoice, ToolItem } from "../chat/process-model";
 import type { SendMode, SessionView } from "../chat/session-model";
-
-const PRIORITIES: TaskPriority[] = ["low", "normal", "high", "urgent"];
 
 const TASK_TABS = [
   { id: "tasks", label: "Tasks" },
@@ -89,20 +83,14 @@ export function Queue({
     busy,
     selectTask,
     refresh,
-    setPriority,
     removeTask,
     executeTask,
     stopTask,
   } = useQueue({ workspace, active });
   const [filter, setFilter] = useState<TaskFilter>("all");
-  const [sort, setSort] = useState<TaskSort>("priority");
-  const [savingPriority, setSavingPriority] = useState(false);
   const [cardDrafts, setCardDrafts] = useState<Record<string, string>>({});
   const counts = useMemo(() => taskCounts(tasks), [tasks]);
-  const visible = useMemo(
-    () => sortTasks(filterTasks(tasks, filter), sort),
-    [tasks, filter, sort],
-  );
+  const visible = useMemo(() => filterTasks(tasks, filter), [tasks, filter]);
   const selectedTask = tasks.find((task) => task.id === selectedId) ?? null;
 
   // Keep the detail pane aligned with the list after filtering or deleting.
@@ -111,15 +99,6 @@ export function Queue({
     if (visible.some((task) => task.id === selectedId)) return;
     selectTask(visible[0]!.id);
   }, [visible, selectedId, selectTask]);
-
-  async function changePriority(taskId: string, priority: TaskPriority) {
-    setSavingPriority(true);
-    try {
-      await setPriority(taskId, priority);
-    } finally {
-      setSavingPriority(false);
-    }
-  }
 
   async function remove(task: TaskView) {
     const index = visible.findIndex((entry) => entry.id === task.id);
@@ -238,15 +217,6 @@ export function Queue({
         <aside className="queue-list" aria-label="Queued tasks">
           <div className="queue-list-head">
             <span className="queue-list-title">Tasks</span>
-            <select
-              className="queue-sort"
-              value={sort}
-              onChange={(event) => setSort(event.target.value as TaskSort)}
-              aria-label="Sort tasks"
-            >
-              <option value="priority">Priority</option>
-              <option value="newest">Newest</option>
-            </select>
           </div>
           <div className="queue-list-body">
             {visible.map((task, index) => {
@@ -271,16 +241,11 @@ export function Queue({
                       <span className="queue-status-dot" aria-hidden="true" />
                     )}
                     <span>{taskStatusLabel(task.status)}</span>
-                    {task.priority !== "normal" && (
-                      <span className={`queue-task-priority ${task.priority}`}>
-                        {priorityLabel(task.priority)}
-                      </span>
-                    )}
                     <span className="queue-task-progress">
                       {progress.done}/{progress.total}
                     </span>
                     <span className="queue-task-time">
-                      {relativeTime(task.updatedAt)}
+                      {relativeTime(task.createdAt)}
                     </span>
                   </span>
                   <span className="queue-task-source">
@@ -304,11 +269,7 @@ export function Queue({
               key={selectedTask.id}
               active={active}
               task={selectedTask}
-              savingPriority={savingPriority}
               busyAction={busy?.id === selectedTask.id ? busy.action : null}
-              onPriority={(priority) =>
-                changePriority(selectedTask.id, priority)
-              }
               onExecute={() => execute(selectedTask)}
               onStop={() => {
                 void stopTask(selectedTask.id);
@@ -343,9 +304,7 @@ export function Queue({
 function TaskDetail({
   active,
   task,
-  savingPriority,
   busyAction,
-  onPriority,
   onExecute,
   onStop,
   onOpenSession,
@@ -359,9 +318,7 @@ function TaskDetail({
 }: {
   active: boolean;
   task: TaskView;
-  savingPriority: boolean;
   busyAction: "execute" | "stop" | null;
-  onPriority: (priority: TaskPriority) => void;
   onExecute: () => void;
   onStop: () => void;
   onOpenSession: (id: string) => void;
@@ -470,19 +427,6 @@ function TaskDetail({
             </span>
           </div>
           <div className="queue-actions">
-            <select
-              className="queue-priority"
-              value={task.priority}
-              onChange={(event) => onPriority(event.target.value as TaskPriority)}
-              disabled={savingPriority}
-              aria-label="Task priority"
-            >
-              {PRIORITIES.map((priority) => (
-                <option key={priority} value={priority}>
-                  {priorityLabel(priority)}
-                </option>
-              ))}
-            </select>
             {(actions.includes("execute") || actions.includes("continue")) && (
               <button
                 type="button"

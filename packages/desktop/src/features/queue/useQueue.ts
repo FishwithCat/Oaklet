@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { errorText } from "../../shared/error-text";
-import type { TaskPriority, TaskView } from "./queue-model";
+import type { TaskView } from "./queue-model";
 
 type TaskAction = "execute" | "stop";
 
@@ -96,23 +96,6 @@ export function useQueue({
     };
   }, [load]);
 
-  async function setPriority(taskId: string, priority: TaskPriority): Promise<boolean> {
-    try {
-      const updated = await invoke<TaskView>("task_set_priority", {
-        taskId,
-        priority,
-      });
-      setTasks((current) =>
-        current.map((task) => (task.id === taskId ? updated : task)),
-      );
-      setError("");
-      return true;
-    } catch (error) {
-      setError(errorText(error));
-      return false;
-    }
-  }
-
   async function removeTask(
     taskId: string,
     nextId?: string | null,
@@ -181,7 +164,6 @@ export function useQueue({
     refresh: () => {
       void load();
     },
-    setPriority,
     removeTask,
     executeTask,
     stopTask,

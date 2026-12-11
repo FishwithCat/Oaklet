@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::{PlanDetails, Session, Store};
 
 const TASK_COLUMNS: &str = "t.id, t.source_session_id, t.title, t.plan, t.status, \
-     t.priority, t.worktree_path, t.branch, t.error, t.created_at, \
+     t.worktree_path, t.branch, t.error, t.created_at, \
      t.updated_at, COALESCE(s.title, '')";
 
 /// Lifecycle of a queued task.
@@ -45,38 +45,6 @@ impl TaskStatus {
             "paused" => Ok(Self::Paused),
             "done" => Ok(Self::Done),
             other => Err(format!("Unknown task status: {other}")),
-        }
-    }
-}
-
-/// Queue ordering only; it never changes the order steps run in.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TaskPriority {
-    Low,
-    #[default]
-    Normal,
-    High,
-    Urgent,
-}
-
-impl TaskPriority {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Low => "low",
-            Self::Normal => "normal",
-            Self::High => "high",
-            Self::Urgent => "urgent",
-        }
-    }
-
-    fn parse(raw: &str) -> Result<Self, String> {
-        match raw {
-            "low" => Ok(Self::Low),
-            "normal" => Ok(Self::Normal),
-            "high" => Ok(Self::High),
-            "urgent" => Ok(Self::Urgent),
-            other => Err(format!("Unknown task priority: {other}")),
         }
     }
 }
@@ -129,7 +97,6 @@ pub struct TaskView {
     pub id: String,
     pub title: String,
     pub status: TaskStatus,
-    pub priority: TaskPriority,
     pub objective: String,
     pub changes: String,
     pub steps: Vec<TaskStepView>,
@@ -184,7 +151,6 @@ pub struct NewTask {
     pub source_session_id: Option<String>,
     pub title: String,
     pub plan: PlanDetails,
-    pub priority: TaskPriority,
     pub created_at: i64,
 }
 
@@ -213,7 +179,6 @@ struct StoredTask {
     title: String,
     plan: String,
     status: String,
-    priority: String,
     worktree_path: Option<String>,
     branch: Option<String>,
     error: Option<String>,
@@ -239,15 +204,14 @@ impl Store {
         let conn = self.connection()?;
         conn.execute(
             "INSERT INTO tasks (id, workspace, source_session_id, title, plan, status, \
-             priority, worktree_path, branch, error, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, 'ready', ?6, NULL, NULL, NULL, ?7, ?7)",
+             created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, 'ready', ?6, ?6)",
             params![
                 task.id,
                 task.workspace,
                 task.source_session_id,
                 task.title,
                 plan,
-                task.priority.as_str(),
                 task.created_at,
             ],
         )
@@ -598,7 +562,7 @@ impl Store {
                 .prepare(&format!(
                     "SELECT {TASK_COLUMNS} FROM tasks t \
                      LEFT JOIN sessions s ON s.id = t.source_session_id \
-                     WHERE t.workspace = ?1 ORDER BY t.updated_at DESC, t.id ASC"
+                     WHERE t.workspace = ?1 ORDER BY t.created_at DESC, t.id ASC"
                 ))
                 .map_err(|error| format!("Could not read tasks: {error}"))?;
             let rows = statement
@@ -767,29 +731,6 @@ impl Store {
             .map_err(|error| format!("Could not remove the task: {error}"))
     }
 
-    /// Change queue ordering without touching the plan or step order.
-    pub fn set_task_priority(
-        &self,
-        workspace: &str,
-        id: &str,
-        priority: TaskPriority,
-        now: i64,
-    ) -> Result<TaskView, String> {
-        let conn = self.connection()?;
-        let updated = conn
-            .execute(
-                "UPDATE tasks SET priority = ?1, updated_at = ?2 \
-                 WHERE id = ?3 AND workspace = ?4",
-                params![priority.as_str(), now, id, workspace],
-            )
-            .map_err(|error| format!("Could not update the task priority: {error}"))?;
-        if updated == 0 {
-            return Err("Task not found in this workspace.".into());
-        }
-        Self::task_with(&conn, workspace, id)?
-            .ok_or_else(|| "The updated task disappeared.".to_string())
-    }
-
     /// Repair tasks and steps left running by a previous application exit.
     pub fn recover_interrupted_tasks(&self, now: i64) -> Result<TaskRecovery, String> {
         let mut conn = self.connection()?;
@@ -836,8 +777,6 @@ impl Store {
 
     fn hydrate(conn: &Connection, task: StoredTask) -> Result<TaskView, String> {
         let status = TaskStatus::parse(&task.status)
-            .map_err(|error| format!("Invalid task row: {error}"))?;
-        let priority = TaskPriority::parse(&task.priority)
             .map_err(|error| format!("Invalid task row: {error}"))?;
         let plan: PlanDetails = serde_json::from_str(&task.plan)
             .map_err(|error| format!("Invalid task plan: {error}"))?;
@@ -898,7 +837,6 @@ impl Store {
             id: task.id,
             title: task.title,
             status,
-            priority,
             objective: plan.objective,
             changes: plan.changes,
             steps,
@@ -925,13 +863,12 @@ fn read_stored(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredTask> {
         title: row.get(2)?,
         plan: row.get(3)?,
         status: row.get(4)?,
-        priority: row.get(5)?,
-        worktree_path: row.get(6)?,
-        branch: row.get(7)?,
-        error: row.get(8)?,
-        created_at: row.get(9)?,
-        updated_at: row.get(10)?,
-        source_session_title: row.get(11)?,
+        worktree_path: row.get(5)?,
+        branch: row.get(6)?,
+        error: row.get(7)?,
+        created_at: row.get(8)?,
+        updated_at: row.get(9)?,
+        source_session_title: row.get(10)?,
     })
 }
 
@@ -976,7 +913,6 @@ mod tests {
             source_session_id: None,
             title: format!("Task {id}"),
             plan: plan(),
-            priority: TaskPriority::Normal,
             created_at: now,
         }
     }
@@ -996,10 +932,8 @@ mod tests {
 
         let mut first = new_task("t1", "/tmp/a", 10);
         first.source_session_id = Some("source".into());
-        first.priority = TaskPriority::High;
         let created = store.create_task(first).unwrap();
         assert_eq!(created.status, TaskStatus::Ready);
-        assert_eq!(created.priority, TaskPriority::High);
         assert_eq!(created.source_session_title, "Plan the queue");
         assert_eq!(created.steps.len(), 2);
         assert_eq!(created.steps[1].number, 2);
@@ -1007,8 +941,11 @@ mod tests {
         assert_eq!(created.steps[0].status, TaskStepStatus::Pending);
         assert_eq!(created.steps[0].commit_sha, None);
 
+        store.create_task(new_task("t3", "/tmp/a", 20)).unwrap();
         store.create_task(new_task("t2", "/tmp/a", 20)).unwrap();
         store.create_task(new_task("other", "/tmp/b", 30)).unwrap();
+        let started = store.claim_task("/tmp/a", "t1", 40).unwrap();
+        assert_eq!(started.updated_at, 40);
 
         let tasks = store.list_tasks("/tmp/a").unwrap();
         assert_eq!(
@@ -1016,7 +953,7 @@ mod tests {
                 .iter()
                 .map(|task| task.id.as_str())
                 .collect::<Vec<_>>(),
-            ["t2", "t1"]
+            ["t2", "t3", "t1"]
         );
         assert_eq!(store.list_tasks("/tmp/b").unwrap().len(), 1);
         assert!(store.list_tasks("/tmp/c").unwrap().is_empty());
@@ -1623,23 +1560,6 @@ mod tests {
             .finish_task_step("t1", 2, Some("def456"), None, "Second done", 21)
             .unwrap();
         assert!(store.all_steps_done("t1").unwrap());
-    }
-
-    #[test]
-    fn updates_priority_without_reordering_steps() {
-        let store = Store::in_memory().unwrap();
-        store.create_task(new_task("t1", "/tmp/a", 1)).unwrap();
-        let updated = store
-            .set_task_priority("/tmp/a", "t1", TaskPriority::Urgent, 5)
-            .unwrap();
-        assert_eq!(updated.priority, TaskPriority::Urgent);
-        assert_eq!(updated.updated_at, 5);
-        assert_eq!(updated.steps[0].number, 1);
-        assert_eq!(updated.steps[1].number, 2);
-        let error = store
-            .set_task_priority("/tmp/b", "t1", TaskPriority::Low, 6)
-            .unwrap_err();
-        assert!(error.contains("not found"), "{error}");
     }
 
     #[test]
