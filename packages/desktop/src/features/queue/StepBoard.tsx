@@ -11,6 +11,7 @@ import {
   CheckRegular,
   CloseRegular,
   CopyRegular,
+  LoadingRegular,
 } from "@mingcute/react/core-regular";
 import {
   blockedBy,
@@ -168,6 +169,9 @@ function StepCard({
               {String(step.number).padStart(2, "0")}
             </span>
             <span className="queue-step-state" data-status={column}>
+              {column === "running" && (
+                <LoadingRegular size={9} className="spin" aria-hidden="true" />
+              )}
               {stepStatusLabel(step, current)}
             </span>
             {next && column !== "running" && (
@@ -270,6 +274,9 @@ function StepDialog({
         </h2>
         <p className="queue-step-modal-status">
           <span className="queue-step-state" data-status={column}>
+            {column === "running" && (
+              <LoadingRegular size={10} className="spin" aria-hidden="true" />
+            )}
             {stepStatusLabel(step, current)}
           </span>
           {waiting.length > 0 && (

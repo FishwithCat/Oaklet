@@ -4,6 +4,7 @@ import {
   Chat3Regular,
   Delete2Regular,
   GitBranch2Regular,
+  LoadingRegular,
   PlayCircleRegular,
   Refresh3Regular,
   StopCircleRegular,
@@ -210,7 +211,11 @@ export function Queue({
                 >
                   <span className="queue-task-title">{task.title}</span>
                   <span className="queue-task-meta">
-                    <span className="queue-status-dot" aria-hidden="true" />
+                    {task.status === "running" ? (
+                      <LoadingRegular size={10} className="spin" aria-hidden="true" />
+                    ) : (
+                      <span className="queue-status-dot" aria-hidden="true" />
+                    )}
                     <span>{taskStatusLabel(task.status)}</span>
                     {task.priority !== "normal" && (
                       <span className={`queue-task-priority ${task.priority}`}>
@@ -321,6 +326,9 @@ function TaskDetail({
           </div>
           <div className="queue-badges">
             <span className={`queue-status ${task.status}`}>
+              {task.status === "running" && (
+                <LoadingRegular size={10} className="spin" aria-hidden="true" />
+              )}
               {taskStatusLabel(task.status)}
             </span>
             <select

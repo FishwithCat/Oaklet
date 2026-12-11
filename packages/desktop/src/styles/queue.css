@@ -385,8 +385,12 @@ button.queue-link:hover:not(:disabled) {
 }
 
 .queue-status.running {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.queue-status.running::before {
+  display: none;
 }
 
 .queue-status.paused {
@@ -635,6 +639,9 @@ button.queue-link:hover:not(:disabled) {
 
 .queue-step-state {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   padding: 1px 5px;
   border-radius: 999px;
   background: var(--subtle-overlay);
@@ -646,8 +653,13 @@ button.queue-link:hover:not(:disabled) {
 }
 
 .queue-step-state[data-status="running"] {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.queue-status.running .spin,
+.queue-step-state[data-status="running"] .spin {
+  color: inherit;
 }
 
 .queue-step-state[data-status="blocked"] {
