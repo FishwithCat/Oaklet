@@ -290,6 +290,11 @@ pub(crate) async fn session_archive(
     archived: bool,
 ) -> Result<Option<String>, String> {
     session_in_project(&state, window.label(), &session_id)?;
+    crate::tasks::guard_card_command(
+        state.chat.store(),
+        &session_id,
+        "Card sessions cannot be archived. Delete the task instead.",
+    )?;
     let (handle, _) = CancelHandle::new();
     let operation = state
         .chat

@@ -16,8 +16,8 @@ use tauri::{AppHandle, Emitter, State, WebviewWindow};
 use crate::app::config::AppConfig;
 use crate::app::windows::workspace_for_window;
 use crate::store::{
-    NewTask, NewUserTurn, PlanDetails, PlanRecord, PlanStep, TaskPriority, TaskStatus,
-    TaskStepStatus, TaskStepView, TaskView,
+    NewTask, NewUserTurn, PlanDetails, PlanRecord, PlanStep, SessionKind, Store, TaskPriority,
+    TaskStatus, TaskStepStatus, TaskStepView, TaskView,
 };
 use crate::tools::{Cancel, Workspace, cap};
 use crate::workspace::worktrees::{self, Checkout, WorktreeRequest};
@@ -86,6 +86,52 @@ pub(crate) fn push_note(text: &str) -> Option<&str> {
         return None;
     }
     Some(rest.trim())
+}
+
+const CARD_FINISHED: &str =
+    "This card has finished. Use Continue in Queue to retry the failed card.";
+
+/// A card session accepts input only while its card is the live running card.
+/// `live` is the caller's in-memory run lookup so the database cannot be the
+/// only source of truth for a run that has already settled.
+pub(crate) fn guard_card_send(
+    store: &Store,
+    session_id: &str,
+    text: &str,
+    live: bool,
+) -> Result<(), String> {
+    if store.session_kind(session_id)? != Some(SessionKind::TaskCard) {
+        return Ok(());
+    }
+    if push_note(text).is_some() {
+        return Err("Card sessions cannot push work to the task queue.".into());
+    }
+    let Some(task) = store.task_card_session(session_id)? else {
+        return Err(CARD_FINISHED.into());
+    };
+    let card = task
+        .steps
+        .iter()
+        .find(|step| step.session_id.as_deref() == Some(session_id));
+    if task.status != TaskStatus::Running
+        || !card.is_some_and(|card| card.status == TaskStepStatus::Running)
+        || !live
+    {
+        return Err(CARD_FINISHED.into());
+    }
+    Ok(())
+}
+
+/// Reject commands that do not belong in a card session.
+pub(crate) fn guard_card_command(
+    store: &Store,
+    session_id: &str,
+    message: &str,
+) -> Result<(), String> {
+    if store.session_kind(session_id)? == Some(SessionKind::TaskCard) {
+        return Err(message.into());
+    }
+    Ok(())
 }
 
 /// Split a chat into the bounded text a planning request can carry.
@@ -1205,9 +1251,11 @@ fn render_card_brief(
     brief.push_str(
         "\n规则：\n\
          - 只做当前卡；不要开始后面的卡，也不要改已完成的卡。\n\
-         - 开始前调用 task_step(started)；验证通过后调用 task_step(done)。\n\
+         - 开始前调用 task_step(started)；验证通过后调用 task_step(done, summary=...)。\n\
+         - summary 必须写：改了什么、怎么验证的、下一张卡需要注意什么；上限 800 字符。\n\
          - done 会自动 add/commit 当前 worktree；不要自行执行 git commit。\n\
          - done 后立即结束本轮，不要继续工作；下一张卡会自动开始。\n\
+         - 如果这是最后一张卡，done 后用一段话总结整个任务。\n\
          - 不要创建或切换 worktree，所有改动都在当前 worktree 中完成。\n\
          - 如果需要架构变更或计划本身有问题，调用 task_step(failed, note) 并停下来说明。\n",
     );
@@ -1849,9 +1897,10 @@ mod tests {
             .unwrap();
         store.claim_step(&task.id, 1, 3).unwrap();
         store
-            .finish_task_step(&task.id, 1, Some("abcdef0123456789"), None, "", 4)
+            .finish_task_step(&task.id, 1, Some("abcdef0123456789"), None, "First done", 4)
             .unwrap();
-        let task = store.task_by_id(&task.id).unwrap().unwrap();
+        let mut task = store.task_by_id(&task.id).unwrap().unwrap();
+        task.steps[0].summary = None;
         let checkout = Checkout {
             path: root.to_string_lossy().into_owned(),
             source: root.to_string_lossy().into_owned(),
@@ -1863,6 +1912,63 @@ mod tests {
         assert!(brief.contains("01 [done] First"), "{brief}");
         assert!(brief.contains("— First (commit abcdef0)"), "{brief}");
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn card_sessions_only_accept_input_while_their_card_runs() {
+        let store = crate::store::Store::in_memory().unwrap();
+        store.create_session("chat", "/tmp/a", 1).unwrap();
+        store.create_task_card_session("card", "/tmp/a", 2).unwrap();
+        store
+            .create_task_card_session("orphan", "/tmp/a", 3)
+            .unwrap();
+        let task = store
+            .create_task(NewTask {
+                id: "t1".into(),
+                workspace: "/tmp/a".into(),
+                source_session_id: None,
+                title: "Ship the queue".into(),
+                plan: two_card_plan(),
+                priority: TaskPriority::Normal,
+                created_at: 4,
+            })
+            .unwrap();
+        store.claim_task("/tmp/a", &task.id, 5).unwrap();
+        store.claim_step(&task.id, 1, 6).unwrap();
+        store.set_step_session(&task.id, 1, "card").unwrap();
+
+        assert_eq!(
+            store.task_card_session("card").unwrap().unwrap().id,
+            task.id
+        );
+        assert!(guard_card_send(&store, "card", "keep going", true).is_ok());
+        // Ordinary chats keep their existing behavior.
+        assert!(guard_card_send(&store, "chat", "hello", false).is_ok());
+
+        let error = guard_card_send(&store, "card", "keep going", false).unwrap_err();
+        assert!(error.contains("finished"), "{error}");
+        let error = guard_card_send(&store, "card", "/push", true).unwrap_err();
+        assert!(error.contains("cannot push"), "{error}");
+        let error = guard_card_send(&store, "orphan", "hello", true).unwrap_err();
+        assert!(error.contains("finished"), "{error}");
+
+        store
+            .finish_task_step(&task.id, 1, None, None, "First done", 7)
+            .unwrap();
+        let error = guard_card_send(&store, "card", "keep going", true).unwrap_err();
+        assert!(error.contains("finished"), "{error}");
+
+        store.start_task_step(&task.id, 1, None, 8).unwrap();
+        store
+            .settle_task(&task.id, TaskStatus::Paused, Some("Stopped."), 9)
+            .unwrap();
+        let error = guard_card_send(&store, "card", "keep going", true).unwrap_err();
+        assert!(error.contains("finished"), "{error}");
+
+        let error =
+            guard_card_command(&store, "card", "Card sessions cannot do that.").unwrap_err();
+        assert!(error.contains("cannot do that"), "{error}");
+        assert!(guard_card_command(&store, "chat", "Card sessions cannot do that.").is_ok());
     }
 
     #[tokio::test]

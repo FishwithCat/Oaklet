@@ -486,6 +486,24 @@ impl Store {
         Self::get_with(&conn, id)?.ok_or_else(|| "The new card session disappeared.".to_string())
     }
 
+    /// The task that owns a card session, if any.
+    pub fn task_card_session(&self, session_id: &str) -> Result<Option<TaskView>, String> {
+        let task_id = {
+            let conn = self.connection()?;
+            conn.query_row(
+                "SELECT task_id FROM task_steps WHERE session_id = ?1 LIMIT 1",
+                [session_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|error| format!("Could not read the card session: {error}"))?
+        };
+        task_id
+            .map(|task_id| self.task_by_id(&task_id))
+            .transpose()
+            .map(Option::flatten)
+    }
+
     /// Record that one planned step started.
     pub fn start_task_step(
         &self,
@@ -519,8 +537,11 @@ impl Store {
         summary: &str,
         now: i64,
     ) -> Result<(), String> {
+        let summary = summary.trim();
+        if summary.is_empty() {
+            return Err("A completed card needs a non-empty summary.".into());
+        }
         let conn = self.connection()?;
-        let summary = (!summary.is_empty()).then_some(summary);
         conn.execute(
             "INSERT INTO task_steps \
                  (task_id, step, status, note, commit_sha, summary, started_at, finished_at) \
@@ -531,7 +552,7 @@ impl Store {
                  summary = excluded.summary, \
                  started_at = COALESCE(task_steps.started_at, excluded.started_at), \
                  finished_at = excluded.finished_at",
-            params![task_id, step as i64, note, commit_sha, summary, now],
+            params![task_id, step as i64, note, commit_sha, Some(summary), now],
         )
         .map_err(|error| format!("Could not finish the task step: {error}"))?;
         Self::touch_task(&conn, task_id, now)
@@ -1044,7 +1065,9 @@ mod tests {
             Some(1)
         );
 
-        store.finish_task_step("t1", 1, None, None, "", 12).unwrap();
+        store
+            .finish_task_step("t1", 1, None, None, "Done", 12)
+            .unwrap();
         store.start_task_step("t1", 2, None, 13).unwrap();
         assert_eq!(
             store.task("/tmp/a", "t1").unwrap().unwrap().current_step,
@@ -1244,9 +1267,19 @@ mod tests {
         assert_eq!(task.steps[0].note.as_deref(), Some("note"));
         assert_eq!(task.steps[0].commit_sha.as_deref(), Some("abc123"));
 
-        store.finish_task_step("t1", 2, None, None, "", 5).unwrap();
+        let error = store
+            .finish_task_step("t1", 2, None, None, "  ", 5)
+            .unwrap_err();
+        assert!(error.contains("summary"), "{error}");
         let task = store.task_by_id("t1").unwrap().unwrap();
+        assert_eq!(task.steps[1].status, TaskStepStatus::Pending);
         assert_eq!(task.steps[1].summary, None);
+
+        store
+            .finish_task_step("t1", 2, None, None, "Second done", 5)
+            .unwrap();
+        let task = store.task_by_id("t1").unwrap().unwrap();
+        assert_eq!(task.steps[1].summary.as_deref(), Some("Second done"));
     }
 
     #[test]
@@ -1478,7 +1511,7 @@ mod tests {
         store.claim_step("t1", 1, 12).unwrap();
         store.set_step_session("t1", 1, "execution").unwrap();
         store
-            .finish_task_step("t1", 1, Some("abc123"), None, "", 13)
+            .finish_task_step("t1", 1, Some("abc123"), None, "First done", 13)
             .unwrap();
         store.claim_step("t1", 2, 14).unwrap();
 
@@ -1522,7 +1555,7 @@ mod tests {
         store.create_task(new_task("t1", "/tmp/a", 1)).unwrap();
         store.claim_task("/tmp/a", "t1", 10).unwrap();
         store
-            .finish_task_step("t1", 1, Some("abc123"), None, "", 11)
+            .finish_task_step("t1", 1, Some("abc123"), None, "First done", 11)
             .unwrap();
         store.start_task_step("t1", 2, None, 12).unwrap();
         store
@@ -1553,7 +1586,7 @@ mod tests {
         assert_eq!(timing.1, None, "a retried step is running, not finished");
 
         store
-            .finish_task_step("t1", 2, Some("def456"), None, "", 21)
+            .finish_task_step("t1", 2, Some("def456"), None, "Second done", 21)
             .unwrap();
         assert!(store.all_steps_done("t1").unwrap());
     }
@@ -1599,7 +1632,7 @@ mod tests {
         assert_eq!(started.updated_at, 12);
 
         store
-            .finish_task_step("t1", 1, Some("abc1234"), None, "", 13)
+            .finish_task_step("t1", 1, Some("abc1234"), None, "First done", 13)
             .unwrap();
         let finished = store.task_by_id("t1").unwrap().unwrap();
         assert_eq!(finished.steps[0].status, TaskStepStatus::Done);
@@ -1613,7 +1646,9 @@ mod tests {
         let failed = store.task_by_id("t1").unwrap().unwrap();
         assert_eq!(failed.steps[1].status, TaskStepStatus::Failed);
         assert_eq!(failed.steps[1].note.as_deref(), Some("Verification failed"));
-        store.finish_task_step("t1", 2, None, None, "", 16).unwrap();
+        store
+            .finish_task_step("t1", 2, None, None, "Second done", 16)
+            .unwrap();
         assert!(store.all_steps_done("t1").unwrap());
     }
 

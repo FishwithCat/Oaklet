@@ -249,6 +249,25 @@ pub struct StepUsage {
     pub cache_miss_tokens: usize,
 }
 
+/// What a session is for. Task-card sessions stay out of History and have
+/// stricter command rules than ordinary chats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionKind {
+    Chat,
+    TaskCard,
+}
+
+impl SessionKind {
+    pub(super) fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "chat" => Ok(Self::Chat),
+            "task_card" => Ok(Self::TaskCard),
+            other => Err(format!("Unknown session kind: {other}")),
+        }
+    }
+}
+
 /// A stored conversation: metadata plus its append-only event log.
 #[derive(Clone, Debug)]
 pub struct Session {

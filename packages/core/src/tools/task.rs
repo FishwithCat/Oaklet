@@ -38,6 +38,26 @@ struct Arguments {
     status: StepStatus,
     #[serde(default)]
     note: Option<String>,
+    #[serde(default)]
+    summary: Option<String>,
+}
+
+const MAX_HANDOFF_CHARS: usize = 800;
+
+fn required_handoff(value: Option<&str>, field: &str, status: &str) -> Result<String, ToolError> {
+    let text = value.unwrap_or("").trim();
+    if text.is_empty() {
+        return Err(ToolError::Failed(format!(
+            "task_step({status}) requires a non-empty {field}."
+        )));
+    }
+    let length = text.chars().count();
+    if length > MAX_HANDOFF_CHARS {
+        return Err(ToolError::Failed(format!(
+            "The {field} is {length} characters; keep it to {MAX_HANDOFF_CHARS} or fewer."
+        )));
+    }
+    Ok(text.to_string())
 }
 
 impl Tool for TaskStepTool {
@@ -46,11 +66,11 @@ impl Tool for TaskStepTool {
     }
 
     fn description(&self) -> &str {
-        "Record queue-task step progress. Call with started before working on a step. Call with done after its verification passes; done stages and commits the task worktree. Call with failed when blocked, with a note."
+        "Record queue-task step progress. Call with started before working on a step. Call with done after its verification passes, with a summary; done stages and commits the task worktree. Call with failed when blocked, with a note."
     }
 
     fn guidance(&self) -> &str {
-        "For a queued task, report every step through task_step in numeric order. Never run git commit yourself; done commits the task worktree."
+        "For a queued task, report every step through task_step in numeric order. done requires a summary of what changed, how it was verified, and what the next card must know. Do not create or confirm plans inside a card; if the plan needs an architecture change, call failed with a note and stop. Never run git commit yourself; done commits the task worktree."
     }
 
     fn access(&self) -> super::ToolAccess {
@@ -76,7 +96,11 @@ impl Tool for TaskStepTool {
                 },
                 "note": {
                     "type": "string",
-                    "description": "Short explanation; required in practice when status is failed."
+                    "description": "Why the step is blocked; required when status is failed, at most 800 characters."
+                },
+                "summary": {
+                    "type": "string",
+                    "description": "Required when status is done: 1-5 sentences on what changed, how it was verified, and what the next card must know. At most 800 characters."
                 }
             },
             "required": ["step", "status"],
@@ -158,6 +182,7 @@ impl Tool for TaskStepTool {
                 }
                 StepStatus::Done => {
                     check_order(&task, args.step)?;
+                    let summary = required_handoff(args.summary.as_deref(), "summary", "done")?;
                     // Record the step as running first so a commit failure
                     // leaves a visible in-progress card instead of a pending
                     // one, even when the model skipped `started`.
@@ -182,7 +207,7 @@ impl Tool for TaskStepTool {
                             args.step,
                             sha.as_deref(),
                             args.note.as_deref(),
-                            "",
+                            &summary,
                             crate::store::now_ms(),
                         )
                         .map_err(ToolError::Failed)?;
@@ -201,13 +226,9 @@ impl Tool for TaskStepTool {
                     )));
                 }
                 StepStatus::Failed => {
+                    let note = required_handoff(args.note.as_deref(), "note", "failed")?;
                     self.store
-                        .fail_task_step(
-                            &task.id,
-                            args.step,
-                            args.note.as_deref(),
-                            crate::store::now_ms(),
-                        )
+                        .fail_task_step(&task.id, args.step, Some(&note), crate::store::now_ms())
                         .map_err(ToolError::Failed)?;
                     if let Some(app) = &self.app {
                         crate::tasks::emit_changed(app, &self.window, &task.id);
@@ -422,6 +443,16 @@ mod tests {
         git::commit_all(root, "Initial").unwrap();
     }
 
+    fn head_sha(root: &Path) -> String {
+        let output = std::process::Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
     fn stored_task(store: &Store, workspace: &Path) -> String {
         let task = store
             .create_task(NewTask {
@@ -514,7 +545,14 @@ mod tests {
 
         std::fs::write(root.join("step-one.txt"), "one\n").unwrap();
         let done = tool
-            .execute(&ctx, json!({ "step": 1, "status": "done" }))
+            .execute(
+                &ctx,
+                json!({
+                    "step": 1,
+                    "status": "done",
+                    "summary": "Added the store and verified it.",
+                }),
+            )
             .await
             .unwrap();
         assert!(
@@ -524,6 +562,10 @@ mod tests {
         );
         let finished = store.task_by_id(&task_id).unwrap().unwrap();
         assert_eq!(finished.steps[0].status, TaskStepStatus::Done);
+        assert_eq!(
+            finished.steps[0].summary.as_deref(),
+            Some("Added the store and verified it.")
+        );
         let sha = finished.steps[0]
             .clone()
             .commit_sha
@@ -574,7 +616,12 @@ mod tests {
         let done = second
             .execute(
                 &ctx,
-                json!({ "step": 2, "status": "done", "note": "Read-only check" }),
+                json!({
+                    "step": 2,
+                    "status": "done",
+                    "note": "Read-only check",
+                    "summary": "Checked the board without changing files.",
+                }),
             )
             .await
             .unwrap();
@@ -658,9 +705,16 @@ mod tests {
             .await
             .unwrap();
         std::fs::write(root.join("step-one.txt"), "one\n").unwrap();
-        tool.execute(&ctx, json!({ "step": 1, "status": "done" }))
-            .await
-            .unwrap();
+        tool.execute(
+            &ctx,
+            json!({
+                "step": 1,
+                "status": "done",
+                "summary": "Added the store and verified it.",
+            }),
+        )
+        .await
+        .unwrap();
 
         let second = TaskStepTool {
             store: store.clone(),
@@ -686,7 +740,14 @@ mod tests {
         assert!(retried.text.contains("Step 2 started"), "{}", retried.text);
         std::fs::write(root.join("step-two.txt"), "two\n").unwrap();
         let done = second
-            .execute(&ctx, json!({ "step": 2, "status": "done" }))
+            .execute(
+                &ctx,
+                json!({
+                    "step": 2,
+                    "status": "done",
+                    "summary": "Added the board and verified it.",
+                }),
+            )
             .await
             .unwrap();
         assert!(done.text.contains("All steps are done"), "{}", done.text);
@@ -695,6 +756,74 @@ mod tests {
         assert_eq!(task.steps[1].status, TaskStepStatus::Done);
         assert!(task.steps[1].commit_sha.is_some());
         assert!(store.all_steps_done(&task_id).unwrap());
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn rejects_done_without_a_summary_and_failed_without_a_note() {
+        let root = temp_root("task-step-handoff");
+        initialized_repository(&root);
+        let store = Store::in_memory().unwrap();
+        let task_id = stored_task(&store, &root);
+        let ctx = context(&root);
+        let first = TaskStepTool {
+            store: store.clone(),
+            task_id: task_id.clone(),
+            step: 1,
+            app: None,
+            window: "main".into(),
+        };
+        let before = head_sha(&root);
+        std::fs::write(root.join("step-one.txt"), "one\n").unwrap();
+        let too_long = "x".repeat(801);
+
+        for summary in [None, Some(""), Some("   "), Some(too_long.as_str())] {
+            let error = match first
+                .execute(
+                    &ctx,
+                    json!({ "step": 1, "status": "done", "summary": summary }),
+                )
+                .await
+            {
+                Ok(_) => panic!("done must reject a missing or invalid summary"),
+                Err(error) => error.to_string(),
+            };
+            assert!(error.contains("summary"), "{error}");
+            assert_eq!(head_sha(&root), before);
+            assert_ne!(
+                store.task_by_id(&task_id).unwrap().unwrap().steps[0].status,
+                TaskStepStatus::Done
+            );
+        }
+
+        for note in [None, Some(""), Some("   "), Some(too_long.as_str())] {
+            let error = match first
+                .execute(&ctx, json!({ "step": 1, "status": "failed", "note": note }))
+                .await
+            {
+                Ok(_) => panic!("failed must reject a missing or invalid note"),
+                Err(error) => error.to_string(),
+            };
+            assert!(error.contains("note"), "{error}");
+            assert_ne!(
+                store.task_by_id(&task_id).unwrap().unwrap().steps[0].status,
+                TaskStepStatus::Failed
+            );
+        }
+
+        first
+            .execute(
+                &ctx,
+                json!({
+                    "step": 1,
+                    "status": "done",
+                    "summary": "Added the store and verified it.",
+                }),
+            )
+            .await
+            .unwrap();
+        assert_ne!(head_sha(&root), before);
 
         std::fs::remove_dir_all(root).ok();
     }

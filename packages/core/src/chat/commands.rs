@@ -116,6 +116,12 @@ pub async fn session_send(
             "This chat belongs to another workspace. Open that workspace in its own window.".into(),
         );
     }
+    crate::tasks::guard_card_send(
+        &store,
+        &session_id,
+        &text,
+        state.chat.has_live_run(&session_id),
+    )?;
     if crate::tasks::push_note(&text).is_some() {
         return Err("Use /push in the composer to push this chat to the task queue.".into());
     }
@@ -323,6 +329,11 @@ pub async fn session_confirm_plan(
             "This chat belongs to another workspace. Open that workspace in its own window.".into(),
         );
     }
+    crate::tasks::guard_card_command(
+        &session_store,
+        &session_id,
+        "Card sessions cannot confirm plans. Call task_step(failed, note) and report the plan problem.",
+    )?;
     let directory = session_store.worktree_directory(&session_id, &meta.workspace)?;
     if !Path::new(&directory).is_dir() {
         return Err(format!("Workspace is unavailable: {directory}"));

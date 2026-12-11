@@ -63,7 +63,7 @@ fn queued_task(
 fn finish_step(store: &crate::store::Store, task_id: &str, step: u64) {
     store.start_task_step(task_id, step, None, 10).unwrap();
     store
-        .finish_task_step(task_id, step, None, None, "", 11)
+        .finish_task_step(task_id, step, None, None, "Done", 11)
         .unwrap();
 }
 
@@ -935,7 +935,7 @@ fn a_stopped_run_keeps_a_done_card_and_pauses_the_task() {
     let task = store.task_by_id(&task_id).unwrap().unwrap();
     assert_eq!(task.status, TaskStatus::Paused);
     assert_eq!(task.steps[0].status, TaskStepStatus::Done);
-    assert_eq!(task.steps[0].summary, None);
+    assert_eq!(task.steps[0].summary.as_deref(), Some("Done"));
     std::fs::remove_dir_all(root).ok();
 }
 

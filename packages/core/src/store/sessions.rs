@@ -4,7 +4,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::events::{decode_events, latest_plan, plan_state, read_last_step, read_page};
 use super::{
-    ContextUsage, PlanRecord, PlanState, Session, SessionMeta, SessionSummary, SessionWindow, Store,
+    ContextUsage, PlanRecord, PlanState, Session, SessionKind, SessionMeta, SessionSummary,
+    SessionWindow, Store,
 };
 
 const SESSION_COLUMNS: &str = "id, workspace, title, turns, created_at, updated_at, \
@@ -136,6 +137,18 @@ impl Store {
         Self::get_meta_with(&conn, id)
     }
 
+    /// Whether a session is an ordinary chat or a hidden task-card run.
+    pub fn session_kind(&self, id: &str) -> Result<Option<SessionKind>, String> {
+        let conn = self.connection()?;
+        conn.query_row("SELECT kind FROM sessions WHERE id = ?1", [id], |row| {
+            row.get::<_, String>(0)
+        })
+        .optional()
+        .map_err(|error| format!("Could not read the session kind: {error}"))?
+        .map(|kind| SessionKind::parse(&kind))
+        .transpose()
+    }
+
     /// The newest plan version and whether it still needs review.
     pub fn plan_state(&self, id: &str) -> Result<PlanState, String> {
         let conn = self.connection()?;
@@ -205,6 +218,20 @@ mod tests {
 
     use super::*;
     use crate::workspace::worktrees::SessionWorktree;
+
+    #[test]
+    fn session_kind_distinguishes_card_sessions() {
+        let store = Store::in_memory().unwrap();
+        store.create_session("chat", "/tmp/a", 1).unwrap();
+        store.create_task_card_session("card", "/tmp/a", 2).unwrap();
+
+        assert_eq!(store.session_kind("chat").unwrap(), Some(SessionKind::Chat));
+        assert_eq!(
+            store.session_kind("card").unwrap(),
+            Some(SessionKind::TaskCard)
+        );
+        assert_eq!(store.session_kind("missing").unwrap(), None);
+    }
 
     #[test]
     fn history_and_archive_hide_task_card_sessions() {

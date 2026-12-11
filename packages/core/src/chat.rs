@@ -689,6 +689,13 @@ impl ChatState {
         Some(handle.view().clone())
     }
 
+    pub(crate) fn has_live_run(&self, session_id: &str) -> bool {
+        self.live()
+            .runs
+            .values()
+            .any(|run| run.session_id == session_id)
+    }
+
     fn summaries(&self, rows: Vec<store::SessionSummary>) -> Vec<SessionSummary> {
         let live = self.live();
         let mut active: HashMap<&str, bool> = HashMap::new();
