@@ -6,6 +6,7 @@ import {
   LoadingRegular,
   PlayCircleRegular,
   Refresh3Regular,
+  RocketRegular,
   StopCircleRegular,
 } from "@mingcute/react/core-regular";
 import { confirm } from "@tauri-apps/plugin-dialog";
@@ -175,7 +176,7 @@ export function Queue({
     <section className="queue" hidden={!active} aria-label="Queue Task">
       <header className="view-bar">
         <span className="view-bar-icon" aria-hidden="true">
-          <BulbRegular size={14} />
+          <RocketRegular size={14} />
         </span>
         <span className="view-bar-title">Queue Task</span>
         <div className="queue-filters" role="group" aria-label="Filter tasks">
