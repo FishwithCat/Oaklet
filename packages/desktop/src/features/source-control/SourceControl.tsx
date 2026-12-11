@@ -2,47 +2,63 @@ import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ke
 import {
   CheckCircleRegular,
   GitBranch2Regular,
-  Refresh3Regular,
 } from "@mingcute/react/core-regular";
 import { PaneResizer } from "../../shared/PaneResizer";
 import { CommitDetails } from "./CommitDetails";
 import { CommitPicker } from "./CommitPicker";
 import { Diff, type DiffEdge } from "./Diff";
 import { filterReviewFiles, statusInfo, type ChangeInfo } from "./git-model";
-import { useSourceControl } from "./useSourceControl";
+import { useSourceControl, type ReviewTab } from "./useSourceControl";
 
-export function SourceControl({
-  active,
-  workspace,
-  refreshToken,
-  onRefresh,
-  changes,
-  changesError,
-  changesReady,
-  onQuote,
-}: {
-  active: boolean;
+type SourceControlProps = {
   workspace: string;
   refreshToken: number;
+  commitRevision: number;
   onRefresh: () => void;
   changes: ChangeInfo[] | null;
   changesError: string;
   changesReady: boolean;
   onQuote?: (quote: string) => void;
+};
+
+export function SourceControl({ activeTab, ...props }: SourceControlProps & { activeTab: ReviewTab | null }) {
+  const [listWidth, setListWidth] = useState(300);
+  return <>
+    <ReviewPanel {...props} tab="changes" active={activeTab === "changes"} listWidth={listWidth} setListWidth={setListWidth} />
+    <ReviewPanel {...props} tab="commits" active={activeTab === "commits"} listWidth={listWidth} setListWidth={setListWidth} />
+  </>;
+}
+
+function ReviewPanel({
+  active,
+  tab,
+  workspace,
+  refreshToken,
+  commitRevision,
+  onRefresh,
+  changes,
+  changesError,
+  changesReady,
+  onQuote,
+  listWidth,
+  setListWidth,
+}: SourceControlProps & {
+  active: boolean;
+  tab: ReviewTab;
+  listWidth: number;
+  setListWidth: (width: number) => void;
 }) {
   const {
-    tab, setTab, commits, commit, setSelectedCommit, files, selection, target,
-    patch, diffError, diffRevision, refreshCommit, loading, error, loadingFiles, filesError,
-  } = useSourceControl({ active, workspace, changes, changesReady, refreshToken });
-  const [listWidth, setListWidth] = useState(300);
-  const [filters, setFilters] = useState({ changes: "", commits: "" });
+    commits, commit, setSelectedCommit, files, selection, target,
+    patch, diffError, diffRevision, loading, error, loadingFiles, filesError,
+  } = useSourceControl({ active, tab, workspace, changes, changesReady, refreshToken, commitRevision });
+  const [query, setQuery] = useState("");
   const [landing, setLanding] = useState<DiffEdge | null>(null);
   const detail = useRef<HTMLDivElement>(null);
   const fileList = useRef<HTMLDivElement>(null);
   const focusedRow = useRef<HTMLButtonElement | null>(null);
   const bodyStyle = { "--sc-list-width": `${listWidth}px` } as CSSProperties;
-  const query = filters[tab];
-  const visible = useMemo(() => active ? filterReviewFiles(files ?? [], query) : [], [active, files, query]);
+  const visible = useMemo(() => filterReviewFiles(files ?? [], query), [files, query]);
   const selectedPath = selection.file?.path;
   const index = visible.findIndex((file) => file.path === selectedPath);
   const previous = visible[index - 1];
@@ -58,11 +74,6 @@ export function SourceControl({
       focusedRow.current = row ?? null;
     }
   }, [active, landing, selectedPath]);
-
-  function refresh() {
-    refreshCommit();
-    onRefresh();
-  }
 
   function selectFile(path: string, edge: DiffEdge | null = null) {
     setLanding(edge);
@@ -88,43 +99,10 @@ export function SourceControl({
   }
 
   return (
-    <section className="sc" hidden={!active} aria-label="Source control">
-      <header className="view-bar tab-bar">
-        <span className="view-bar-icon" aria-hidden="true">
-          <GitBranch2Regular size={14} />
-        </span>
-        <button
-          type="button"
-          className={`view-tab${tab === "changes" ? " active" : ""}`}
-          onClick={() => { setLanding(null); setTab("changes"); }}
-          aria-pressed={tab === "changes"}
-        >
-          Changes
-          {!!changes?.length && <span className="sc-tab-count">{changes.length}</span>}
-        </button>
-        <button
-          type="button"
-          className={`view-tab${tab === "commits" ? " active" : ""}`}
-          onClick={() => { setLanding(null); setTab("commits"); }}
-          aria-pressed={tab === "commits"}
-        >
-          Commits
-        </button>
-        <button
-          type="button"
-          className="ghost icon-button view-bar-refresh"
-          onClick={refresh}
-          disabled={loading}
-          aria-label="Refresh source control"
-          title="Refresh source control"
-        >
-          <Refresh3Regular size={14} className={loading ? "spin" : ""} />
-        </button>
-      </header>
-
+    <section className="sc" hidden={!active} aria-label={tab === "changes" ? "Changes" : "Commits"}>
       {loadError && (
         <p className="sc-note error" role="status">
-          {loadError} <button type="button" onClick={refresh}>Try again</button>
+          {loadError} <button type="button" onClick={onRefresh}>Try again</button>
         </p>
       )}
       <div className="sc-body" style={bodyStyle}>
@@ -145,7 +123,7 @@ export function SourceControl({
             aria-label="Filter changed files by path"
             placeholder="Filter files by path"
             value={query}
-            onChange={(event) => setFilters({ ...filters, [tab]: event.target.value })}
+            onChange={(event) => setQuery(event.target.value)}
           />
           {tab === "commits" && filesError && <p className="sc-note error" role="status">{filesError}</p>}
           <div className="sc-file-list" aria-label="Changed files" ref={fileList}>
@@ -188,11 +166,12 @@ export function SourceControl({
         <PaneResizer width={listWidth} label="Resize changed files" onChange={setListWidth} />
 
         <div className="sc-detail" ref={detail} tabIndex={-1}>
-          {active && target ? (
+          {target && (active || patch !== null || diffError) ? (
             <Diff
               key={JSON.stringify([tab, target, diffRevision])}
+              active={active}
               target={target}
-              text={patch}
+              text={tab === "changes" && changesError ? null : patch}
               error={tab === "changes" && changesError ? "Refresh to load this diff." : diffError}
               landing={landing}
               onQuote={active ? onQuote : undefined}

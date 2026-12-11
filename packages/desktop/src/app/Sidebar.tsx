@@ -4,7 +4,6 @@ import {
   FolderOpenRegular,
   FolderTreeRegular,
   LighthouseRegular,
-  GitCommitHorizontalRegular,
   Message4Regular,
   SafeLockRegular,
   Settings5Regular,
@@ -13,7 +12,7 @@ import {
 import { FlashFilled } from "@mingcute/react/core-filled";
 import { displayPath } from "../shared/display-path";
 
-export type AppView = "chat" | "terminal" | "git" | "architecture" | "files" | "queue";
+export type AppView = "chat" | "terminal" | "project" | "architecture" | "queue";
 
 export function Sidebar({
   view,
@@ -63,25 +62,13 @@ export function Sidebar({
       </button>
       <button
         type="button"
-        className={`ghost icon-button files-toggle${view === "files" ? " active" : ""}`}
-        onClick={() => onSelectView("files")}
-        aria-label="Files"
-        aria-pressed={view === "files"}
-        title="Files"
+        className={`ghost icon-button project-toggle${view === "project" ? " active" : ""}`}
+        onClick={() => onSelectView("project")}
+        aria-label="Project"
+        aria-pressed={view === "project"}
+        title="Project"
       >
         <FolderTreeRegular size={18} />
-      </button>
-      <button
-        type="button"
-        className={`ghost icon-button sc-toggle${
-          view === "git" ? " active" : ""
-        }`}
-        onClick={() => onSelectView("git")}
-        aria-label="Source control"
-        aria-pressed={view === "git"}
-        title="Source control"
-      >
-        <GitCommitHorizontalRegular size={18} />
       </button>
       <button
         type="button"

@@ -5,6 +5,8 @@ import { chooseReviewPath, sortReviewFiles, type ChangeInfo, type CommitInfo, ty
 
 type RequestArgs = Record<string, unknown>;
 
+export type ReviewTab = "changes" | "commits";
+
 export type ReviewTarget = {
   workspace: string;
   path: string;
@@ -15,7 +17,7 @@ export type ReviewTarget = {
 
 function useRequest<T>(command: string, args: RequestArgs | null, revision: number, enabled: boolean) {
   const [result, setResult] = useState<{
-    args: RequestArgs; revision: number; value: T | null; error: string;
+    args: RequestArgs; revision: number; valueRevision: number; value: T | null; error: string;
   } | null>(null);
   const current = result?.args === args ? result : null;
   const ready = current?.revision === revision;
@@ -26,15 +28,20 @@ function useRequest<T>(command: string, args: RequestArgs | null, revision: numb
     let cancelled = false;
     invoke<T>(command, args)
       .then((value) => {
-        if (!cancelled) setResult({ args, revision, value, error: "" });
+        if (!cancelled) setResult((previous) => ({
+          args, revision, value, error: "",
+          // A refresh with identical content keeps the current diff position.
+          valueRevision: previous?.args === args && Object.is(previous.value, value)
+            ? previous.valueRevision : revision,
+        }));
       })
       .catch((error) => {
-        if (!cancelled) setResult({ args, revision, value: null, error: errorText(error) });
+        if (!cancelled) setResult({ args, revision, valueRevision: revision, value: null, error: errorText(error) });
       });
     return () => { cancelled = true; };
   }, [command, args, revision, enabled, loaded]);
 
-  return { value: current?.value ?? null, error: ready ? current.error : "", ready };
+  return { value: current?.value ?? null, valueRevision: current?.valueRevision, error: ready ? current.error : "", ready };
 }
 
 function useSelection(files: ReviewFile[] | null) {
@@ -65,27 +72,29 @@ function useReviewPatch(
   );
   const args = useMemo(() => target ? { target, workspace } : null, [target, workspace]);
   const patch = useRequest<string>("git_review_diff", args, revision, enabled);
-  return { target, patch: patch.ready ? patch.value : null, diffError: patch.error };
+  return { target, patch: patch.value, diffError: patch.error, diffRevision: patch.valueRevision };
 }
 
 export function useSourceControl({
   active,
+  tab,
   workspace,
   changes,
   changesReady,
   refreshToken,
+  commitRevision,
 }: {
   active: boolean;
+  tab: ReviewTab;
   workspace: string;
   changes: ChangeInfo[] | null;
   changesReady: boolean;
   refreshToken: number;
+  commitRevision: number;
 }) {
-  const [tab, setTab] = useState<"changes" | "commits">("changes");
   const [selectedCommit, setSelectedCommit] = useState<string | null>(null);
-  const [commitRevision, setCommitRevision] = useState(0);
-  const commitsActive = active && tab === "commits";
-  const changesActive = active && tab === "changes";
+  const isHistory = tab === "commits";
+  const commitsActive = active && isHistory;
   const logArgs = useMemo(() => ({ workspace }), [workspace]);
   const log = useRequest<CommitInfo[]>("git_log", logArgs, refreshToken, commitsActive);
   const commits = log.value ?? [];
@@ -96,27 +105,20 @@ export function useSourceControl({
   }, [commitHash, selectedCommit]);
   const commitArgs = useMemo(() => commitHash ? { hash: commitHash, workspace } : null, [commitHash, workspace]);
   const commitFiles = useRequest<ReviewFile[]>("git_commit_files", commitArgs, commitRevision, commitsActive);
-  const committed = useMemo(
-    () => commitFiles.value && sortReviewFiles(commitFiles.value),
-    [commitFiles.value],
+  const entries = isHistory ? commitFiles.value : changes;
+  const files = useMemo(() => entries && sortReviewFiles(entries), [entries]);
+  const selection = useSelection(files);
+  const review = useReviewPatch(
+    workspace, selection.file, commitHash ?? null,
+    isHistory ? commitRevision : refreshToken, active && (isHistory || changesReady),
   );
-  const uncommitted = useMemo(() => changes && sortReviewFiles(changes), [changes]);
-  const change = useSelection(uncommitted);
-  const history = useSelection(committed);
-  const selection = tab === "changes" ? change : history;
-  const files = tab === "changes" ? uncommitted : committed;
-  const workingPatch = useReviewPatch(workspace, change.file, null, refreshToken, changesActive && changesReady);
-  const commitPatch = useReviewPatch(workspace, history.file, commitHash ?? null, commitRevision, commitsActive);
-  const review = tab === "changes" ? workingPatch : commitPatch;
 
   return {
-    tab, setTab, commits, commit, setSelectedCommit, files, selection,
+    commits, commit, setSelectedCommit, files, selection,
     ...review,
-    diffRevision: tab === "changes" ? refreshToken : commitRevision,
-    refreshCommit: () => setCommitRevision((value) => value + 1),
-    error: tab === "commits" ? log.error : "",
-    loading: tab === "commits" && !log.ready,
-    loadingFiles: tab === "commits" && !commitFiles.ready,
+    error: log.error,
+    loading: isHistory && !log.ready,
+    loadingFiles: isHistory && !commitFiles.ready,
     filesError: commitFiles.error,
   };
 }

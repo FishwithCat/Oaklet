@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { Refresh3Regular } from "@mingcute/react/core-regular";
+import { FolderTreeRegular, Refresh3Regular } from "@mingcute/react/core-regular";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { homeDir } from "@tauri-apps/api/path";
@@ -32,6 +32,8 @@ import type { AppConfig } from "../features/settings/config";
 import "../styles/index.css";
 
 const Architecture = lazy(() => import("../features/architecture/Architecture"));
+const projectTabs = { files: "Files", changes: "Changes", commits: "Commits" } as const;
+type ProjectTab = keyof typeof projectTabs;
 
 function App() {
   const [closing, setClosing] = useState(false);
@@ -39,6 +41,8 @@ function App() {
   const [home, setHome] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [view, setView] = useState<AppView>("chat");
+  const [projectTab, setProjectTab] = useState<ProjectTab>("files");
+  const [commitRevision, setCommitRevision] = useState(0);
   const [filesOpened, setFilesOpened] = useState(false);
   const [pendingFile, setPendingFile] = useState<(FileTarget & { workspace: string }) | null>(null);
   const [fileWorkspaces, setFileWorkspaces] = useState<string[]>([]);
@@ -68,6 +72,8 @@ function App() {
   const worktrees = useSessionWorktrees(session.tabs.map((tab) => tab.id), workspaceTick);
   const worktreeInfo = worktrees.infos[session.activeTabId] ?? null;
   const viewWorkspace = worktreeInfo?.directory ?? (session.activeTabId ? "" : (workspace ?? ""));
+  const projectAvailable = Boolean(viewWorkspace) && !worktreeInfo?.missing;
+  const filesActive = view === "project" && projectTab === "files" && projectAvailable;
 
   async function send(text: string, attachments: Attachment[], mode: SendMode, retryWorktree?: boolean) {
     const id = session.activeTabId;
@@ -134,7 +140,7 @@ function App() {
   }, [config?.allowAllCommands]);
 
   const { changes, changesError, changesReady } = useGitChanges({
-    enabled: config !== null && Boolean(viewWorkspace) && !worktreeInfo?.missing,
+    enabled: config !== null && projectAvailable,
     workspace: viewWorkspace,
     refreshToken: workspaceTick + savedTick,
   });
@@ -207,12 +213,24 @@ function App() {
   }
 
   function selectView(next: AppView) {
-    if (next !== view && (next === "git" || next === "chat")) {
+    if (next !== view && (next === "project" || next === "chat")) {
       setWorkspaceTick((value) => value + 1);
     }
-    if (next === "files") setFilesOpened(true);
+    if (next === "project") setFilesOpened(true);
     if (next === "architecture") setArchitectureOpened(true);
     setView(next);
+  }
+
+  function selectProjectTab(next: ProjectTab) {
+    if (projectTab === "files" && next !== "files") {
+      setWorkspaceTick((value) => value + 1);
+    }
+    setProjectTab(next);
+  }
+
+  function refreshProject() {
+    if (projectTab === "commits") setCommitRevision((value) => value + 1);
+    setWorkspaceTick((value) => value + 1);
   }
 
   const quoteInChat = session.activeTabId ? (quote: string) => {
@@ -224,7 +242,8 @@ function App() {
     if (!viewWorkspace) return;
     setFilesOpened(true);
     setPendingFile({ ...target, workspace: viewWorkspace });
-    setView("files");
+    setProjectTab("files");
+    setView("project");
   }, [viewWorkspace]);
 
   useEffect(() => {
@@ -257,7 +276,7 @@ function App() {
         event.preventDefault();
         return;
       }
-      const action = agentShortcut(event, view, session.running);
+      const action = agentShortcut(event, filesActive ? "files" : view, session.running);
       if (!action) return;
 
       if (settingsOpen) {
@@ -487,16 +506,52 @@ function App() {
           />
         ))}
 
+        {view === "project" && (
+          <>
+            <header className="view-bar tab-bar">
+              <span className="view-bar-icon" aria-hidden="true"><FolderTreeRegular size={14} /></span>
+              <nav className="view-tabs" aria-label="Project views">
+                {(Object.keys(projectTabs) as ProjectTab[]).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    className={`view-tab${projectTab === tab ? " active" : ""}`}
+                    aria-pressed={projectTab === tab}
+                    onClick={() => selectProjectTab(tab)}
+                  >
+                    {projectTabs[tab]}
+                    {tab === "changes" && projectAvailable && !!changes?.length && (
+                      <span className="sc-tab-count">{changes.length}</span>
+                    )}
+                  </button>
+                ))}
+              </nav>
+              <button
+                type="button"
+                className="ghost icon-button view-bar-refresh"
+                onClick={refreshProject}
+                disabled={!projectAvailable}
+                aria-label="Refresh project"
+                title="Refresh project"
+              >
+                <Refresh3Regular size={14} />
+              </button>
+            </header>
+            {worktreeInfo?.missing && <p className="sc-note" role="status">This chat’s worktree is missing.</p>}
+          </>
+        )}
+
         {viewWorkspace && (
           <SourceControl
             key={viewWorkspace}
-            active={view === "git"}
+            activeTab={view === "project" && projectAvailable && projectTab !== "files" ? projectTab : null}
             workspace={viewWorkspace}
             changes={changes}
             changesError={changesError}
             changesReady={changesReady}
             refreshToken={workspaceTick + savedTick}
-            onRefresh={() => setWorkspaceTick((value) => value + 1)}
+            commitRevision={commitRevision}
+            onRefresh={refreshProject}
             onQuote={quoteInChat}
           />
         )}
@@ -508,7 +563,7 @@ function App() {
               if (handle) filesRefs.current.set(directory, handle);
               else filesRefs.current.delete(directory);
             }}
-            active={view === "files" && directory === viewWorkspace && !worktreeInfo?.missing}
+            active={filesActive && directory === viewWorkspace}
             workspace={directory}
             refreshToken={workspaceTick}
             changes={directory === viewWorkspace ? changes : null}

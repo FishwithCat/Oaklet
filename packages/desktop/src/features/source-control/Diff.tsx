@@ -37,11 +37,15 @@ function readSnapshot(file: DiffFile | undefined): Snapshot | null {
   return file?.indexLine ? { fileHeader: file.header, indexLine: file.indexLine } : null;
 }
 
-function ImageDiff({ target, file }: { target: ReviewTarget; file: DiffFile }) {
+function ImageDiff({ target, file, active }: { target: ReviewTarget; file: DiffFile; active: boolean }) {
   const [src, setSrc] = useState("");
   const [error, setError] = useState("");
   const [enlarged, setEnlarged] = useState(false);
   const { path } = target;
+
+  useEffect(() => {
+    if (!active) setEnlarged(false);
+  }, [active]);
 
   useEffect(() => {
     const snapshot = readSnapshot(file);
@@ -61,7 +65,7 @@ function ImageDiff({ target, file }: { target: ReviewTarget; file: DiffFile }) {
       <button type="button" className="diff-image-button" title="Enlarge image" aria-label={`Enlarge ${path}`} onClick={() => setEnlarged(true)}>
         <img src={src} alt={path} />
       </button>
-      {enlarged && <ImageLightbox src={src} alt={path} onClose={() => setEnlarged(false)} />}
+      {active && enlarged && <ImageLightbox src={src} alt={path} onClose={() => setEnlarged(false)} />}
     </div>
   );
 }
@@ -149,6 +153,7 @@ function Gap({ range, state, tail, onExpand, path }: {
 }
 
 type DiffProps = {
+  active: boolean;
   target: ReviewTarget;
   text: string | null;
   error: string;
@@ -197,7 +202,7 @@ export function Diff(props: DiffProps) {
 }
 
 function FileDiff({
-  target, files, snapshot, details, detailsError, landing, onPreviousFile, onNextFile, onQuote,
+  active, target, files, snapshot, details, detailsError, landing, onPreviousFile, onNextFile, onQuote,
 }: DiffProps & { files: DiffFile[]; snapshot: Snapshot | null; details?: ReviewDetails; detailsError?: string }) {
   const hunks = useMemo(() => files.flatMap((file) => file.hunks), [files]);
   const { offsets, lineCount } = useMemo(() => hunkOffsets(hunks), [hunks]);
@@ -335,7 +340,7 @@ function FileDiff({
         ) : hunks.length > 0 && gap(hunks.length)}
         {binary && (
           isImagePath(target.path) || (target.oldPath && isImagePath(target.oldPath)) ? (
-            <ImageDiff target={target} file={binary} />
+            <ImageDiff target={target} file={binary} active={active} />
           ) : <p className="diff-binary">Binary file</p>
         )}
         {!binary && hunks.length === 0 && <p className="diff-binary">File metadata changed. No line changes.</p>}

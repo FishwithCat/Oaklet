@@ -49,7 +49,7 @@ another folder. Oaklet focuses the workspace window if it's already open.
    opens it as a workspace in its own window.
 3. Go to **Chat** and send a request such as “Explain what this project does
    and show me where to start.” When Oaklet edits files, expand the change
-   cards in chat or open **Source control** to review the edits.
+   cards in chat or open **Project → Changes** to review the edits.
 
 Oaklet can run commands automatically by default. To review commands before
 they run, turn off **Run commands without approval** in **Settings → Commands**.
@@ -62,10 +62,10 @@ they run, turn off **Run commands without approval** in **Settings → Commands*
   conversation into a multi-step queue task, see below.
 - **History** — Press **⌘R** on Mac or **Ctrl+R** on Windows and Linux to reopen
   a saved chat. Your conversations stay available after you close the app.
-- **Files** — Browse or edit project files. Select text and choose **Quote in
-  Chat** to include it in your message.
-- **Source control** — Review uncommitted changes and browse past commits. Use
-  the branch menu in the sidebar to switch branches.
+- **Project** — Browse and edit files in **Files**, review uncommitted edits in
+  **Changes**, and browse history in **Commits**. Select text and choose **Quote
+  in Chat** to include it in your message. Use the sidebar branch menu to
+  switch branches.
 - **Terminal** — Run commands in your project. Use **Send to Terminal** on
   selected chat text to run it in the active terminal.
 - **Architecture** — View project diagrams. To create one, click **Generate

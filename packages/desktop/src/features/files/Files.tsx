@@ -8,7 +8,6 @@ import {
   CopyRegular,
   Document2Regular,
   EyeRegular,
-  FolderTreeRegular,
   Refresh3Regular,
   RightSmallRegular,
 } from "@mingcute/react/core-regular";
@@ -136,7 +135,10 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
   }, [active, preview, html]);
 
   useEffect(() => {
-    if (!active) setSearchOpen(false);
+    if (!active) {
+      setSearchOpen(false);
+      setEnlarged(false);
+    }
   }, [active]);
 
   useEffect(() => {
@@ -255,22 +257,6 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
         void save();
       }
     }}>
-      <header className="view-bar">
-        <span className="view-bar-icon" aria-hidden="true">
-          <FolderTreeRegular size={14} />
-        </span>
-        <span className="view-bar-title">Files</span>
-        <button
-          type="button"
-          className="ghost icon-button view-bar-refresh"
-          onClick={onRefresh}
-          disabled={busy}
-          aria-label="Refresh files"
-          title="Refresh files"
-        >
-          <Refresh3Regular size={14} />
-        </button>
-      </header>
       <div className="files-body" style={{ "--files-browser-width": `${browserWidth}px` } as CSSProperties}>
         <FileTree
           workspace={workspace}
@@ -343,7 +329,7 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
           </> : <div className="files-empty files-placeholder">Select a file to view or edit.</div>}
         </div>
       </div>
-      {image && enlarged && <ImageLightbox src={image.src} alt={image.path} onClose={() => setEnlarged(false)} />}
+      {active && image && enlarged && <ImageLightbox src={image.src} alt={image.path} onClose={() => setEnlarged(false)} />}
       {searchOpen && (
         <FileSearch
           workspace={workspace}

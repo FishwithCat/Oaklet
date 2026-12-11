@@ -1,7 +1,7 @@
 .files-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
 .files-panel[hidden] { display: none; }
 .files-body { display: flex; flex: 1; min-height: 0; overflow: hidden; }
-.files-browser { width: var(--files-browser-width, 300px); min-width: 150px; max-width: 35%; flex-shrink: 0; overflow: auto; border-right: 1px solid var(--border); padding: 0; }
+.files-browser { width: var(--files-browser-width, 300px); min-width: 150px; max-width: 35%; flex-shrink: 0; overflow: auto; border-right: 1px solid var(--border); padding: 8px 0 0; }
 .files-toolbar { display: flex; flex-shrink: 0; align-items: center; gap: 4px; height: 32px; padding: 0 4px 0 8px; border-bottom: 1px solid var(--border); }
 .files-breadcrumbs { display: flex; align-items: center; gap: 1px; flex: 0 1 auto; min-width: 0; height: 100%; overflow: hidden; font-size: 12px; color: var(--muted); }
 .files-crumb { display: flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; padding: 2px 4px; border-radius: 4px; white-space: nowrap; }
@@ -65,8 +65,6 @@ button.files-entry.selected, button.files-entry.selected:hover:not(:disabled) { 
 .files-empty { color: var(--muted); padding: 16px; font-size: 13px; }
 .files-placeholder { margin: auto; }
 .files-error { color: var(--red); background: var(--danger-bg); padding: 12px; margin: 0; overflow-wrap: anywhere; font-size: 13px; }
-.sidebar .files-toggle { width: 36px; height: 36px; }
-.sidebar .files-toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .files-tree-spacer { flex: none; width: 12px; }
 .files-tree-status { color: var(--muted); margin: 4px 0; padding: 4px; font-size: 12px; }
 .files-entry:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }

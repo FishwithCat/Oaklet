@@ -481,24 +481,24 @@ pending-request state.
   removes spill files older than 30 days.
 - Chat streams Markdown and shows thinking and tool calls in expandable rows.
   File edits from `write_file`, `edit_file`, and `apply_patch` show an inline
-  diff with added and removed line counts. In addition to **Files**, the
-  terminal and source-control diffs support **Quote in Chat**.
-- **Files** previews Markdown. Save with **⌘S** on macOS or **Ctrl+S** on
+  diff with added and removed line counts. The Project editor, Project diffs,
+  and terminal support **Quote in Chat**.
+- **Project → Files** previews Markdown. Save with **⌘S** on macOS or **Ctrl+S** on
   Windows and Linux.
   The copy button next to the path copies the absolute path.
 - **Terminal** uses a PTY for each tab and keeps 5,000 lines of scrollback.
-- **Source control** shows uncommitted changes and the last 100 commits. Diff
-  previews are limited to 1 MiB and paginated at 200 lines. The branch menu
-  refreshes on open and can refresh on demand. Switching branches is disabled
-  during a run, prompts before carrying uncommitted changes, and closes the
-  open file.
+- In **Project**, **Changes** shows uncommitted edits and **Commits** shows the
+  last 100 commits. Diff previews are limited to 1 MiB and paginated at 200
+  lines. The branch menu refreshes on open and can refresh on demand. Switching
+  branches is disabled during a run, prompts before carrying uncommitted changes,
+  and closes the open file.
 
 ### Session worktrees
 
 Start a new chat with `/worktree` to create a branch and checkout under
 `.agents/worktrees/` from the current commit. The chat shows its checkout path
-and branch. The selected chat's checkout sets the directory for Files, Source
-control, Architecture, Skills, and new terminals. Existing terminals retain
+and branch. The selected chat's checkout sets the directory for Project,
+Architecture, Skills, and new terminals. Existing terminals retain
 their directories and processes. History groups the session under its source
 project.
 
