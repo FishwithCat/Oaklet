@@ -88,7 +88,7 @@ pub(crate) fn push_note(text: &str) -> Option<&str> {
     Some(rest.trim())
 }
 
-const CARD_FINISHED: &str =
+pub(crate) const CARD_FINISHED: &str =
     "This card has finished. Use Continue in Queue to retry the failed card.";
 
 /// A card session accepts input only while its card is the live running card.
@@ -1358,6 +1358,7 @@ fn render_card_brief(
          - 只做当前卡；不要开始后面的卡，也不要改已完成的卡。\n\
          - 开始前调用 task_step(started)；验证通过后调用 task_step(done, summary=...)。\n\
          - summary 必须写：改了什么、怎么验证的、下一张卡需要注意什么；上限 800 字符。\n\
+         - 完成前处理并验证每条 Card steer；在 steer_results 中按编号记录每条的处理和验证结果。任何一条无法完成时，调用 task_step(failed, note)。\n\
          - done 会自动 add/commit 当前 worktree；不要自行执行 git commit。\n\
          - done 后立即结束本轮，不要继续工作；下一张卡会自动开始。\n\
          - 如果这是最后一张卡，done 后用一段话总结整个任务。\n\

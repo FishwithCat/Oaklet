@@ -23,6 +23,8 @@ export function TaskCard({
   loadSession,
   sendToSession,
   onApproval,
+  draft,
+  onDraftChange,
 }: {
   task: TaskView;
   step: TaskStepView;
@@ -30,6 +32,8 @@ export function TaskCard({
   loadSession: (id: string) => Promise<boolean>;
   sendToSession: (id: string, text: string, mode?: SendMode) => Promise<boolean>;
   onApproval: (sessionId: string, item: ToolItem, choice: ApprovalChoice) => void;
+  draft: string;
+  onDraftChange: (sessionId: string, text: string, sent?: string) => void;
 }) {
   const [loadState, setLoadState] = useState<"idle" | "loading" | "failed">("idle");
   const [diffOpen, setDiffOpen] = useState(false);
@@ -252,11 +256,18 @@ export function TaskCard({
         </div>
       )}
 
-      {live && sessionId && (
+      {live && sessionId ? (
         <TaskCardComposer
           sessionId={sessionId}
+          text={draft}
+          onChange={(text, sent) => onDraftChange(sessionId, text, sent)}
           onSend={(id, text) => sendToSession(id, text, "steer")}
         />
+      ) : draft.trim() && (
+        <div className="queue-card-pending">
+          <span className="queue-card-label">Unsent draft</span>
+          <p>{draft}</p>
+        </div>
       )}
     </section>
   );

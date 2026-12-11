@@ -201,6 +201,7 @@ fn live_runs_override_the_persisted_view() {
             window: "main".into(),
             cancel,
             send_pending_on_stop: false,
+            card_input: None,
             view: Arc::new(Mutex::new(view)),
         },
     );
@@ -236,6 +237,7 @@ fn busy_state() -> ChatState {
             window: "main".into(),
             cancel,
             send_pending_on_stop: false,
+            card_input: None,
             view: Arc::new(Mutex::new(view)),
         },
     );

@@ -158,6 +158,7 @@ impl RunContext {
         if self.finished.swap(true, Ordering::SeqCst) {
             return;
         }
+        self.close_card_input();
         if status == "done" {
             self.record_plan();
         }
@@ -270,6 +271,9 @@ impl RunContext {
         let discard_pending = {
             let mut live = self.state.chat.live();
             let run = live.runs.remove(&self.run_id);
+            if self.task_id.is_some() {
+                live.notices.remove(&self.session_id);
+            }
             let send_pending = run.is_some_and(|run| run.send_pending_on_stop)
                 && !live.closing.contains(&self.window_label);
             let discard_pending = !send_pending
@@ -287,7 +291,11 @@ impl RunContext {
         };
 
         let mut followup = None;
-        if save_error.is_none() && !discard_pending && !session.pending.is_empty() {
+        if self.task_id.is_none()
+            && save_error.is_none()
+            && !discard_pending
+            && !session.pending.is_empty()
+        {
             match self.prepare_resume(&session.workspace) {
                 Ok(run) => followup = run,
                 Err(error) => {
@@ -374,7 +382,8 @@ impl RunContext {
             if let Some(app) = &self.app {
                 run.spawn(app.clone());
             }
-        } else if save_error.is_none()
+        } else if self.task_id.is_none()
+            && save_error.is_none()
             && status != "stopped"
             && self.state.chat.pending_views(&self.session_id).is_empty()
         {

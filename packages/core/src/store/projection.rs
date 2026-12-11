@@ -250,7 +250,7 @@ pub(super) fn save_surface(
                 _ => None,
             }),
     );
-    let known = known
+    let mut known = known
         .into_iter()
         .map(|message| Ok((message_id(&message)?, message)))
         .collect::<Result<HashMap<_, _>, String>>()?;
@@ -275,6 +275,14 @@ pub(super) fn save_surface(
                     return Err("Invalid repaired tool result.".into());
                 }
             } else {
+                // Card runs can restore their exact steer messages from before a checkpoint.
+                if matches!(id, MessageId::Stored(_)) && !known.contains_key(&id) {
+                    known.extend(
+                        super::sessions::card_steers_with(conn, session)?
+                            .into_iter()
+                            .map(|(seq, message)| (MessageId::Stored(seq), message)),
+                    );
+                }
                 let prior = known
                     .get(&id)
                     .ok_or("The conversation changed; context identity is no longer present.")?;
@@ -382,6 +390,23 @@ mod tests {
             checkpoint(user("<compacted-summary>Goal: finish</compacted-summary>")),
             MessageId::Checkpoint,
         )
+    }
+
+    #[test]
+    fn a_card_can_restore_a_steer_after_compaction() {
+        let store = Store::in_memory().unwrap();
+        store.create_task_card_session("s", "/tmp", 1).unwrap();
+        let seq = store.append_card_steer("s", NewUserTurn {
+            message: user("Keep the setting."),
+            display: Some(json!({"cardSteer": true, "text": "Keep the setting."})),
+            title: None,
+        }).unwrap();
+        let context = ContextUsage { used: 1000, window: 8192, segments: Vec::new() };
+        store.apply_surface("s", seq, &[checkpoint_message()], (5000, 1000), context.clone(), 3).unwrap();
+        let (_, version) = store.context_snapshot("s").unwrap();
+        let steer = store.card_steers("s").unwrap().pop().unwrap().1;
+        store.apply_surface("s", version, &[checkpoint_message(), steer.clone()], (5000, 1000), context, 4).unwrap();
+        assert_eq!(store.context_snapshot("s").unwrap().0.last(), Some(&steer));
     }
 
     #[test]

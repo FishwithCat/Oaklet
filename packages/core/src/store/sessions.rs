@@ -1,12 +1,17 @@
 //! Session rows, metadata, and UI windows.
 
 use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Value, json};
 
-use super::events::{decode_events, latest_plan, plan_state, read_last_step, read_page};
-use super::{
-    ContextUsage, PlanRecord, PlanState, Session, SessionKind, SessionMeta, SessionSummary,
-    SessionWindow, Store,
+use super::events::{
+    append_events, decode_events, latest_plan, next_seq, plan_state, read_events, read_last_step,
+    read_page,
 };
+use super::{
+    ContextUsage, EventPayload, NewUserTurn, PlanRecord, PlanState, Session, SessionKind,
+    SessionMeta, SessionSummary, SessionWindow, Store,
+};
+use crate::shared::context::{MessageId, identify};
 
 const SESSION_COLUMNS: &str = "id, workspace, title, turns, created_at, updated_at, \
      context_used, context_window, context_segments";
@@ -73,7 +78,79 @@ fn to_session(conn: &Connection, row: SessionRow) -> Result<Session, String> {
     })
 }
 
+pub(super) fn card_steers_with(conn: &Connection, session: &str) -> Result<Vec<(i64, Value)>, String> {
+    Ok(read_events(
+        conn,
+        "SELECT seq, payload, created_at FROM session_events WHERE session_id = ?1 \
+         AND json_extract(payload, '$.display.cardSteer') = 1 ORDER BY seq",
+        &[&session],
+    )?
+    .into_iter()
+    .filter_map(|event| match event.payload {
+        EventPayload::Message { message, .. } => {
+            Some((event.seq, identify(message, MessageId::Stored(event.seq))))
+        }
+        _ => None,
+    })
+    .collect())
+}
+
 impl Store {
+    pub(crate) fn append_card_steer(
+        &self,
+        session: &str,
+        turn: NewUserTurn,
+    ) -> Result<i64, String> {
+        let mut conn = self.connection()?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|error| error.to_string())?;
+        let seq = next_seq(&tx, session)?;
+        let mut message = turn.message;
+        let label = format!(
+            "Card steer #{seq}. Address and verify this request before completing the card."
+        );
+        match &mut message["content"] {
+            Value::Array(parts) => parts.insert(0, json!({"type": "text", "text": label})),
+            content => *content = json!(format!("{label}\n\n{}", content.as_str().unwrap_or(""))),
+        }
+        append_events(
+            &tx,
+            session,
+            &[EventPayload::Message {
+                message,
+                display: turn.display,
+            }],
+            super::now_ms(),
+        )?;
+        tx.commit().map_err(|error| error.to_string())?;
+        Ok(seq)
+    }
+
+    pub(crate) fn card_steers(&self, session: &str) -> Result<Vec<(i64, Value)>, String> {
+        let conn = self.connection()?;
+        card_steers_with(&conn, session)
+    }
+
+    pub(crate) fn append_card_job_notice(&self, session: &str, text: &str) -> Result<i64, String> {
+        let mut conn = self.connection()?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|error| error.to_string())?;
+        let seq = next_seq(&tx, session)?;
+        append_events(
+            &tx,
+            session,
+            &[EventPayload::Notice {
+                tone: "muted".into(),
+                text: text.into(),
+            }],
+            super::now_ms(),
+        )?;
+        tx.commit().map_err(|error| error.to_string())?;
+        Ok(seq)
+    }
+
     pub(super) fn get_with(conn: &Connection, id: &str) -> Result<Option<Session>, String> {
         let row = conn
             .query_row(

@@ -10,6 +10,7 @@ import {
   applyDeltas,
   applyEditedSend,
   applyPending,
+  applyRecorded,
   applySteered,
   applyStreamReset,
   applyToolResult,
@@ -39,6 +40,18 @@ const session = (overrides = {}) => ({
   compacting: false,
   activeRunId: null,
   ...overrides,
+});
+
+test("a card job notice survives a stale terminal snapshot and stays read-only", () => {
+  const first = { kind: "user", text: "Card brief", seq: 1 };
+  const notice = { kind: "notice", tone: "muted", text: "Job finished.", seq: 3, cardJob: true };
+  const tab = session({ firstSeq: 1, items: [first] });
+  const live = applyRecorded(tab, notice);
+  const finished = mergeWindow(live, session({ firstSeq: 1, items: [first], running: false }));
+  assert.equal(finished.running, false);
+  assert.deepEqual(finished.items, [first, notice]);
+  assert.equal(applyRecorded(finished, notice), finished);
+  assert.deepEqual(mergeWindow(finished, session({ firstSeq: 1, items: [first, notice], running: false })).items, [first, notice]);
 });
 
 const delta = (kind, text, runId = "run-1") => ({

@@ -18,6 +18,7 @@ pub use input::IncomingAttachment;
 pub use notices::JobNotice;
 pub(crate) use notices::job_settled;
 pub use run::RunContext;
+pub(crate) use run::include_card_steers;
 #[cfg(test)]
 pub(crate) use run::settle_on_panic;
 pub(crate) use run::start_task_run;
@@ -28,6 +29,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tauri::{AppHandle, Emitter};
 
 use crate::AppState;
 use crate::store::{self, ContextUsage, RunEnd, StepUsage, Store};
@@ -269,6 +271,9 @@ impl ChatLive {
                 .is_some_and(|queue| !queue.is_empty());
         let run_id = run.map(|(id, handle)| {
             handle.send_pending_on_stop = send_pending;
+            if let Some(input) = &mut handle.card_input {
+                input.open = false;
+            }
             handle.cancel.cancel();
             id.clone()
         });
@@ -302,7 +307,21 @@ struct RunHandle {
     window: String,
     cancel: CancelHandle,
     send_pending_on_stop: bool,
+    card_input: Option<CardInput>,
     view: Arc<Mutex<SessionView>>,
+}
+
+struct CardInput {
+    open: bool,
+    presented_through: i64,
+}
+
+fn emit_recorded(app: &AppHandle, window: &str, session: &str, item: Value) {
+    let _ = app.emit_to(
+        window,
+        "agent:recorded",
+        json!({"sessionId": session, "item": item}),
+    );
 }
 
 struct SessionOperation {
@@ -457,6 +476,37 @@ impl ChatState {
     /// Take the job notices queued while a run of this session was busy.
     pub fn take_notices(&self, session_id: &str) -> Vec<JobNotice> {
         self.live().notices.remove(session_id).unwrap_or_default()
+    }
+
+    fn send_card_steer(
+        &self,
+        session: &str,
+        window: &str,
+        text: &str,
+        mut turn: store::NewUserTurn,
+    ) -> Result<(SessionView, Value), String> {
+        let live = self.live();
+        let run = live.runs.iter().find(|(_, run)| run.session_id == session);
+        crate::tasks::guard_card_send(&self.store, session, text, run.is_some())?;
+        let (id, run) = run.ok_or(crate::tasks::CARD_FINISHED)?;
+        if run.window != window {
+            return Err("This card is running in another window.".into());
+        }
+        if live.closing.contains(window) || !run.card_input.as_ref().is_some_and(|input| input.open)
+        {
+            return Err("This card is finishing and cannot accept more input.".into());
+        }
+        let mut display = turn.display.take().unwrap_or_else(|| json!({"text": text}));
+        display["steer"] = json!(true);
+        display["cardSteer"] = json!(true);
+        display["runId"] = json!(id);
+        let mut item = user_item(text, Some(&display));
+        turn.display = Some(display);
+        let seq = self.store.append_card_steer(session, turn)?;
+        item["seq"] = json!(seq);
+        let mut view = run.view();
+        view.items.push(item.clone());
+        Ok((view.clone(), item))
     }
 
     /// Queue a message for a busy session. Returns the turn unchanged when the

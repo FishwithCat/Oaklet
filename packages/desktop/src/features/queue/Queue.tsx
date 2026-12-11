@@ -73,6 +73,7 @@ export function Queue({
   const [filter, setFilter] = useState<TaskFilter>("all");
   const [sort, setSort] = useState<TaskSort>("priority");
   const [savingPriority, setSavingPriority] = useState(false);
+  const [cardDrafts, setCardDrafts] = useState<Record<string, string>>({});
   const counts = useMemo(() => taskCounts(tasks), [tasks]);
   const visible = useMemo(
     () => sortTasks(filterTasks(tasks, filter), sort),
@@ -293,6 +294,14 @@ export function Queue({
               loadSession={loadSession}
               sendToSession={sendToSession}
               onCardApproval={onCardApproval}
+              drafts={cardDrafts}
+              onDraftChange={(id, text, sent) => setCardDrafts((current) => {
+                if (sent !== undefined && current[id] !== sent) return current;
+                const next = { ...current };
+                if (text) next[id] = text;
+                else delete next[id];
+                return next;
+              })}
             />
           ) : (
             <div className="queue-detail-empty">
@@ -319,6 +328,8 @@ function TaskDetail({
   loadSession,
   sendToSession,
   onCardApproval,
+  drafts,
+  onDraftChange,
 }: {
   task: TaskView;
   savingPriority: boolean;
@@ -331,6 +342,8 @@ function TaskDetail({
   sessions: Record<string, SessionView>;
   loadSession: (id: string) => Promise<boolean>;
   sendToSession: (id: string, text: string, mode?: SendMode) => Promise<boolean>;
+  drafts: Record<string, string>;
+  onDraftChange: (id: string, text: string, sent?: string) => void;
   onCardApproval: (
     sessionId: string,
     item: ToolItem,
@@ -505,6 +518,8 @@ function TaskDetail({
             loadSession={loadSession}
             sendToSession={sendToSession}
             onApproval={onCardApproval}
+            draft={drafts[selectedCard.sessionId ?? ""] ?? ""}
+            onDraftChange={onDraftChange}
           />
         )}
       </div>

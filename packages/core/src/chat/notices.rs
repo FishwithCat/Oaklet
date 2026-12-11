@@ -7,7 +7,7 @@ use super::{
     run::{RunContext, RunInput, RunTrigger, start_run},
 };
 use crate::SharedState;
-use crate::store::NewUserTurn;
+use crate::store::{NewUserTurn, SessionKind};
 use crate::tools::CancelHandle;
 
 /// Largest job output a completion notice carries inline; a bigger one leaves
@@ -48,6 +48,19 @@ pub(crate) fn job_settled(
     let session_id = job.owner.session_id.clone();
     let window = job.owner.window.clone();
     let chat = &state.chat;
+    match chat.store.session_kind(&session_id) {
+        Ok(Some(SessionKind::TaskCard)) => {
+            match record_card_job(chat, &session_id, notice) {
+                Ok(item) => super::emit_recorded(app, &window, &session_id, item),
+                Err(error) => crate::shared::log::key(format_args!(
+                    "[oaklet] could not save card job notice: {error}"
+                )),
+            }
+            return;
+        }
+        Ok(Some(SessionKind::Chat)) => {}
+        _ => return,
+    }
     // A plan under review must not be bypassed by a job completion.
     let pending = chat
         .store
@@ -84,6 +97,32 @@ pub(crate) fn job_settled(
         crate::shared::log::key(format_args!("[oaklet] job notice not delivered: {error}"));
         queue_notice(chat, &session_id, notice);
     }
+}
+
+pub(super) fn record_card_job(
+    chat: &ChatState,
+    session: &str,
+    notice: JobNotice,
+) -> Result<Value, String> {
+    let mut live = chat.live();
+    let text = notice
+        .message
+        .pointer("/content/0/text")
+        .and_then(Value::as_str)
+        .ok_or("The background job did not provide a notice.")?;
+    let seq = chat.store.append_card_job_notice(session, text)?;
+    let item =
+        json!({"kind": "notice", "seq": seq, "tone": "muted", "text": text, "cardJob": true});
+    if let Some(run) = live.runs.values().find(|run| run.session_id == session) {
+        run.view().items.push(item.clone());
+        if run.card_input.as_ref().is_some_and(|input| input.open) {
+            live.notices
+                .entry(session.to_string())
+                .or_default()
+                .push(notice);
+        }
+    }
+    Ok(item)
 }
 
 /// Open one turn on an idle session so it reads a settled job's result.

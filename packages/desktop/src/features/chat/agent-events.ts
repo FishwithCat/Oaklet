@@ -71,6 +71,7 @@ export type SteeredEvent = PendingEvent & {
   runId: string;
   items: Item[];
 };
+export type RecordedEvent = { sessionId: string; item: Item };
 
 export type AgentEventHandlers = {
   onDelta: (event: DeltaEvent) => void;
@@ -87,6 +88,7 @@ export type AgentEventHandlers = {
   onStopped: (event: StoppedEvent) => void;
   onPending: (event: PendingEvent) => void;
   onSteered: (event: SteeredEvent) => void;
+  onRecorded: (event: RecordedEvent) => void;
 };
 
 export type RegisterListener = <T>(
@@ -150,6 +152,9 @@ export async function subscribeAgentEvents(
     );
     await add<SteeredEvent>("agent:steered", (payload) =>
       handlers.onSteered(payload),
+    );
+    await add<RecordedEvent>("agent:recorded", (payload) =>
+      handlers.onRecorded(payload),
     );
   } catch (error) {
     for (const unlisten of unlisteners) unlisten();

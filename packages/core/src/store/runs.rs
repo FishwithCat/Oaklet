@@ -268,12 +268,15 @@ impl Store {
         let tx = conn
             .transaction()
             .map_err(|error| format!("Could not recover old runs: {error}"))?;
-        let stale: Vec<(String, String)> = {
+        let stale: Vec<(String, String, bool)> = {
             let mut statement = tx
-                .prepare("SELECT id, session_id FROM runs WHERE status = 'running'")
+                .prepare(
+                    "SELECT r.id, r.session_id, s.kind = 'task_card' FROM runs r \
+                          JOIN sessions s ON s.id = r.session_id WHERE r.status = 'running'",
+                )
                 .map_err(|error| format!("Could not read old runs: {error}"))?;
             let rows = statement
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
                 .map_err(|error| format!("Could not read old runs: {error}"))?;
             rows.collect::<Result<Vec<_>, _>>()
                 .map_err(|error| format!("Could not read old runs: {error}"))?
@@ -289,7 +292,7 @@ impl Store {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        for (run_id, session_id) in &stale {
+        for (run_id, session_id, card) in &stale {
             tx.execute(
                 "UPDATE runs SET status = 'interrupted', finished_at = ?2 WHERE id = ?1",
                 params![run_id, now],
@@ -300,7 +303,11 @@ impl Store {
                 session_id,
                 &[EventPayload::Notice {
                     tone: tone.clone(),
-                    text: text.clone(),
+                    text: if *card {
+                        "Oaklet closed while this card was running. Use Continue in Queue to resume it.".into()
+                    } else {
+                        text.clone()
+                    },
                 }],
                 now,
             )?;

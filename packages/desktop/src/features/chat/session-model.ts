@@ -208,6 +208,7 @@ export function mergeWindow(
   incoming: SessionView,
 ): SessionView {
   const first = incoming.firstSeq;
+  const tail = incoming.items.reduce((seq, item) => Math.max(seq, item.seq ?? 0), 0);
   const items =
     first === null
       ? current.items
@@ -216,6 +217,8 @@ export function mergeWindow(
             (item) => item.seq !== undefined && item.seq < first,
           ),
           ...incoming.items,
+          ...current.items.filter((item) => item.kind === "notice" && item.cardJob &&
+            item.seq !== undefined && item.seq >= first && item.seq > tail),
         ];
   const firstSeq =
     current.firstSeq === null
@@ -306,6 +309,11 @@ export function applySteered(
     running: true,
     activeRunId: runId,
   }, queue);
+}
+
+export function applyRecorded(tab: SessionView, item: Item): SessionView {
+  if (item.seq === undefined || tab.items.some((row) => row.seq === item.seq)) return tab;
+  return withItems(tab, [...tab.items, item]);
 }
 
 /** Apply the authoritative view a successful send returned to the composer. */

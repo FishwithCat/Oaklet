@@ -116,12 +116,32 @@ pub async fn session_send(
             "This chat belongs to another workspace. Open that workspace in its own window.".into(),
         );
     }
-    crate::tasks::guard_card_send(
-        &store,
-        &session_id,
-        &text,
-        state.chat.has_live_run(&session_id),
-    )?;
+    if store.session_kind(&session_id)? == Some(store::SessionKind::TaskCard) {
+        if retry_worktree.is_some() || mentions::has(&text, "worktree") {
+            return Err("Card sessions cannot switch worktrees.".into());
+        }
+        if mode.unwrap_or(SendMode::Normal).with_mentions(&text) == SendMode::Queue {
+            return Err("Card messages must steer the running card.".into());
+        }
+        let text = text.trim();
+        let (message, display, _) =
+            build_user_turn(text, &attachments, &state.spill_root, &session_id)?;
+        let (session, item) = state.chat.send_card_steer(
+            &session_id,
+            window.label(),
+            text,
+            NewUserTurn {
+                message,
+                display: Some(display),
+                title: None,
+            },
+        )?;
+        super::emit_recorded(&app, window.label(), &session_id, item);
+        return Ok(SendResult {
+            session,
+            queued: true,
+        });
+    }
     if crate::tasks::push_note(&text).is_some() {
         return Err("Use /push in the composer to push this chat to the task queue.".into());
     }
@@ -245,6 +265,11 @@ pub async fn session_edit_message(
     text: String,
 ) -> Result<SessionView, String> {
     let meta = super::worktree::session_in_project(&state, window.label(), &session_id)?;
+    crate::tasks::guard_card_command(
+        state.chat.store(),
+        &session_id,
+        "Card records are read-only.",
+    )?;
     let (cancel_handle, cancel) = CancelHandle::new();
     let _operation =
         state

@@ -2,12 +2,15 @@ import { useState } from "react";
 
 export function TaskCardComposer({
   sessionId,
+  text,
+  onChange,
   onSend,
 }: {
   sessionId: string;
+  text: string;
+  onChange: (text: string, sent?: string) => void;
   onSend: (sessionId: string, text: string) => Promise<boolean>;
 }) {
-  const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
 
   async function submit() {
@@ -15,7 +18,7 @@ export function TaskCardComposer({
     if (!trimmed || sending) return;
     setSending(true);
     try {
-      if (await onSend(sessionId, trimmed)) setText("");
+      if (await onSend(sessionId, trimmed)) onChange("", text);
     } finally {
       setSending(false);
     }
@@ -35,7 +38,7 @@ export function TaskCardComposer({
         placeholder="Add a requirement to this running card…"
         aria-label="Message the running card"
         disabled={sending}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
           if (
             event.key !== "Enter" ||

@@ -8,6 +8,7 @@ import {
   applyContext,
   applyDeltas,
   applyPending,
+  applyRecorded,
   applySteered,
   applyStreamReset,
   applyToolResult,
@@ -164,6 +165,11 @@ export function useAgentEvents({
         updateSession(event.sessionId, (tab) =>
           applySteered(tab, event.runId, event.items, event),
         );
+      },
+      onRecorded: (event) => {
+        if (disposed) return;
+        batch.flush();
+        updateSession(event.sessionId, (tab) => applyRecorded(tab, event.item));
       },
     })
       .then((unlisten) => {

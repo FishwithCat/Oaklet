@@ -17,6 +17,7 @@ const handlers = () => ({
   onStopped: () => {},
   onPending: () => {},
   onSteered: () => {},
+  onRecorded: () => {},
 });
 
 test("registers every agent event and releases all listeners", async () => {
@@ -44,6 +45,7 @@ test("registers every agent event and releases all listeners", async () => {
     "agent:stopped",
     "agent:pending",
     "agent:steered",
+    "agent:recorded",
   ]);
 
   release();

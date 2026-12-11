@@ -3,7 +3,7 @@
 //! Only execution runs register this tool, so ordinary chats cannot move task
 //! cards. Completing a step commits the task worktree before the card moves.
 
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
@@ -16,6 +16,7 @@ use crate::workspace::git;
 
 pub(crate) struct TaskStepTool {
     pub store: Store,
+    pub run: Option<crate::chat::RunContext>,
     pub task_id: String,
     pub step: u64,
     pub app: Option<AppHandle>,
@@ -40,6 +41,15 @@ struct Arguments {
     note: Option<String>,
     #[serde(default)]
     summary: Option<String>,
+    #[serde(default)]
+    steer_results: Vec<SteerResult>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SteerResult {
+    id: i64,
+    result: String,
 }
 
 const MAX_HANDOFF_CHARS: usize = 800;
@@ -70,7 +80,7 @@ impl Tool for TaskStepTool {
     }
 
     fn guidance(&self) -> &str {
-        "For a queued task, report every step through task_step in numeric order. done requires a summary of what changed, how it was verified, and what the next card must know. Do not create or confirm plans inside a card; if the plan needs an architecture change, call failed with a note and stop. Never run git commit yourself; done commits the task worktree."
+        "For a queued task, report every step through task_step in numeric order. Before done, handle and verify every numbered Card steer. Report each outcome and its verification in steer_results. If any request cannot be completed, call failed with a note and stop. done requires a summary of what changed, how it was verified, and what the next card must know. Do not create or confirm plans inside a card; if the plan needs an architecture change, call failed with a note and stop. Never run git commit yourself; done commits the task worktree."
     }
 
     fn access(&self) -> super::ToolAccess {
@@ -101,6 +111,19 @@ impl Tool for TaskStepTool {
                 "summary": {
                     "type": "string",
                     "description": "Required when status is done: 1-5 sentences on what changed, how it was verified, and what the next card must know. At most 800 characters."
+                },
+                "steer_results": {
+                    "type": "array",
+                    "description": "For done, report every accepted Card steer by its number. Include how each request was handled and verified.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": { "type": "integer", "minimum": 1 },
+                            "result": { "type": "string", "maxLength": 800 }
+                        },
+                        "required": ["id", "result"],
+                        "additionalProperties": false
+                    }
                 }
             },
             "required": ["step", "status"],
@@ -120,7 +143,7 @@ impl Tool for TaskStepTool {
 
     fn execute<'a>(
         &'a self,
-        _ctx: &'a ToolContext,
+        ctx: &'a ToolContext,
         args: Value,
     ) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
         Box::pin(async move {
@@ -167,6 +190,11 @@ impl Tool for TaskStepTool {
                     ))),
                 };
             }
+            if self.run.is_some() && step.status == TaskStepStatus::Failed {
+                return Err(ToolError::Failed(
+                    "This card failed. Use Continue in Queue to retry it.".into(),
+                ));
+            }
 
             match args.status {
                 StepStatus::Started => {
@@ -183,6 +211,20 @@ impl Tool for TaskStepTool {
                 StepStatus::Done => {
                     check_order(&task, args.step)?;
                     let summary = required_handoff(args.summary.as_deref(), "summary", "done")?;
+                    if let Some(run) = &self.run {
+                        let mut reported = HashSet::new();
+                        for result in &args.steer_results {
+                            required_handoff(Some(&result.result), "steer result", "done")?;
+                            if !reported.insert(result.id) {
+                                return Err(ToolError::Failed("Report each steer once.".into()));
+                            }
+                        }
+                        if ctx.cancel.is_cancelled() {
+                            return Err(ToolError::Cancelled);
+                        }
+                        run.begin_card_commit(&reported, &ctx.cancel)
+                            .map_err(ToolError::Failed)?;
+                    }
                     // Record the step as running first so a commit failure
                     // leaves a visible in-progress card instead of a pending
                     // one, even when the model skipped `started`.
@@ -527,6 +569,7 @@ mod tests {
         let ctx = context(&root);
         let tool = TaskStepTool {
             store: store.clone(),
+            run: None,
             task_id: task_id.clone(),
             step: 1,
             app: None,
@@ -608,6 +651,7 @@ mod tests {
         // No changes in step 2 still completes without an empty commit.
         let second = TaskStepTool {
             store: store.clone(),
+            run: None,
             task_id: task_id.clone(),
             step: 2,
             app: None,
@@ -642,6 +686,7 @@ mod tests {
         let ctx = context(&root);
         let tool = TaskStepTool {
             store: store.clone(),
+            run: None,
             task_id: task_id.clone(),
             step: 2,
             app: None,
@@ -671,6 +716,7 @@ mod tests {
             .unwrap();
         let first = TaskStepTool {
             store: store.clone(),
+            run: None,
             task_id: task_id.clone(),
             step: 1,
             app: None,
@@ -695,6 +741,7 @@ mod tests {
         let ctx = context(&root);
         let tool = TaskStepTool {
             store: store.clone(),
+            run: None,
             task_id: task_id.clone(),
             step: 1,
             app: None,
@@ -718,6 +765,7 @@ mod tests {
 
         let second = TaskStepTool {
             store: store.clone(),
+            run: None,
             task_id: task_id.clone(),
             step: 2,
             app: None,
@@ -769,6 +817,7 @@ mod tests {
         let ctx = context(&root);
         let first = TaskStepTool {
             store: store.clone(),
+            run: None,
             task_id: task_id.clone(),
             step: 1,
             app: None,
@@ -835,6 +884,7 @@ mod tests {
         let ctx = context(&root);
         let tool = TaskStepTool {
             store,
+            run: None,
             task_id: "t1".into(),
             step: 1,
             app: None,

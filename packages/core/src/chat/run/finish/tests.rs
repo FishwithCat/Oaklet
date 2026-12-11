@@ -84,6 +84,181 @@ fn initialized_repository(root: &std::path::Path) {
     crate::workspace::git::commit_all(root, "Initial").unwrap();
 }
 
+fn prepare_card(state: &crate::SharedState, task: &str) -> PreparedRun {
+    let (cancel_handle, cancel) = CancelHandle::new();
+    prepare_run(
+        state,
+        "test",
+        "card",
+        RunTrigger::Task,
+        AppConfig::default(),
+        RunInput::Direct(card_message("Implement the card.")),
+        cancel,
+        cancel_handle,
+        Some(task.into()),
+        Some(1),
+        None,
+    )
+    .unwrap()
+    .unwrap()
+}
+
+fn card_message(text: &str) -> NewUserTurn {
+    NewUserTurn {
+        message: user(text),
+        display: Some(json!({"text": text})),
+        title: None,
+    }
+}
+
+#[tokio::test]
+async fn a_card_commits_only_after_its_steers_have_been_presented_and_reported() {
+    use crate::tools::{Tool, ToolContext, Workspace};
+
+    let (state, store, root) = state(AppConfig::default());
+    let checkout = root.join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    initialized_repository(&checkout);
+    let workspace = checkout.to_str().unwrap();
+    let task = queued_task(&store, workspace, "t", task_plan());
+    store.claim_step(&task, 1, 5).unwrap();
+    store
+        .create_task_card_session("card", workspace, 6)
+        .unwrap();
+    store.set_step_session(&task, 1, "card").unwrap();
+    let PreparedRun {
+        ctx,
+        mut messages,
+        cancel,
+        ..
+    } = prepare_card(&state, &task);
+    let tool = crate::tools::task::TaskStepTool {
+        store: store.clone(),
+        run: Some(ctx.clone()),
+        task_id: task.clone(),
+        step: 1,
+        app: None,
+        window: "test".into(),
+    };
+    let tool_context = ToolContext {
+        workspace: Workspace::new(workspace).unwrap(),
+        cancel,
+        access: ctx.access().clone(),
+        planning: None,
+        plan_validation: None,
+        plan_details: None,
+        jobs: ctx.jobs(),
+        session_id: "card".into(),
+        window: "test".into(),
+        spill_root: root.join("spill"),
+    };
+    let text = "Also preserve the existing setting.";
+    let (_, item) = state
+        .chat
+        .send_card_steer("card", "test", text, card_message(text))
+        .unwrap();
+    let seq = item["seq"].as_i64().unwrap();
+    let done = json!({"status": "done", "step": 1, "summary": "Kept and verified the setting."});
+    std::fs::write(checkout.join("change.txt"), "change\n").unwrap();
+    let failed = tool.execute(&tool_context, done.clone()).await.unwrap_err();
+    assert!(failed.to_string().contains("new steer"));
+    assert!(
+        crate::workspace::git::status_porcelain(&checkout)
+            .unwrap()
+            .contains("?? change.txt")
+    );
+
+    let steers = ctx.card_steers().unwrap();
+    assert!(crate::chat::include_card_steers(&mut messages, &steers));
+    assert!(!crate::chat::include_card_steers(&mut messages, &steers));
+    ctx.presented_card_steers(&steers);
+    let failed = tool.execute(&tool_context, done.clone()).await.unwrap_err();
+    assert!(failed.to_string().contains("steer_results"));
+
+    let mut done = done;
+    done["steer_results"] =
+        json!([{"id": seq, "result": "Kept the existing setting and checked its value."}]);
+    ctx.begin_card_commit(&[seq].into_iter().collect(), &tool_context.cancel)
+        .unwrap();
+    let Err(rejected) = state
+        .chat
+        .send_card_steer("card", "test", "late", card_message("late")) else {
+        panic!("A card must reject new steer while committing");
+    };
+    assert!(rejected.contains("finishing"));
+    tool.execute(&tool_context, done).await.unwrap();
+    assert!(
+        state
+            .chat
+            .send_card_steer("card", "test", "late", card_message("late"))
+            .is_err()
+    );
+    assert_eq!(ctx.card_steers().unwrap().len(), 1);
+    assert_eq!(
+        store.task_by_id(&task).unwrap().unwrap().steps[0].status,
+        TaskStepStatus::Done
+    );
+    ctx.finish_done(messages).await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn a_card_replays_durable_steers_after_interruption_and_job_notices_do_not_wake_it() {
+    let (state, store, root) = state(AppConfig::default());
+    let workspace = root.to_str().unwrap();
+    let task = queued_task(&store, workspace, "t", task_plan());
+    store.claim_step(&task, 1, 5).unwrap();
+    store
+        .create_task_card_session("card", workspace, 6)
+        .unwrap();
+    store.set_step_session(&task, 1, "card").unwrap();
+    let run = prepare_card(&state, &task);
+    let text = "Do not remove the old setting.";
+    state
+        .chat
+        .send_card_steer("card", "test", text, card_message(text))
+        .unwrap();
+    drop(run);
+    drop(state);
+
+    let reopened = crate::chat::ChatState::open(&root.join("oaklet.db")).unwrap();
+    reopened
+        .store()
+        .recover_interrupted_tasks(store::now_ms())
+        .unwrap();
+    let steers = reopened.store().card_steers("card").unwrap();
+    assert_eq!(steers.len(), 1);
+    assert!(steers[0].1.to_string().contains(text));
+    assert_eq!(
+        store.task_by_id(&task).unwrap().unwrap().status,
+        TaskStatus::Paused
+    );
+    let notice = crate::chat::notices::record_card_job(&reopened, "card", crate::chat::JobNotice {
+        message: json!({"role": "user", "content": [{"type": "text", "text": "Job finished."}]}),
+    }).unwrap();
+    assert_eq!(notice["tone"], "muted");
+    assert!(!reopened.has_live_run("card"));
+    assert!(reopened.take_notices("card").is_empty());
+    for trigger in [RunTrigger::User, RunTrigger::Arch, RunTrigger::Notice] {
+        assert!(
+            super::super::card::guard_run(reopened.store(), "card", trigger, None, None).is_err()
+        );
+    }
+    let window = reopened
+        .store()
+        .get_session_window("card", None, store::PAGE_EVENTS)
+        .unwrap()
+        .unwrap();
+    assert!(
+        reopened
+            .view(window)
+            .items
+            .iter()
+            .any(|item| item["text"] == "Job finished.")
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn repairs_pending_events_for_unanswered_tool_calls() {
     let mut pending = vec![
@@ -343,6 +518,7 @@ fn live_run() -> (RunContext, store::Store, std::path::PathBuf) {
             window: "test".into(),
             cancel,
             send_pending_on_stop: false,
+            card_input: None,
             view: ctx.view.clone(),
         },
     );

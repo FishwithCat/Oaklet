@@ -207,6 +207,15 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
             let message = ctx.record_message(input.message, Some(display));
             messages.push(message);
         }
+        let card_steers = match ctx.card_steers() {
+            Ok(steers) => steers,
+            Err(error) => {
+                finish(&ctx, &cancel, &messages, error).await;
+                return;
+            }
+        };
+        let restored_after_retry =
+            crate::chat::include_card_steers(&mut messages, &card_steers) && retry_directly;
 
         // This also runs before the first request of a run, so a saved history
         // that no longer fits the configured window after a model switch is
@@ -228,6 +237,20 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
             return;
         }
         retry_directly = false;
+        let restored_after_compaction = crate::chat::include_card_steers(&mut messages, &card_steers);
+        if (restored_after_retry || restored_after_compaction)
+            && crate::shared::context::request_tokens(&messages, &tools.schemas())
+                > crate::shared::context::input_limit(config.context_window)
+        {
+            finish(
+                &ctx,
+                &cancel,
+                &messages,
+                "The card's accepted steer messages do not fit with the remaining context. Increase the context window before continuing.",
+            )
+            .await;
+            return;
+        }
         if frozen.is_some() {
             let _ = prefix::observe(
                 &ctx.store(),
@@ -256,6 +279,7 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
         .await
         {
             Ok(step::Next::Reply(reply)) => {
+                ctx.presented_card_steers(&card_steers);
                 ctx.record_usage(reply.usage);
                 if let Some(usage) = reply.usage {
                     meter.record_prompt_tokens(usage.prompt_tokens);
@@ -310,6 +334,14 @@ pub async fn run(mut config: AppConfig, input: Vec<Value>, cancel: Cancel, ctx: 
             // step, so the message is never stranded behind a finished turn.
             if ctx.has_pending_steer() {
                 continue;
+            }
+            match ctx.card_steers() {
+                Ok(latest) if latest.len() > card_steers.len() => continue,
+                Ok(_) => {}
+                Err(error) => {
+                    finish(&ctx, &cancel, &messages, error).await;
+                    return;
+                }
             }
             // The system prompt is rebuilt every turn; keep it out of the
             // conversation that is saved.
@@ -410,6 +442,7 @@ async fn workspace_tools(ctx: &RunContext, config: &AppConfig, cancel: &Cancel) 
     if let (Some(task_id), Some(step)) = (ctx.task_id(), ctx.task_step()) {
         tools.push(Box::new(crate::tools::task::TaskStepTool {
             store: ctx.store(),
+            run: Some(ctx.clone()),
             task_id: task_id.to_string(),
             step,
             app: Some(ctx.app().clone()),

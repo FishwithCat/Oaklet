@@ -9,7 +9,7 @@ export type Item = (
   | { kind: "assistant"; runId?: string; text: string; streaming: boolean }
   | ProcessItem
   | PlanItem
-  | { kind: "notice"; text: string; tone: "error" | "muted" }
+  | { kind: "notice"; text: string; tone: "error" | "muted"; cardJob?: boolean }
 ) & { seq?: number };
 
 /**

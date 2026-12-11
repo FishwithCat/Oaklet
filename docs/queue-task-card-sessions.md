@@ -215,10 +215,11 @@ Worktree：分支 <branch>，基点 <base_sha>
 
 1. 校验顺序：`step` 必须是当前卡（所有更早的卡都 done）。
 2. 校验 `summary` 非空（建议 1–5 句，上限约 800 字符）。
-3. 在 worktree 执行 `git add -A`；无变化则 `commit_sha = NULL`，否则 commit。
-4. 写 `task_steps.status = 'done'`、`commit_sha`、`summary`、`finished_at`。
-5. 返回：“卡已完成。请用一句话总结并结束本轮，不要开始下一张卡。”
-6. 发 `queue://changed`。
+3. 校验发起 `done` 的模型请求已包含该卡成功接收的所有 steer，且 `steer_results` 按编号逐条记录处理和验证结果。有遗漏时卡继续运行，模型补齐后再提交。任一要求无法完成时，调用 `task_step(failed, note)` 暂停任务。
+4. 使用与接收 steer 相同的锁关闭输入，再在 worktree 执行 `git add -A`。无变化则 `commit_sha = NULL`，否则 commit。关闭输入后拒绝新消息并保留草稿。
+5. 写 `task_steps.status = 'done'`、`commit_sha`、`summary`、`finished_at`。
+6. 返回：“卡已完成。请用一句话总结并结束本轮，不要开始下一张卡。”
+7. 发 `queue://changed`。
 
 提交后如果模型继续修改，run 结束时 worktree 可能仍有未提交改动。处理规则：**不 amend、不自动并入下一卡**；任务 `paused`，`error = "Uncommitted changes remain after the card commit."`，由用户决定用终端处理还是继续。
 
@@ -299,7 +300,7 @@ WHERE status = 'running';
 - **标题**：`<任务标题> · 03/05 <卡标题>`；重试不新建，attempt 记在 `task_steps.attempt`。
 - **kind**：`task_card`。History 查询增加 `s.kind = 'chat'` 过滤；归档历史同样过滤。
 - **打开方式**：只在 Queue 任务详情里；不创建 Chat 标签页，不通过 `onOpenSession` 切走。
-- **输入**：仅当该卡是当前卡且 run 存活时显示 composer，走现有 steer/enqueue 语义；run 结束立即禁用，并显示“本轮已结束，只能查看”。
+- **输入**：仅当该卡是当前卡且 run 存活时接收 steer。成功接收的消息立即写入卡会话，停止、失败或崩溃后仍由同一张卡在继续时处理。提交开始时关闭输入，run 结束后会话只读。只有队列编排器能为卡会话启动 run。
 - **冻结后的例外**：查看 diff、打开终端。卡内不再有计划确认（§6.7）。
 - **job notice**：卡 run 启动的后台 job 若在 run 结束后完成，不允许唤醒已冻结的卡会话；记录为 muted event，或直接投递到任务详情，不启动 run。
 - **purge**：清理 workspace 历史会删除卡会话，`task_steps.session_id` 置空；任务与 worktree 保留，卡视图显示“记录已删除”。
@@ -359,6 +360,7 @@ WHERE status = 'running';
 2. 第一张卡 `done` 且 commit 后，第二张卡会话被创建并自动开始运行，不需要用户点击。
 3. Queue 能看到每张卡的 transcript、summary、commit、diff；History 看不到这些会话。
 4. 在第二张卡运行中追加一条要求，它出现在第二张卡的 transcript 里，并进入第二张卡的提交。
+   - 如果 steer 先被接收，当前卡必须处理并验证后才能提交。如果提交先关闭输入，后续发送会被拒绝，草稿保留。
 5. 第二张卡运行中停止：任务 `paused`，第二张卡 `failed`，第三张卡不启动；继续后在同一会话里 attempt 2。
 6. 第三张卡失败：前两张卡保持 `done` 且不可交互；任务 `paused`；继续只重试第三张卡。
 7. 完成卡没有 composer，只有查阅；没有“重试”按钮。

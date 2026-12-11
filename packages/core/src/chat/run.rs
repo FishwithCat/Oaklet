@@ -1,6 +1,8 @@
 //! Register runs and record the model-facing messages produced by the agent.
+mod card;
 mod finish;
 mod stream;
+pub(crate) use card::include_card_steers;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -13,7 +15,9 @@ use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter};
 
 use super::transcript::{settle_streaming, view_from_window};
-use super::{InputMode, JobNotice, PendingInputView, RunHandle, SessionView, Tone, mentions};
+use super::{
+    CardInput, InputMode, JobNotice, PendingInputView, RunHandle, SessionView, Tone, mentions,
+};
 use crate::SharedState;
 use crate::agent::Usage;
 use crate::shared::context;
@@ -199,6 +203,7 @@ fn prepare_run(
     let auto_resume = matches!(input, RunInput::Queued);
     let (view, start_seq, messages, access, plan_state, plan_turn, plan_version) = {
         let mut live = state.chat.live();
+        card::guard_run(&store, session_id, trigger, task_id.as_deref(), task_step)?;
         let (turn, trigger, edit_seq) = match input {
             RunInput::Direct(turn) => (turn, trigger, None),
             RunInput::Edit { seq, turn } => (turn, trigger, Some(seq)),
@@ -310,6 +315,10 @@ fn prepare_run(
                 window: window.to_string(),
                 cancel: cancel_handle,
                 send_pending_on_stop: false,
+                card_input: (trigger == RunTrigger::Task).then_some(CardInput {
+                    open: true,
+                    presented_through: 0,
+                }),
                 view: view.clone(),
             },
         );
