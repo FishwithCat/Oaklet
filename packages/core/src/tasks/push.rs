@@ -32,17 +32,18 @@ struct Snapshot {
     assistant_messages: usize,
 }
 
-/// Extract the optional note after a leading `/push`.
+/// Extract the optional note after a leading `/task`.
 ///
-/// Only a command token at the start of the message counts. `/pushy`,
-/// `please /push`, and `/push,` are ordinary text.
-pub(crate) fn push_note(text: &str) -> Option<&str> {
+/// Only a command token at the start of the message counts. `/tasking`,
+/// `please /task`, and `/task,` are ordinary text.
+pub(crate) fn task_command_note(text: &str) -> Option<&str> {
+    const COMMAND: &str = "/task";
     let text = text.trim_start();
-    let command = text.get(..5)?;
-    if !command.eq_ignore_ascii_case("/push") {
+    let command = text.get(..COMMAND.len())?;
+    if !command.eq_ignore_ascii_case(COMMAND) {
         return None;
     }
-    let rest = &text[5..];
+    let rest = &text[COMMAND.len()..];
     if rest
         .chars()
         .next()
@@ -243,7 +244,8 @@ fn prepare_push(
     session_id: &str,
     text: &str,
 ) -> Result<PreparedPush, String> {
-    let note = push_note(text).ok_or_else(|| "A queue push must start with /push.".to_string())?;
+    let note = task_command_note(text)
+        .ok_or_else(|| "Start the message with /task to create a task.".to_string())?;
     let store = state.chat.store();
     let meta = store
         .session_meta(session_id)?
@@ -252,13 +254,10 @@ fn prepare_push(
         return Err("This chat belongs to another workspace.".into());
     }
     if meta.turns == 0 {
-        return Err("There is nothing to push yet; send a message first.".into());
+        return Err("Send a message before adding this chat to the task queue.".into());
     }
     if store.worktree(session_id)?.active.last().is_some() {
-        return Err(
-            "/push only works from the project checkout, not a chat worktree. Finish that work first."
-                .into(),
-        );
+        return Err("Use /task from the project checkout.".into());
     }
 
     let config = state
@@ -426,18 +425,20 @@ mod tests {
     use crate::workspace::worktrees::{Checkout, SessionWorktree};
 
     #[test]
-    fn only_a_leading_push_command_supplies_a_note() {
-        assert_eq!(push_note("/push"), Some(""));
-        assert_eq!(push_note("/PUSH note"), Some("note"));
-        assert_eq!(push_note("/push\nnote"), Some("note"));
+    fn only_a_leading_task_command_supplies_a_note() {
+        assert_eq!(task_command_note("/task"), Some(""));
+        assert_eq!(task_command_note("/TASK note"), Some("note"));
+        assert_eq!(task_command_note("/task\nnote"), Some("note"));
         assert_eq!(
-            push_note("  /push focus on the board"),
+            task_command_note("  /task focus on the board"),
             Some("focus on the board")
         );
-        assert_eq!(push_note("/pushy"), None);
-        assert_eq!(push_note("/push,"), None);
-        assert_eq!(push_note("please /push this"), None);
-        assert_eq!(push_note("explain /push"), None);
+        assert_eq!(task_command_note("/tasking"), None);
+        assert_eq!(task_command_note("/task,"), None);
+        assert_eq!(task_command_note("please /task this"), None);
+        assert_eq!(task_command_note("explain /task"), None);
+        assert_eq!(task_command_note("/push"), None);
+        assert_eq!(task_command_note("/queue"), None);
     }
 
     #[test]
@@ -553,7 +554,7 @@ mod tests {
             state.as_ref(),
             Path::new(&workspace),
             "s",
-            "/push focus on the board",
+            "/task focus on the board",
         )
         .await
         .unwrap();
@@ -631,7 +632,7 @@ mod tests {
             })
             .unwrap();
 
-        let task = push_task(state.as_ref(), Path::new(&workspace), "s", "/push")
+        let task = push_task(state.as_ref(), Path::new(&workspace), "s", "/task")
             .await
             .unwrap();
         assert_eq!(task.status, crate::store::TaskStatus::Ready);
@@ -653,10 +654,10 @@ mod tests {
         let (state, store, root) = crate::chat::test_support::state(AppConfig::default());
         let workspace = root.to_string_lossy().into_owned();
         store.create_session("empty", &workspace, 1).unwrap();
-        let error = push_task(state.as_ref(), Path::new(&workspace), "empty", "/push")
+        let error = push_task(state.as_ref(), Path::new(&workspace), "empty", "/task")
             .await
             .unwrap_err();
-        assert!(error.contains("nothing to push"), "{error}");
+        assert!(error.contains("Send a message"), "{error}");
 
         store.create_session("user-only", &workspace, 1).unwrap();
         let turn = NewUserTurn {
@@ -679,7 +680,7 @@ mod tests {
                 error: None,
             })
             .unwrap();
-        let error = push_task(state.as_ref(), Path::new(&workspace), "user-only", "/push")
+        let error = push_task(state.as_ref(), Path::new(&workspace), "user-only", "/task")
             .await
             .unwrap_err();
         assert!(error.contains("no plan or assistant"), "{error}");
@@ -701,7 +702,7 @@ mod tests {
                 None,
             )
             .unwrap();
-        let error = push_task(state.as_ref(), Path::new(&workspace), "s", "/push")
+        let error = push_task(state.as_ref(), Path::new(&workspace), "s", "/task")
             .await
             .unwrap_err();
         assert!(error.contains("project checkout"), "{error}");

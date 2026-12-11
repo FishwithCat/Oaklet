@@ -661,12 +661,12 @@ test("settleRun settles streaming and unfinished tools when the session is lost"
 });
 
 test("appendNotice can point at the queued task", () => {
-  const tab = appendNotice(session(), "muted", "Pushed to Queue", "task-1");
+  const tab = appendNotice(session(), "muted", "Added to task queue", "task-1");
 
   assert.deepEqual(tab.items.at(-1), {
     kind: "notice",
     tone: "muted",
-    text: "Pushed to Queue",
+    text: "Added to task queue",
     taskId: "task-1",
   });
 });

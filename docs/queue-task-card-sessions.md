@@ -52,7 +52,7 @@
 - **卡片（Card / step）**：计划中的一项工作。拥有状态、attempt、交接摘要、提交 SHA 和（运行后）一个会话。
 - **卡会话（Card session）**：普通 `sessions` 行，`kind = 'task_card'`。它是这张卡的执行记录与上下文容器，不是聊天标签页。
 - **卡 run**：由队列编排器为某张卡启动的 run。任何时刻一个任务最多一个卡 run；它是这个 worktree 的唯一 writer。
-- **源讨论（Source chat）**：`/push` 之前的普通聊天，仍可自由对话，仍出现在 History。
+- **源讨论（Source chat）**：`/task` 之前的普通聊天，仍可自由对话，仍出现在 History。
 
 用户能输入的地方只有两处：源讨论聊天；正在运行的当前卡。其余都是只读视图。
 
@@ -268,7 +268,7 @@ WHERE status = 'running';
 
 - `plans_turn(RunTrigger::Task) = false`：卡 run 不注册 `present_plan`，`assess_change` 判定需要计划时，模型只能按 brief 的指示调用 `task_step(failed, note)` 并停止。
 - 结算把当前卡置 `failed`，`note` 写“Needs an architecture plan; re-plan before continuing.”；任务 `paused`，不推进。
-- 用户要处理架构变更，回到普通聊天走 `/arch` / 计划确认，然后重新 `/push` 一个任务；卡内不提供“确认计划后继续”。
+- 用户要处理架构变更，回到普通聊天走 `/arch` / 计划确认，然后重新 `/task` 一个任务；卡内不提供“确认计划后继续”。
 - `task_for_session` 与 `session_confirm_plan` 里的任务分支不再需要：卡 run 不会产生待确认计划，旧任务也不再关联执行会话。可以一并删除。
 - 这样也移除了“计划待确认期间卡片该是什么状态”的问题（§14 第 2 项）：不需要 `blocked` 状态。
 

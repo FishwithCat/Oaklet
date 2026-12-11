@@ -2,7 +2,7 @@
 //!
 //! The backend reads `/arch` for read-only architecture planning, `/worktree`
 //! to create the chat's worktree, `/queue` to wait for the next turn,
-//! `/commit` to request a Git commit, and `/push` to queue the chat as a task.
+//! `/commit` to request a Git commit, and `/task` to queue the chat as a task.
 //! The desktop test checks that `packages/desktop/src/features/chat/mentions.ts`
 //! and this list use the same command names.
 
@@ -34,8 +34,8 @@ pub const COMMANDS: &[MentionCommand] = &[
         description: "Ask the agent to create a Git commit",
     },
     MentionCommand {
-        name: "push",
-        description: "Push this chat to the task queue",
+        name: "task",
+        description: "Create a task from this chat",
     },
 ];
 
@@ -179,9 +179,10 @@ mod tests {
     }
 
     #[test]
-    fn recognizes_the_push_command() {
-        assert!(has("/push", "push"));
-        assert!(has("/PUSH focus on the board", "push"));
-        assert!(!has("/pushy", "push"));
+    fn recognizes_the_task_command() {
+        assert!(has("/task", "task"));
+        assert!(has("/TASK focus on the board", "task"));
+        assert!(!has("/tasking", "task"));
+        assert!(parse("/push").is_empty());
     }
 }

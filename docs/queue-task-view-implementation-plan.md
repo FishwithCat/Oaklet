@@ -8,7 +8,7 @@
 
 在现有 Chat 能力之上增加一个 **Queue Task** 视图：
 
-1. 用户在 Chat 中完成讨论后，输入 `/push` 把当前会话（含计划卡片、计划 Markdown）推送到任务队列。
+1. 用户在 Chat 中完成讨论后，输入 `/task` 把当前会话（含计划卡片、计划 Markdown）推送到任务队列。
 2. 后端用一个独立的规划 Agent 请求，把会话内容拆解成有顺序、有依赖、有验证方式的工作子项。
 3. 用户在 Queue Task 视图查看待办事项、子项顺序和执行状态。
 4. 用户点击「执行」后，工具创建新的 Git worktree 和执行会话，Agent 按子项顺序实施，并把进度回报到队列。
@@ -24,7 +24,7 @@
 - 新增 1 个 `RunTrigger::Task` 和 1 个 `task_step` 工具；执行仍走现有 Agent 循环。
 - 每个子工作项完成后自动 commit 到任务分支；任务结束不 merge、不 push、不创建 PR，分支和 worktree 保留。
 - 任务支持 `low / normal / high / urgent` 优先级，列表支持按优先级或更新时间排序。
-- `/push` 只允许在项目 checkout 中使用；聊天已经在 worktree 中时，菜单不显示 `/push`，后端也拒绝。
+- `/task` 只允许在项目 checkout 中使用；聊天已经在 worktree 中时，菜单不显示 `/task`，后端也拒绝。
 - 推荐先完成 Phase 1–5（可端到端演示，含步骤进度），再用 Phase 6 补齐暂停恢复和启动修复。
 - 最大风险是拆解质量和长 run 的步骤回报，不是 worktree 或 UI；计划里用 `task_step` + `paused` 兜底。
 
@@ -40,8 +40,8 @@
 
 ### 2.2 验收标准
 
-1. 在至少有一轮用户消息的 Chat 中执行 `/push`，会创建一个 `ready` 任务，包含 1–20 个有序步骤；不会修改工作区、不会创建 worktree、不会启动普通聊天 run。
-2. `/push` 能读取最近一次 Plan 卡片的结构化内容；没有 Plan 时只依赖会话文本也能拆解。
+1. 在至少有一轮用户消息的 Chat 中执行 `/task`，会创建一个 `ready` 任务，包含 1–20 个有序步骤；不会修改工作区、不会创建 worktree、不会启动普通聊天 run。
+2. `/task` 能读取最近一次 Plan 卡片的结构化内容；没有 Plan 时只依赖会话文本也能拆解。
 3. Queue Task 视图按当前 workspace 过滤任务；关闭并重启应用后任务仍可见。
 4. 点击「执行」后：
    - 在仓库 `.agents/worktrees/` 下创建新 worktree；
@@ -56,32 +56,32 @@
 10. 所有步骤完成且 run 正常结束后，任务变为 `done`；worktree 和分支保留，供用户审查。
 11. 双击「执行」不会创建两个 worktree 或两个 run。
 12. 应用在执行中崩溃/退出，下次启动时任务被标记为 `paused`，不会卡在 `running`。
-13. 现有 `/queue`（本轮结束后再发送）语义不变；`/push` 是独立命令。
-14. 聊天已经在 worktree 中时，`/push` 不在命令菜单出现，直接发送也会被后端拒绝。
+13. 现有 `/queue`（本轮结束后再发送）语义不变；`/task` 是独立命令。
+14. 聊天已经在 worktree 中时，`/task` 不在命令菜单出现，直接发送也会被后端拒绝。
 15. `cargo test`、`cargo clippy --all-targets`、`pnpm --dir packages/desktop test`、`pnpm --dir packages/desktop build` 通过。
 
 ## 3. 范围
 
 ### 3.1 v1 包含
 
-- `/push` 命令的识别、会话快照、规划 Agent 拆解、任务落库。
+- `/task` 命令的识别、会话快照、规划 Agent 拆解、任务落库。
 - Queue Task 视图：左侧任务列表、右侧任务详情与子工作项看板、执行、停止、继续、移除未开始任务。
 - 执行：新 worktree、新会话、`task_step` 进度工具、每个步骤完成后的自动 commit、run 结束结算。
 - 任务优先级（`low / normal / high / urgent`）与列表排序。
-- 在 worktree 聊天中隐藏 `/push`，后端同时拒绝。
+- 在 worktree 聊天中隐藏 `/task`，后端同时拒绝。
 - 应用启动时的 `running` 状态修复。
 - 纯模型测试、Rust 单测、手动验收清单。
 
 ### 3.2 非目标（v1 不做）
 
 - 并行执行同一 workspace 的多个任务；v1 串行，见 §6.1 与 §7.4。
-- 在 Queue 视图中编辑、拖拽、重排步骤；需要改计划时重新 `/push`。
+- 在 Queue 视图中编辑、拖拽、重排步骤；需要改计划时重新 `/task`。
 - 最终 merge、push、创建 PR；每个步骤的自动 commit 在 v1 范围内。
 - 应用关闭后继续在后台执行任务。
 - 跨 workspace 的全局队列。
 - 自动应用旧的 LikeC4 架构 diff；执行 Agent 如需架构变更，走现有 `assess_change` / Plan 卡片流程。
 - 任务模板、定时执行、标签；优先级在 v1 范围内。
-- 拆解失败自动重试；v1 由用户重新 `/push`。
+- 拆解失败自动重试；v1 由用户重新 `/task`。
 - 为队列引入新的前端状态管理库或后端任务框架。
 
 ## 4. 现状与可复用能力
@@ -90,8 +90,8 @@
 | --- | --- | --- |
 | Slash 命令解析 | `packages/core/src/chat/mentions.rs`、`packages/desktop/src/features/chat/mentions.ts` | 两处同时加入 `push`；现有 `test/mentions.test.mjs` 会检查两端命令名一致 |
 | 计划数据结构 | `store::PlanDetails`、`PlanStep` | 直接作为任务计划 JSON 的结构，不新建 Step 模型 |
-| 计划规范化 | `tools/plan_present.rs::normalize` | 提取为可复用入口，供 `present_plan` 和 `/push` 拆解共用 |
-| 计划 Markdown | `PlanRecord.steps` 与 `details` | 作为 `/push` 的重要输入；来源聊天仍可通过 `source_session_id` 打开 |
+| 计划规范化 | `tools/plan_present.rs::normalize` | 提取为可复用入口，供 `present_plan` 和 `/task` 拆解共用 |
+| 计划 Markdown | `PlanRecord.steps` 与 `details` | 作为 `/task` 的重要输入；来源聊天仍可通过 `source_session_id` 打开 |
 | Worktree 创建 | `workspace/worktrees.rs::create`、`chat/worktree.rs::save_entry` | 执行任务时直接调用，不实现第二套 worktree 逻辑 |
 | Worktree 会话状态 | `session_worktrees` 表、`SessionWorktree` | 执行会话复用同一套 active/created 记录，现有 Source Control / Files 自动可用 |
 | Git 提交 | `workspace/git.rs::run_git` 及 worktree 的 Git 调用封装 | 新增 `commit_all`，复用现有 Git 启动环境；禁用 hooks / gpg 交互，返回 commit SHA |
@@ -105,7 +105,7 @@
 关键结论：
 
 - **不需要新的依赖。** JSON、SQLite、worktree、Agent、事件、视图都已经存在。
-- **不需要新的计划编辑器。** Queue 的任务计划是只读快照；要改就重新 `/push`。
+- **不需要新的计划编辑器。** Queue 的任务计划是只读快照；要改就重新 `/task`。
 - **不需要新的执行引擎。** 执行就是「创建 worktree + 创建会话 + 用一个受控 prompt 启动现有 run」。
 
 ## 5. 用户流程
@@ -113,7 +113,7 @@
 ```
 Chat 讨论 / 形成计划
         |
-        |  /push [可选备注]
+        |  /task [可选备注]
         v
 规划 Agent 读取：最近 Plan + 会话文本 + 可选计划文档
         |
@@ -138,14 +138,14 @@ done / paused（可继续）
 ### 5.1 主路径
 
 1. 用户在 Chat 中完成讨论，最后一条消息可能是计划文本或 Plan 卡片。
-2. 用户输入 `/push`，可附带一句备注，例如 `/push 先做后端，前端随后`。
+2. 用户输入 `/task`，可附带一句备注，例如 `/task 先做后端，前端随后`。
 3. 前端识别到这是队列命令，不把它作为普通用户消息发送，而是调用 `task_push`。
 4. 后端校验会话空闲、属于当前 workspace、至少有一轮用户消息，然后读取：
    - 最近一次 Plan（`store.latest_plan`）；
    - 当前模型可见的会话 surface（`store.context_snapshot`）；
-   - `/push` 备注；
+   - `/task` 备注；
    - 最近助手消息或备注中引用到的 workspace 内 `.md` 计划文档（有上限）。
-5. 后端立即保存会话快照并在后台调用规划 Agent，得到一份 `PlanDetails` 形状的 JSON，规范化后写入任务；chat 中显示一条「Pushing to Queue…」notice（带取消图标），不阻塞继续聊天。
+5. 后端立即保存会话快照并在后台调用规划 Agent，得到一份 `PlanDetails` 形状的 JSON，规范化后写入任务；chat 中显示一条「Preparing task…」notice（带取消图标），不阻塞继续聊天。
 6. 规划完成后当前 Chat 中出现一条 notice：「已加入 Queue：<标题>（N 步）」；失败或取消也会回报一条 notice。
 7. 用户切到 Queue Task 视图，选择任务查看看板上的子工作项。
 8. 用户点击「执行」。后端创建 worktree 和执行会话，启动 Agent，前端自动切到执行会话。
@@ -154,7 +154,7 @@ done / paused（可继续）
 
 ### 5.2 异常路径
 
-- 会话正在运行 / 压缩 / 确认计划：`/push` 返回「等当前回合结束」。
+- 会话正在运行 / 压缩 / 确认计划：`/task` 返回「等当前回合结束」。
 - 会话没有用户消息：返回「没有可推送的讨论」。
 - 规划 Agent 超时或返回非法 JSON：返回可读错误，不创建任务；用户可重试。
 - 执行时另一个任务正在运行：返回「当前 workspace 已有任务在执行」。
@@ -254,7 +254,7 @@ pending（无行） --task_step started--> running --task_step done--> done
 
 ## 7. 后端设计
 
-### 7.1 `/push` 命令
+### 7.1 `/task` 命令
 
 新增 Tauri 命令：
 
@@ -271,24 +271,24 @@ pub async fn task_push(
 
 处理步骤：
 
-1. `push_note(&text)`：只接受消息开头的 `/push`（大小写不敏感），返回后面的可选备注；`/pushy`、`please /push` 都不算。
+1. `task_command_note(&text)`：只接受消息开头的 `/task`（大小写不敏感），返回后面的可选备注；`/tasking`、`please /task` 都不算。
 2. `chat::worktree::session_in_project` 校验会话属于当前窗口的 workspace。
 3. 读取 `session_meta`；`turns == 0` 时拒绝。
 4. 检查会话空闲：没有活跃 run、没有 compaction、没有 plan confirmation，也没有正在进行的 push。用 `ChatState::begin_push(session_id)` 原子地预留一个 push 槽位，避免 `tasks` 模块直接碰 `ChatLive` 私有字段。
-5. 如果当前会话有 active worktree（用户之前用了 `/worktree`），v1 直接拒绝并提示：`/push` 只从项目 checkout 推送，避免新 worktree 丢失原 worktree 中未提交的改动。后续再支持从 worktree 的 HEAD 创建。
+5. 如果当前会话有 active worktree（用户之前用了 `/worktree`），v1 直接拒绝并提示：`/task` 只从项目 checkout 推送，避免新 worktree 丢失原 worktree 中未提交的改动。后续再支持从 worktree 的 HEAD 创建。
 6. 读取 `store.latest_plan`、`store.context_snapshot`，构造分解输入。
 7. 在后台调用规划 Agent（§7.2）；命令此时已经返回，composer 可以继续使用。
 8. 规划完成后插入 `tasks`，`status = 'ready'`；`task_steps` 只在后续产生进度时写入。
 9. `emit_to(window, "queue://changed", json!({ "taskId": id }))`，并发送 `queue://push` 事件携带任务标题/步骤数或错误；失败和取消也会发送事件。
 10. 后台任务结束（成功、失败、取消）后释放 push 槽位。
 
-不在 `session_send` 里静默拦截 `/push`。原因：
+不在 `session_send` 里静默拦截 `/task`。原因：
 
-- `/push` 不是聊天 turn，不应该写用户消息、不应该启动 run；
+- `/task` 不是聊天 turn，不应该写用户消息、不应该启动 run；
 - 前端需要「推送中」状态和成功/失败 notice；
 - 单独命令更容易测试和限流。
 
-但 `session_send` 要加一道防御：如果文本以 `/push` 开头，返回明确错误，提示使用 `task_push`，避免旧客户端把它当普通消息发出去。普通消息中引用 `/push`（例如解释这个命令）不应被拦截。
+但 `session_send` 要加一道防御：如果文本以 `/task` 开头，返回明确错误，提示使用 `task_push`，避免旧客户端把它当普通消息发出去。普通消息中引用 `/task`（例如解释这个命令）不应被拦截。
 
 ### 7.2 规划 Agent
 
@@ -296,7 +296,7 @@ pub async fn task_push(
 
 ```rust
 struct DecomposeInput {
-    note: String,                 // /push 后面的备注，可为空
+    note: String,                 // /task 后面的备注，可为空
     plan: Option<PlanRecord>,     // 最近一次 Plan
     transcript: String,           // 会话文本，已裁剪
     documents: Vec<(String, String)>, // 可选：workspace 内 .md 计划文档
@@ -310,7 +310,7 @@ struct DecomposeInput {
   - 总预算按 `config.context_window` 计算，建议 `clamp(context_window * 2, 8_000, 48_000)` 字符；
   - 超预算时保留最新内容，头部加 `[Earlier conversation truncated]`。
 - Plan 输入优先使用 `details_message` 的渲染结果（Objective / Changes / Steps / Risks / Questions）；`PlanRecord.steps` 的 Markdown 也一并带上。
-- `.md` 文档：只从 `/push` 备注和最后一条 assistant 文本中提取 workspace 相对路径；用 `Workspace::resolve` 防逃逸；最多 3 个文件，每个最多 32 KB。读不到就忽略，不阻塞推送。
+- `.md` 文档：只从 `/task` 备注和最后一条 assistant 文本中提取 workspace 相对路径；用 `Workspace::resolve` 防逃逸；最多 3 个文件，每个最多 32 KB。读不到就忽略，不阻塞推送。
 - 没有 Plan、也没有 assistant 文本时拒绝，避免把空会话变成空任务。
 
 #### 请求
@@ -370,7 +370,7 @@ pub(crate) fn details_from_json(value: Value) -> Result<PlanDetails, String>
 ```
 
 内部完成 `Args` 反序列化和现有 `normalize` 校验（步数、空字段、字符上限、`dependsOn` 只能指向更早步骤等）。
-- 解析失败只返回错误，不做自动重试；用户重新 `/push` 的成本低于引入第二次模型调用和更复杂的错误处理。若实际使用中失败率偏高，再增加一次「修复 JSON」重试。
+- 解析失败只返回错误，不做自动重试；用户重新 `/task` 的成本低于引入第二次模型调用和更复杂的错误处理。若实际使用中失败率偏高，再增加一次「修复 JSON」重试。
 
 #### 任务标题
 
@@ -519,7 +519,7 @@ pub(crate) fn start_task_run(
 - 找到任务时，用 `start_task_run` 启动确认后的 run，而不是普通 `start_run`，否则 `task_step` 不会注册，任务进度会断掉；
 - 找不到任务时，保持现有 `RunTrigger::Plan` 行为。
 
-实现只需要一个 `Store::task_for_session(session_id)` 查询和一个分支。如果不做这个识别，v1 应把 `plans_turn(RunTrigger::Task)` 设为 `false`，并在执行 prompt 中要求「遇到架构变更就停下，任务进入 paused，由用户重新 `/push`」；推荐实现识别，体验更完整。
+实现只需要一个 `Store::task_for_session(session_id)` 查询和一个分支。如果不做这个识别，v1 应把 `plans_turn(RunTrigger::Task)` 设为 `false`，并在执行 prompt 中要求「遇到架构变更就停下，任务进入 paused，由用户重新 `/task`」；推荐实现识别，体验更完整。
 
 同样地，任务暂停后如果在执行会话里直接聊天，只会启动普通 run，不会推进队列进度；要推进任务请使用 Queue 的「继续」按钮。
 
@@ -681,34 +681,34 @@ WHERE status = 'running';
 
 ## 8. 前端设计
 
-### 8.1 `/push` 交互
+### 8.1 `/task` 交互
 
 - 在 `mentions.ts` 的 `MENTION_COMMANDS` 增加：
 
 ```ts
-{ name: "push", description: "Push this chat to the task queue" }
+{ name: "task", description: "Create a task from this chat" }
 ```
 
-- 命令菜单只在消息开头提供 `/push`：
+- 命令菜单只在消息开头提供 `/task`：
   - `activeMention` 仍会识别它；
   - `mentionOptions(query, before)` 过滤：`push` 仅当 `before.trim() === ""`；
   - 避免用户在句子中间误触。
-- 命令菜单在 worktree 聊天中隐藏 `/push`：
+- 命令菜单在 worktree 聊天中隐藏 `/task`：
   - `App` 根据当前 `worktreeInfo.checkout` 计算 `canPush = !worktreeInfo?.checkout`；
   - `Chat` 把 `canPush` 传给 `ChatComposer`，`mentionOptions(query, before, canPush)` 在 `canPush === false` 时过滤掉 `push`；
-  - 如果用户手动输入 `/push`，前端仍会调用 `task_push`，由后端返回「worktree 中不能推送」的明确错误；
+  - 如果用户手动输入 `/task`，前端仍会调用 `task_push`，由后端返回「worktree 中不能推送」的明确错误；
   - 后端校验是最终权威，菜单隐藏只是避免误触。
-- 新增 `pushCommand(text): { note: string } | null`，与后端 `push_note` 规则一致：
+- 新增 `taskCommand(text): { note: string } | null`，与后端 `task_command_note` 规则一致：
   - 大小写不敏感；
   - 必须是第一个 token；
-  - `/pushy` 不算；
+  - `/tasking` 不算；
   - 后面所有内容作为备注。
 - `useAgentSession.send` 在创建乐观用户气泡**之前**判断：
 
 ```ts
-const push = pushCommand(trimmed);
+const push = taskCommand(trimmed);
 if (push) {
-  if (attachments.length > 0) { notice("error", "/push 不支持附件"); return false; }
+  if (attachments.length > 0) { notice("error", "/task 不支持附件"); return false; }
   return pushToQueue(tab, push.note);
 }
 ```
@@ -716,11 +716,11 @@ if (push) {
 - `pushToQueue`：
   - 本地 `pushing` 状态置 true；
   - 调 `invoke("task_push", { sessionId: tab.id, text: trimmed })`，命令在保存快照后立即返回，规划在后台继续；
-  - 成功：草稿立即清空（由 `Chat.submit` 的返回值处理）；后台完成事件 `queue://push` 到达时把 chat 中的提示固定为 `Pushed to Queue` 并清除 **Cancel**；
+  - 成功：草稿立即清空（由 `Chat.submit` 的返回值处理）；后台完成事件 `queue://push` 到达时把 chat 中的提示固定为 `Added to task queue` 并清除 **Cancel**；
   - 失败：命令同步错误直接 `appendNotice(tab, "error", message)`；后台失败显示 `Push failed: <message>`；
-  - 取消：`task_push_cancel` 结束后台规划，显示 `Push cancelled.`。
-- `/push` 在 `tab.running` / `tab.compacting` 时直接拒绝并提示等待；不要 steer，也不要 queue。
-- `pushing` 传到 `ChatThread`，在 chat 末尾显示 `Pushing to Queue…` 和取消图标，但不再阻止发送普通消息；同一 chat 的重复 `/push` 由前后端共同拒绝。无需新增全局状态库。
+  - 取消：`task_push_cancel` 结束后台规划，显示 `Task creation cancelled.`。
+- `/task` 在 `tab.running` / `tab.compacting` 时直接拒绝并提示等待；不要 steer，也不要 queue。
+- `pushing` 传到 `ChatThread`，在 chat 末尾显示 `Preparing task…` 和取消图标，但不再阻止发送普通消息；同一 chat 的重复 `/task` 由前后端共同拒绝。无需新增全局状态库。
 
 ### 8.2 Queue Task 页面框架
 
@@ -745,7 +745,7 @@ Queue Task 采用 **master-detail（左侧任务列表 + 右侧任务详情）**
 │ ▸ 实现 Queue ... │  [停止] [打开聊天]                                    │
 │   2/5 · 3 分钟前 │                                                       │
 │                  │  Objective：在 Chat 中把讨论推送为可执行任务……        │
-│   修复登录 ...   │  Changes：新增 tasks/task_steps、/push、执行入口……    │
+│   修复登录 ...   │  Changes：新增 tasks/task_steps、/task、执行入口……    │
 │   Ready · 5 步   │  Risks / Questions（可折叠）                           │
 │                  │                                                       │
 │   更新文档 ...   │  ┌ 待开始 3 ┐ ┌ 进行中 1 ┐ ┌ 受阻 0 ┐ ┌ 已完成 1 ┐  │
@@ -761,7 +761,7 @@ Queue Task 采用 **master-detail（左侧任务列表 + 右侧任务详情）**
 - 左侧 Task List 固定宽度约 260–280px；右侧 Task Detail 自适应剩余宽度，`min-width: 0`，避免看板把布局撑破。
 - 右侧从上到下：任务头（标题、状态、进度、分支、来源、操作）→ 任务摘要（Objective / Changes / Risks / Questions）→ 子工作项看板。
 - 看板区域独立横向/纵向滚动；页面本身不出现整页横向滚动。
-- 没有选中任务时，右侧显示空状态：「从左侧选择一个任务，或先在 Chat 中 `/push`」。
+- 没有选中任务时，右侧显示空状态：「从左侧选择一个任务，或先在 Chat 中 `/task`」。
 - 不引入看板/拖拽库；用 React + CSS Grid/Flex 实现只读看板，避免为 v1 的展示需求增加依赖。
 
 #### 8.2.2 左侧任务列表
@@ -776,7 +776,7 @@ Queue Task 采用 **master-detail（左侧任务列表 + 右侧任务详情）**
 - 选中行使用 `--accent-soft`；hover 使用 `--hover-overlay`；不新增卡片边框。
 - 键盘：任务行是 `<button>`；上下方向键移动选中项，`Enter` 进入右侧详情；`Home` / `End` 到首尾。
 - 空状态按筛选区分：
-  - 完全没有任务：「在 Chat 中完成讨论后输入 `/push`，任务会出现在这里。」
+  - 完全没有任务：「在 Chat 中完成讨论后输入 `/task`，任务会出现在这里。」
   - 当前筛选没有任务：「没有 Ready 状态的任务。」
 
 #### 8.2.3 右侧任务头与摘要
@@ -1035,7 +1035,7 @@ v1 不需要 `queue://progress`；worktree 创建期间由 Queue 按钮的本地
 | 文件 | 改动 |
 | --- | --- |
 | `packages/core/migrations/V4__task_queue.sql` | 新增 `tasks` / `task_steps` / 索引 |
-| `packages/core/src/tasks.rs` | 新增：`TaskView`、`TaskStatus`、`/push` 解析、分解输入、模型请求、Tauri 命令 |
+| `packages/core/src/tasks.rs` | 新增：`TaskView`、`TaskStatus`、`/task` 解析、分解输入、模型请求、Tauri 命令 |
 | `packages/core/src/store/tasks.rs` | 新增：任务与步骤的 SQL、claim、结算、启动修复 |
 | `packages/core/src/store.rs` | `mod tasks;`，导出任务类型 |
 | `packages/core/src/tools/task.rs` | 新增：`task_step` 工具 |
@@ -1046,8 +1046,8 @@ v1 不需要 `queue://progress`；worktree 创建期间由 Queue 按钮的本地
 | `packages/core/src/chat.rs` | 导出 `start_task_run`；增加 `ensure_can_push`；抽出共享 stop helper |
 | `packages/core/src/chat/run.rs` | `RunTrigger::Task`、`task_id` 字段、权限/计划语义 |
 | `packages/core/src/chat/run/finish.rs` | 结算任务状态；发 `queue://changed` |
-| `packages/core/src/chat/mentions.rs` | 增加 `push` 命令与 `push_note` |
-| `packages/core/src/chat/commands.rs` | 防御 `/push` 被普通发送；复用 stop helper |
+| `packages/core/src/chat/mentions.rs` | 增加 `task` 命令与 `task_command_note` |
+| `packages/core/src/chat/commands.rs` | 防御 `/task` 被普通发送；复用 stop helper |
 | `packages/core/src/lib.rs` | 注册 `tasks` 模块和 6 个命令 |
 | `packages/core/src/app.rs` | 启动时调用任务状态修复 |
 
@@ -1055,11 +1055,11 @@ v1 不需要 `queue://progress`；worktree 创建期间由 Queue 按钮的本地
 
 | 文件 | 改动 |
 | --- | --- |
-| `packages/desktop/src/features/chat/mentions.ts` | 增加 `push`、`pushCommand`、菜单位置过滤、`canPush` 过滤 |
-| `packages/desktop/src/features/chat/useAgentSession.ts` | `/push` 分支、`pushing` 状态、成功/失败 notice |
+| `packages/desktop/src/features/chat/mentions.ts` | 增加 `task`、`taskCommand`、菜单位置过滤、`canPush` 过滤 |
+| `packages/desktop/src/features/chat/useAgentSession.ts` | `/task` 分支、`pushing` 状态、成功/失败 notice |
 | `packages/desktop/src/features/chat/Chat.tsx` | 传递 `pushing` / `canPush` |
-| `packages/desktop/src/features/chat/ChatComposer.tsx` | `/push` 重复提交保护、worktree 中隐藏 `/push` |
-| `packages/desktop/src/features/chat/ChatThread.tsx` | chat 中显示 `Pushing to Queue…` 与取消图标 |
+| `packages/desktop/src/features/chat/ChatComposer.tsx` | `/task` 重复提交保护、worktree 中隐藏 `/task` |
+| `packages/desktop/src/features/chat/ChatThread.tsx` | chat 中显示 `Preparing task…` 与取消图标 |
 | `packages/desktop/src/features/queue/Queue.tsx` | 新增 master-detail 页面：筛选、任务列表、任务头、摘要、操作 |
 | `packages/desktop/src/features/queue/StepBoard.tsx` | 新增四列子工作项看板 |
 | `packages/desktop/src/features/queue/useQueue.ts` | 新增数据加载与事件订阅 |
@@ -1074,12 +1074,12 @@ v1 不需要 `queue://progress`；worktree 创建期间由 Queue 按钮的本地
 | 文件 | 改动 |
 | --- | --- |
 | `packages/core/src/store/tests.rs` 或 `store/tasks.rs` 内测试 | 迁移、CRUD、claim、结算、修复 |
-| `packages/core/src/tasks.rs` 内测试 | `push_note`、快照裁剪、JSON 解析、规范化 |
+| `packages/core/src/tasks.rs` 内测试 | `task_command_note`、快照裁剪、JSON 解析、规范化 |
 | `packages/core/src/tools/task.rs` 内测试 | 步骤依赖、非法步骤、进度更新 |
 | `packages/core/src/chat/run.rs` 内测试 | Task 权限、`plans_turn`、task_id |
-| `packages/desktop/test/mentions.test.mjs` | `/push` 位置、`/pushy`、大小写 |
+| `packages/desktop/test/mentions.test.mjs` | `/task` 位置、`/tasking`、大小写 |
 | `packages/desktop/test/queue-model.test.mjs` | 分组、进度、按钮可用性 |
-| `README.md` | Chat 段落补充 `/push` 和 Queue Task |
+| `README.md` | Chat 段落补充 `/task` 和 Queue Task |
 
 ## 11. 实施阶段与提交拆分
 
@@ -1087,7 +1087,7 @@ v1 不需要 `queue://progress`；worktree 创建期间由 Queue 按钮的本地
 
 ### Phase 0：确认产品决策（0.5d）
 
-- 复核 §15 的已确认决策，尤其是 worktree 中隐藏 `/push`、串行执行、每步自动 commit、最终不 merge/push。
+- 复核 §15 的已确认决策，尤其是 worktree 中隐藏 `/task`、串行执行、每步自动 commit、最终不 merge/push。
 - 确认 Queue 使用项目 workspace，而不是当前 worktree。
 - 产出：确认后的范围，不写代码。
 
@@ -1105,10 +1105,10 @@ feat(store): add queue task tables and lifecycle
 
 验收：`cargo test` 通过；迁移只新增，不改 V0–V3。
 
-### Phase 2：`/push` 后端与分解（1–1.5d）
+### Phase 2：`/task` 后端与分解（1–1.5d）
 
 - 提取 `plan_present::details_from_json`。
-- 新增 `tasks.rs`：`push_note`、快照裁剪、计划文档读取、模型请求、JSON 解析、`task_push`。
+- 新增 `tasks.rs`：`task_command_note`、快照裁剪、计划文档读取、模型请求、JSON 解析、`task_push`。
 - `mentions.rs` 增加 `push`；`chat.rs` 增加空闲检查。
 - 测试：解析、裁剪、空会话、运行中拒绝、Plan 输入。
 
@@ -1121,20 +1121,20 @@ feat(queue): decompose pushed chats into ordered tasks
 
 验收：在测试会话中调用 `task_push` 能创建 `ready` 任务；不创建 worktree/run。
 
-### Phase 3：`/push` 前端（0.5–1d）
+### Phase 3：`/task` 前端（0.5–1d）
 
-- `mentions.ts` 命令、位置过滤、`pushCommand`。
+- `mentions.ts` 命令、位置过滤、`taskCommand`。
 - `useAgentSession` 推送分支与 `pushing`；Chat/ChatComposer 状态。
-- `App` 按当前 `worktreeInfo.checkout` 传 `canPush`；worktree 聊天中菜单隐藏 `/push`。
-- 测试：`mentions.test.mjs` 与 Rust 命令列表不漂移；`pushCommand` 边界。
+- `App` 按当前 `worktreeInfo.checkout` 传 `canPush`；worktree 聊天中菜单隐藏 `/task`。
+- 测试：`mentions.test.mjs` 与 Rust 命令列表不漂移；`taskCommand` 边界。
 
 建议提交：
 
 ```text
-feat(desktop): add the /push task queue command
+feat(desktop): add the /task task queue command
 ```
 
-验收：Chat 中输入 `/push` 不产生用户气泡、不启动 run；成功后有 notice；失败有错误提示。
+验收：Chat 中输入 `/task` 不产生用户气泡、不启动 run；成功后有 notice；失败有错误提示。
 
 ### Phase 4：Queue 视图与看板（1.5–2d）
 
@@ -1186,7 +1186,7 @@ feat(queue): report task step progress and settle interrupted runs
 ### Phase 7：验收与文档（0.5d）
 
 - 按 §12 跑完整测试和手动矩阵。
-- README 补充 `/push` 与 Queue Task。
+- README 补充 `/task` 与 Queue Task。
 - 检查 UI 是否符合主题 token / 边框规则。
 - 如需提交，按仓库规则拆分并等待授权。
 
@@ -1213,8 +1213,8 @@ docs: document the Queue Task workflow
   - 默认优先级 `normal`，`task_set_priority` 更新并持久化；
   - 删除 `ready` 级联删除进度；删除 `running` 被拒绝；
   - 启动修复把 running -> paused、running step -> failed。
-- **`/push`**：
-  - `push_note`：`/push`、`/PUSH note`、`/pushy`、`please /push`、`/push\nnote`；
+- **`/task`**：
+  - `task_command_note`：`/task`、`/TASK note`、`/tasking`、`please /task`、`/task\nnote`；
   - 快照裁剪：只保留 user/assistant 文本、超长截断、空会话拒绝；
   - Plan 输入：有 Plan / 无 Plan；
   - `details_from_json`：合法 JSON、Markdown fence、缺失字段、前向依赖、超过 20 步；
@@ -1243,10 +1243,10 @@ docs: document the Queue Task workflow
 
 - `mentions.test.mjs`：
   - 两端命令列表一致（已有测试）；
-  - `/push` 只在开头可选；
-  - `/pushy` 不识别；
+  - `/task` 只在开头可选；
+  - `/tasking` 不识别；
   - `canPush = false` 时菜单不返回 `push`；
-  - `pushCommand` 提取备注。
+  - `taskCommand` 提取备注。
 - `queue-model.test.mjs`：
   - 看板列映射：pending / running / failed -> blocked / done；
   - 列内按步骤编号升序；
@@ -1262,12 +1262,12 @@ docs: document the Queue Task workflow
 
 | 场景 | 步骤 | 期望 |
 | --- | --- | --- |
-| 无 Plan 推送 | 聊 2 轮 -> `/push` | 任务 ready，步骤合理，无 worktree |
-| 有 Plan 推送 | 生成 Plan 卡片 -> `/push` | 任务步骤与 Plan 一致，来源聊天可打开 |
-| 带备注 | `/push 先做后端` | 备注影响拆解顺序/范围 |
-| 带 md 计划 | 让 Agent 写 `docs/plan.md` -> `/push` | 分解输入包含文档内容 |
-| 运行中推送 | 回复中 `/push` | 明确拒绝，不产生任务 |
-| worktree 中推送 | 在 `/worktree` 聊天输入 `/push` | 菜单不显示；手动发送被拒绝 |
+| 无 Plan 推送 | 聊 2 轮 -> `/task` | 任务 ready，步骤合理，无 worktree |
+| 有 Plan 推送 | 生成 Plan 卡片 -> `/task` | 任务步骤与 Plan 一致，来源聊天可打开 |
+| 带备注 | `/task 先做后端` | 备注影响拆解顺序/范围 |
+| 带 md 计划 | 让 Agent 写 `docs/plan.md` -> `/task` | 分解输入包含文档内容 |
+| 运行中推送 | 回复中 `/task` | 明确拒绝，不产生任务 |
+| worktree 中推送 | 在 `/worktree` 聊天输入 `/task` | 菜单不显示；手动发送被拒绝 |
 | 执行 | 点击执行 | 新 worktree、新聊天、Agent 开始 |
 | 双击执行 | 快速点两次 | 只有一个 worktree/run |
 | 步骤进度 | 执行中看 Queue | 卡片从 Pending 移到 In Progress，再移到 Done |
@@ -1288,8 +1288,8 @@ docs: document the Queue Task workflow
 | 风险 | 影响 | 缓解 |
 | --- | --- | --- |
 | 规划 Agent 拆解过粗/过细 | 执行质量差 | prompt 限制 1–20 步、每步可验证；Queue 展示后由用户决定是否执行；后续可加“重新拆解” |
-| 模型返回非法 JSON | `/push` 失败 | 提取 JSON + 复用 `present_plan` 规范化；清晰错误；必要时后续加一次修复重试 |
-| 分解耗时 | 用户等待 | 规划在后台进行；chat 显示 `Pushing to Queue…` 且可继续聊天或取消；失败可重试 |
+| 模型返回非法 JSON | `/task` 失败 | 提取 JSON + 复用 `present_plan` 规范化；清晰错误；必要时后续加一次修复重试 |
+| 分解耗时 | 用户等待 | 规划在后台进行；chat 显示 `Preparing task…` 且可继续聊天或取消；失败可重试 |
 | 一个长 run 中途停止 | 步骤未完成 | `task_step` 持续记录；finish 结算为 paused；继续复用 worktree |
 | 模型忘记调用 `task_step` | 任务显示不完整 | prompt 明确要求；finish 发现未完成就 paused 而不是误报 done；后续可加强制提醒 |
 | 自动 commit 失败（user.name/email 未配置、hook/签名问题） | 步骤无法完成 | 关闭 hooks/GPG 交互；返回原始 Git 错误；步骤保持 running，Agent 可修复后重试；不覆盖用户 Git identity |
@@ -1297,7 +1297,7 @@ docs: document the Queue Task workflow
 | 优先级被误认为执行顺序 | 用户以为高优先级步骤先做 | UI 明确「优先级只影响任务排序」；步骤严格按编号 + dependsOn 执行 |
 | 重复执行 | 两个 worktree/run | 原子 claim + 部分唯一索引 + 前端按钮 loading |
 | 应用崩溃 | 卡 running | 启动修复 running -> paused |
-| 来源 checkout 有未提交改动 | 新 worktree 不含这些改动 | v1 明确：任务从项目 HEAD 创建；`/push` 拒绝已有 active worktree 的会话；Queue 详情展示 branch 和 worktree 路径 |
+| 来源 checkout 有未提交改动 | 新 worktree 不含这些改动 | v1 明确：任务从项目 HEAD 创建；`/task` 拒绝已有 active worktree 的会话；Queue 详情展示 branch 和 worktree 路径 |
 | 旧 Plan 的架构 diff 已过期 | 执行时架构不一致 | v1 不自动应用旧 diff；执行 Agent 走现有 `assess_change`；需要架构变更时生成新 Plan |
 | 同一 workspace 串行执行 | 吞吐低 | v1 有意串行，避免 worktree/分支/审批互相干扰；后续可加并发开关 |
 | 任务队列变成第二套计划系统 | 维护成本 | 复用 `PlanDetails` / `present_plan` / `Access::approved`；Queue 只读展示 |
@@ -1310,15 +1310,15 @@ docs: document the Queue Task workflow
 - **一次 run 完成整个任务**，而不是每个步骤一个 run。`task_step` 提供进度；如果 run 中断，paused 后继续。这样避免实现「等待 run 结束 -> 启动下一步」的调度器。
 - **后台拆解**，但不引入后台任务表：命令先同步保存快照并返回，规划结果通过事件回报；应用退出时未完成的推送直接丢弃。
 - **串行执行**，同一 workspace 只允许一个 running。
-- **不做任务编辑**，要改计划就重新 `/push`。
+- **不做任务编辑**，要改计划就重新 `/task`。
 - **不做最终 merge / push / PR**；每个步骤自动 commit，worktree 和分支保留给用户审查。
 - **不新增依赖**，JSON、SQLite、Git、Agent、事件都已具备。
 
 ## 14. 验收清单
 
 - [ ] V4 迁移可在 fresh DB 和已有 DB 上应用，未修改旧迁移。
-- [ ] `/push` 在 Chat 中可用，菜单只在开头提示；不会产生用户消息或普通 run。
-- [ ] worktree 聊天中 `/push` 不在菜单出现，直接发送被后端拒绝。
+- [ ] `/task` 在 Chat 中可用，菜单只在开头提示；不会产生用户消息或普通 run。
+- [ ] worktree 聊天中 `/task` 不在菜单出现，直接发送被后端拒绝。
 - [ ] 无 Plan、有 Plan、带备注、带 md 计划四种输入都能拆解。
 - [ ] 任务在 Queue 视图按 workspace 展示，重启后仍在。
 - [ ] 任务详情包含 objective、changes、有序步骤、依赖、文件、验证、风险、问题。
@@ -1342,26 +1342,26 @@ docs: document the Queue Task workflow
 
 | # | 决策 |
 | --- | --- |
-| 1 | 不允许在 run 进行中使用 `/push`；等当前回合结束。 |
+| 1 | 不允许在 run 进行中使用 `/task`；等当前回合结束。 |
 | 2 | Queue 按 workspace 独立，与 Chat History 一致。 |
 | 3 | 同一 workspace v1 串行执行，只允许一个 `running` 任务。 |
-| 4 | `/push` 不改变来源会话中 pending Plan 的状态。 |
-| 5 | 拒绝从已有 worktree 的聊天推送；worktree 聊天中隐藏 `/push` 命令，后端同时拒绝。 |
+| 4 | `/task` 不改变来源会话中 pending Plan 的状态。 |
+| 5 | 拒绝从已有 worktree 的聊天推送；worktree 聊天中隐藏 `/task` 命令，后端同时拒绝。 |
 | 6 | 每个子工作项完成后自动 commit；任务最终不合并、不推送、不创建 PR。按「最终不 merge / 不 push」理解；如果这里的原意是其他操作，实施前再纠正。 |
 | 7 | `done` 任务保留在 Queue 中，不自动移除。 |
 | 8 | 需要任务优先级/排序；子工作项按编号和 `dependsOn` 严格顺序执行。 |
-| 9 | 规划失败不自动重试；由用户重新 `/push`。 |
+| 9 | 规划失败不自动重试；由用户重新 `/task`。 |
 | 10 | v1 不提供步骤编辑/重排。 |
 | 11 | 看板只读，不支持拖拽改状态/顺序；步骤状态由 `task_step` 驱动。 |
 
 ## 16. 附：关键调用链
 
-### `/push`
+### `/task`
 
 ```text
 ChatComposer
   -> useAgentSession.send()
-  -> pushCommand(text)
+  -> taskCommand(text)
   -> invoke("task_push")
   -> tasks::task_push
        -> chat::worktree::session_in_project

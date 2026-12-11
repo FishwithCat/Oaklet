@@ -22,7 +22,7 @@ mod test_support;
 
 pub(crate) use card_input::{CARD_FINISHED, guard_card_command, guard_card_send};
 pub(crate) use execution::advance_card;
-pub(crate) use push::push_note;
+pub(crate) use push::task_command_note;
 
 /// Serialize execution, merging, and deletion of the same task.
 #[derive(Default)]

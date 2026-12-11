@@ -2,7 +2,7 @@
 
 use crate::store::{SessionKind, Store, TaskStatus, TaskStepStatus};
 
-use super::push::push_note;
+use super::push::task_command_note;
 
 pub(crate) const CARD_FINISHED: &str =
     "This card has finished. Use Continue in Queue to retry the failed card.";
@@ -19,8 +19,8 @@ pub(crate) fn guard_card_send(
     if store.session_kind(session_id)? != Some(SessionKind::TaskCard) {
         return Ok(());
     }
-    if push_note(text).is_some() {
-        return Err("Card sessions cannot push work to the task queue.".into());
+    if task_command_note(text).is_some() {
+        return Err("Card sessions cannot use /task.".into());
     }
     let Some(task) = store.task_card_session(session_id)? else {
         return Err(CARD_FINISHED.into());
@@ -89,8 +89,8 @@ mod tests {
 
         let error = guard_card_send(&store, "card", "keep going", false).unwrap_err();
         assert!(error.contains("finished"), "{error}");
-        let error = guard_card_send(&store, "card", "/push", true).unwrap_err();
-        assert!(error.contains("cannot push"), "{error}");
+        let error = guard_card_send(&store, "card", "/task", true).unwrap_err();
+        assert!(error.contains("cannot use /task"), "{error}");
         let error = guard_card_send(&store, "orphan", "hello", true).unwrap_err();
         assert!(error.contains("finished"), "{error}");
 

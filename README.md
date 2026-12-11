@@ -76,11 +76,10 @@ they run, turn off **Run commands without approval** in **Settings → Commands*
 When a discussion has produced a plan or a clear change list, turn it into a
 queue task instead of implementing it in the same chat:
 
-1. Finish the reply you want to queue. In **Chat**, make `/push` the first text
-   in a message. Add a note after it to steer the breakdown, for example
-   `/push start with the backend`.
+1. In **Chat**, start a message with `/task`. You can add a note to guide
+   the breakdown, for example `/task start with the backend`.
 2. Oaklet asks the model for an ordered plan in the background, so the chat
-   stays usable while it works; **Cancel** stops the push. When the plan is
+   stays usable while it works; **Cancel** stops task creation. When the plan is
    ready it appears in **Queue Task** in the sidebar. Review the objective,
    steps, files, verification, risks, and open questions before running it.
 3. Select the task and click **Execute**. Oaklet creates a separate Git
@@ -99,7 +98,7 @@ confirm. The repository's default branch is preselected when available. A
 branch checked out in another worktree is unavailable. The merge is local.
 **Remove** deletes the task, its worktree, and its local branch.
 
-`/push` is only available at the start of a message, outside a worktree chat,
+`/task` is only available at the start of a message, outside a worktree chat,
 and after the current reply has finished.
 
 ## Update Oaklet

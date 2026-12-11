@@ -404,7 +404,7 @@ cargo clippy --all-targets
    - `task_card` 且该会话有 live run → 允许（正常 steer）；
    - `task_card` 且无 live run → 拒绝：“This card has finished. Use Continue in Queue to retry the failed card.”；
    - 同时校验任务仍是 `running`、该卡的 `task_steps.status = 'running'`、且 `task_steps.session_id` 仍指向该会话，防止手动构造请求。卡一旦 done，即使 run 还在收尾也不接受 steer，避免提交后又改脏 worktree。
-   - 拒绝卡会话里的 `/push`，避免把执行中的 worktree 再推成一个任务。
+   - 拒绝卡会话里的 `/task`，避免把执行中的 worktree 再推成一个任务。
 
 5. `session_confirm_plan`：`task_card` 直接拒绝，提示用 `task_step(failed, note)`。
 
@@ -455,7 +455,7 @@ cargo clippy --all-targets
    sendToSession(id: string, text: string, mode?: SendMode): Promise<boolean>;
    ```
 
-   `loadSession` 调 `session_get` 后 `putSession`，不加入 `openTabs`、不切换 `activeTabId`。`sendToSession` 从现有 `send` 中抽出，保留 `/push` 只对普通标签页开放。
+   `loadSession` 调 `session_get` 后 `putSession`，不加入 `openTabs`、不切换 `activeTabId`。`sendToSession` 从现有 `send` 中抽出，保留 `/task` 只对普通标签页开放。
 
 3. `ChatThread` 增加 `readOnly?: boolean`：隐藏编辑、重试、计划确认等写操作；审批仍然渲染（卡片 run 不应产生审批，但保留防御）。
 
@@ -657,7 +657,7 @@ cp "$HOME/Library/Application Support/com.oaklet.desktop/oaklet.db" /tmp/oaklet-
 
 对应设计 §12，按顺序执行：
 
-1. `/push` 一个 3 卡任务，执行：只创建一个 worktree；只创建第一卡会话；第一卡 running。
+1. `/task` 一个 3 卡任务，执行：只创建一个 worktree；只创建第一卡会话；第一卡 running。
 2. 第一卡 `task_step(done, summary)` 后不点任何按钮：第二卡会话创建并自动开始。
 3. 打开 Queue：能看到每卡 transcript、summary、commit、diff；History 看不到卡会话。
 4. 第二卡运行中在卡片 composer 追加要求：消息出现在第二卡 transcript，并进入第二卡 commit。
@@ -692,7 +692,7 @@ cp "$HOME/Library/Application Support/com.oaklet.desktop/oaklet.db" /tmp/oaklet-
 
 ## 10. 本计划不做
 
-- 不改 `/push` 的拆解质量和提示词，只保证拆解结果按卡执行。
+- 不改 `/task` 的拆解质量和提示词，只保证拆解结果按卡执行。
 - 不做每卡暂停按钮，不做卡内重做/追问。
 - 不做旧任务回填、标注、summary 回溯。
 - 不删除远端分支，不自动 push/merge/PR。

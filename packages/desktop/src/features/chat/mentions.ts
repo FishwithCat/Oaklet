@@ -32,8 +32,8 @@ export const MENTION_COMMANDS: MentionCommand[] = [
     description: "Ask the agent to create a Git commit",
   },
   {
-    name: "push",
-    description: "Push this chat to the task queue",
+    name: "task",
+    description: "Create a task from this chat",
   },
 ];
 
@@ -78,7 +78,7 @@ export function activeMention(
 /**
  * Commands matching the typed prefix; an empty query lists everything.
  *
- * `/push` is only offered at the start of a message and never in a worktree
+ * `/task` is only offered at the start of a message and never in a worktree
  * chat, where the queue is owned by the project checkout.
  */
 export function mentionOptions(
@@ -92,20 +92,21 @@ export function mentionOptions(
   );
   return MENTION_COMMANDS.filter((command) => {
     if (!command.name.startsWith(prefix)) return false;
-    if (command.name === "push") return canPush && before.trim() === "";
+    if (command.name === "task") return canPush && before.trim() === "";
     return command.name !== "commit" || canCommit;
   });
 }
 
 /**
- * The note after a leading `/push`, or null when the text is an ordinary
- * message. Mirrors `push_note` in `packages/core/src/tasks/push.rs`: `/pushy`,
- * `/push,`, and `please /push` are not commands.
+ * The note after a leading `/task`, or null when the text is an ordinary
+ * message. Mirrors `task_command_note` in `packages/core/src/tasks/push.rs`: `/tasking`,
+ * `/task,`, and `please /task` are not commands.
  */
-export function pushCommand(text: string): { note: string } | null {
+export function taskCommand(text: string): { note: string } | null {
+  const command = "/task";
   const trimmed = text.trimStart();
-  if (trimmed.slice(0, 5).toLowerCase() !== "/push") return null;
-  const rest = trimmed.slice(5);
+  if (trimmed.slice(0, command.length).toLowerCase() !== command) return null;
+  const rest = trimmed.slice(command.length);
   if (rest.length > 0 && !/^\s/.test(rest)) return null;
   return { note: rest.trim() };
 }

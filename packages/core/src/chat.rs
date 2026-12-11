@@ -397,13 +397,13 @@ impl ChatState {
     pub(crate) fn ensure_can_push(&self, session_id: &str) -> Result<(), String> {
         let live = self.live();
         if live.runs.values().any(|run| run.session_id == session_id) {
-            return Err("Wait for the current reply to finish before pushing this chat.".into());
+            return Err("Wait for the current reply to finish before using /task.".into());
         }
         if live.compacting.contains_key(session_id) {
-            return Err("Wait for compaction to finish before pushing this chat.".into());
+            return Err("Wait for compaction to finish before using /task.".into());
         }
         if live.confirming.contains_key(session_id) {
-            return Err("Wait for plan confirmation to finish before pushing this chat.".into());
+            return Err("Wait for plan confirmation to finish before using /task.".into());
         }
         Ok(())
     }
@@ -415,16 +415,16 @@ impl ChatState {
     pub(crate) fn begin_push(&self, session_id: &str) -> Result<Cancel, String> {
         let mut live = self.live();
         if live.pushing.contains_key(session_id) {
-            return Err("This chat is already being pushed to the queue.".into());
+            return Err("A task is already being prepared for this chat.".into());
         }
         if live.runs.values().any(|run| run.session_id == session_id) {
-            return Err("Wait for the current reply to finish before pushing this chat.".into());
+            return Err("Wait for the current reply to finish before using /task.".into());
         }
         if live.compacting.contains_key(session_id) {
-            return Err("Wait for compaction to finish before pushing this chat.".into());
+            return Err("Wait for compaction to finish before using /task.".into());
         }
         if live.confirming.contains_key(session_id) {
-            return Err("Wait for plan confirmation to finish before pushing this chat.".into());
+            return Err("Wait for plan confirmation to finish before using /task.".into());
         }
         let (handle, cancel) = CancelHandle::new();
         live.pushing.insert(session_id.to_string(), handle);

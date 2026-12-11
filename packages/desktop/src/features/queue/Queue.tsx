@@ -111,7 +111,7 @@ export function Queue({
     selectTask(visible[0]!.id);
   }, [visible, selectedId, selectTask]);
 
-  // A "Pushed to Queue" notice in chat jumps here with the task to open.
+  // A "Added to task queue" notice in chat jumps here with the task to open.
   const appliedFocus = useRef(-1);
   useEffect(() => {
     if (!focusTask || loading) return;
@@ -191,7 +191,7 @@ export function Queue({
 
   const emptyList =
     tasks.length === 0
-      ? "Finish a discussion in Chat and type /push; the task appears here."
+      ? "Finish a discussion in Chat, then use /task to add a task."
       : filter === "all"
         ? "No tasks match this view."
         : `No ${taskStatusLabel(filter).toLowerCase()} tasks.`;
@@ -329,7 +329,7 @@ export function Queue({
           ) : (
             <div className="queue-detail-empty">
               <BulbRegular size={22} aria-hidden="true" />
-              <p>Select a task on the left, or push a chat with /push.</p>
+              <p>Select a task on the left, or use /task in Chat to add one.</p>
             </div>
           )}
         </div>

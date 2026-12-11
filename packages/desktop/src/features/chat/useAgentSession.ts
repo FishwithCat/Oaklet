@@ -21,7 +21,7 @@ import {
   type SessionSummary,
   type SessionView,
 } from "./session-model.ts";
-import { pushCommand } from "./mentions.ts";
+import { taskCommand } from "./mentions.ts";
 
 type SendResult = { session: SessionView; queued: boolean };
 type PushedTask = { id: string; title: string };
@@ -169,12 +169,14 @@ export function useAgentSession({
       const tab = sessionsRef.current[payload.sessionId];
       if (!tab) return;
       if (payload.cancelled) {
-        putSession(appendNotice(tab, "muted", "Push cancelled."));
+        putSession(appendNotice(tab, "muted", "Task creation cancelled."));
       } else if (payload.error) {
-        putSession(appendNotice(tab, "error", `Push failed: ${payload.error}`));
+        putSession(
+          appendNotice(tab, "error", `Could not create task: ${payload.error}`),
+        );
       } else if (payload.task) {
         putSession(
-          appendNotice(tab, "muted", "Pushed to Queue", payload.task.id),
+          appendNotice(tab, "muted", "Added to task queue", payload.task.id),
         );
       }
     })
@@ -184,7 +186,7 @@ export function useAgentSession({
       })
       .catch((error) => {
         if (!disposed) {
-          console.error(`Could not watch queue pushes: ${errorText(error)}`);
+          console.error(`Could not watch task creation: ${errorText(error)}`);
         }
       });
 
@@ -271,16 +273,16 @@ export function useAgentSession({
     if ((!trimmed && attachments.length === 0 && retryWorktree === undefined) || !enabled) return false;
 
     const compacting = tab.compacting || compactingIdsRef.current.has(tab.id);
-    if (pushCommand(trimmed)) {
+    if (taskCommand(trimmed)) {
       if (!pushAllowed) {
         putSession(
-          appendNotice(tab, "error", "/push is only available in a chat tab."),
+          appendNotice(tab, "error", "/task is only available in a chat tab."),
         );
         return false;
       }
       if (attachments.length > 0) {
         putSession(
-          appendNotice(tab, "error", "/push does not support attachments."),
+          appendNotice(tab, "error", "/task does not support attachments."),
         );
         return false;
       }
@@ -363,7 +365,7 @@ export function useAgentSession({
         appendNotice(
           tab,
           "error",
-          "Wait for this turn to finish before pushing this chat.",
+          "Wait for this turn to finish before using /task.",
         ),
       );
       return false;
@@ -373,7 +375,7 @@ export function useAgentSession({
         appendNotice(
           tab,
           "error",
-          "This chat is already being pushed to the queue.",
+          "A task is already being prepared for this chat.",
         ),
       );
       return false;

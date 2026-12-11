@@ -57,7 +57,7 @@ fn a_chat_can_only_be_pushed_once_at_a_time() {
         Ok(_) => panic!("a second push must be rejected"),
         Err(error) => error,
     };
-    assert!(error.contains("already being pushed"), "{error}");
+    assert!(error.contains("already being prepared"), "{error}");
 
     assert!(chat.cancel_push("s1"));
     assert!(cancel.is_cancelled());

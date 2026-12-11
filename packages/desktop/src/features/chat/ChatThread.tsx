@@ -384,12 +384,12 @@ export function ChatThread({
       {pushing && (
         <div className="notice notice-inline" role="status">
           <LoadingRegular size={12} className="spin" aria-hidden="true" />
-          <span>Pushing to Queue…</span>
+          <span>Preparing task…</span>
           <button
             type="button"
             className="notice-cancel"
-            aria-label="Cancel push"
-            title="Cancel push"
+            aria-label="Cancel task creation"
+            title="Cancel task creation"
             onClick={onCancelPush}
           >
             <CloseRegular size={13} aria-hidden="true" />

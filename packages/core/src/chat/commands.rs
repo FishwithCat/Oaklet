@@ -142,8 +142,8 @@ pub async fn session_send(
             queued: true,
         });
     }
-    if crate::tasks::push_note(&text).is_some() {
-        return Err("Use /push in the composer to push this chat to the task queue.".into());
+    if crate::tasks::task_command_note(&text).is_some() {
+        return Err("Use /task in the composer to add this chat to the task queue.".into());
     }
     let waiting = if let Some(keep_request) = retry_worktree {
         let mut waiting = store

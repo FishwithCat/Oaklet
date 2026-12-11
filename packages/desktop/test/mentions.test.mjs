@@ -7,7 +7,7 @@ import {
   fileMentionOptions,
   insertMention,
   mentionOptions,
-  pushCommand,
+  taskCommand,
 } from "../src/features/chat/mentions.ts";
 
 test("opening slash commands at the start or after whitespace", () => {
@@ -99,31 +99,34 @@ test("commit completion is available at the start or after send modifiers", () =
   assert.deepEqual(mentionOptions("co", "> "), []);
 });
 
-test("push completion is available only at the start of a project chat", () => {
-  assert.deepEqual(mentionOptions("pu").map(({ name }) => name), ["push"]);
-  assert.deepEqual(mentionOptions("pu", "").map(({ name }) => name), ["push"]);
-  assert.deepEqual(mentionOptions("pu", "please "), []);
-  assert.deepEqual(mentionOptions("pu", "/queue "), []);
-  assert.deepEqual(mentionOptions("pu", "", false), []);
+test("task completion is available only at the start of a project chat", () => {
+  assert.deepEqual(mentionOptions("ta").map(({ name }) => name), ["task"]);
+  assert.deepEqual(mentionOptions("ta", "").map(({ name }) => name), ["task"]);
+  assert.deepEqual(mentionOptions("ta", "please "), []);
+  assert.deepEqual(mentionOptions("ta", "/queue "), []);
+  assert.deepEqual(mentionOptions("ta", "", false), []);
+  assert.deepEqual(mentionOptions("pu"), []);
   assert.deepEqual(
     mentionOptions("", "", false).map(({ name }) => name),
-    MENTION_COMMANDS.map(({ name }) => name).filter((name) => name !== "push"),
+    MENTION_COMMANDS.map(({ name }) => name).filter((name) => name !== "task"),
   );
 });
 
-test("pushCommand extracts a note only after a leading command token", () => {
-  assert.deepEqual(pushCommand("/push"), { note: "" });
-  assert.deepEqual(pushCommand("/PUSH focus on the board"), {
+test("taskCommand extracts a note only after a leading command token", () => {
+  assert.deepEqual(taskCommand("/task"), { note: "" });
+  assert.deepEqual(taskCommand("/TASK focus on the board"), {
     note: "focus on the board",
   });
-  assert.deepEqual(pushCommand("/push\nfocus on the board"), {
+  assert.deepEqual(taskCommand("/task\nfocus on the board"), {
     note: "focus on the board",
   });
-  assert.deepEqual(pushCommand("  /push  focus  "), { note: "focus" });
-  assert.equal(pushCommand("/pushy"), null);
-  assert.equal(pushCommand("/push,"), null);
-  assert.equal(pushCommand("please /push this"), null);
-  assert.equal(pushCommand("explain /push"), null);
+  assert.deepEqual(taskCommand("  /task  focus  "), { note: "focus" });
+  assert.equal(taskCommand("/tasking"), null);
+  assert.equal(taskCommand("/task,"), null);
+  assert.equal(taskCommand("please /task this"), null);
+  assert.equal(taskCommand("explain /task"), null);
+  assert.equal(taskCommand("/push"), null);
+  assert.equal(taskCommand("/queue"), null);
 });
 
 test("inserting a command replaces the typed token and leaves a space", () => {
