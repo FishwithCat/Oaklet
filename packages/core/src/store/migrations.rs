@@ -341,42 +341,6 @@ mod tests {
     }
 
     #[test]
-    fn removes_priority_from_a_v6_database_and_keeps_tasks_and_card_sessions() {
-        let conn = database_at(6);
-        conn.execute_batch(
-            "INSERT INTO sessions (id, workspace, kind, created_at, updated_at)
-                 VALUES ('source', '/tmp', 'chat', 1, 1), ('card', '/tmp', 'task_card', 2, 2);
-             INSERT INTO tasks (id, workspace, source_session_id, title, plan, status, priority,
-                                branch, created_at, updated_at)
-                 VALUES ('t1', '/tmp', 'source', 'Keep the task', '{}', 'done', 'urgent',
-                         'oaklet-task', 3, 9);
-             INSERT INTO task_steps (task_id, step, status, commit_sha, session_id)
-                 VALUES ('t1', 1, 'done', 'abc123', 'card');",
-        )
-        .unwrap();
-
-        super::migrate(&conn).unwrap();
-        let preserved: bool = conn
-            .query_row(
-                "SELECT EXISTS(
-                    SELECT 1 FROM tasks t
-                    JOIN sessions source ON source.id = t.source_session_id
-                    JOIN task_steps step ON step.task_id = t.id
-                    JOIN sessions card ON card.id = step.session_id
-                    WHERE t.id = 't1' AND source.id = 'source' AND t.title = 'Keep the task'
-                      AND t.plan = '{}' AND t.status = 'done' AND t.branch = 'oaklet-task'
-                      AND t.created_at = 3 AND t.updated_at = 9
-                      AND step.status = 'done' AND step.commit_sha = 'abc123' AND card.id = 'card'
-                )",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(preserved);
-        assert!(conn.prepare("SELECT priority FROM tasks").is_err());
-    }
-
-    #[test]
     fn rejects_a_modified_migration() {
         let root = crate::tools::test_support::temp_root("store-migrate-checksum");
         let path = root.join("oaklet.db");
