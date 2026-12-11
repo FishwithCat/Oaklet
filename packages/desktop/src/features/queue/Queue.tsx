@@ -400,80 +400,52 @@ function TaskDetail({
           )}
         </div>
 
-        <p className={`queue-note${note.tone ? ` ${note.tone}` : ""}`}>
-          {note.text}
-        </p>
+        {note && (
+          <p className={`queue-note${note.tone ? ` ${note.tone}` : ""}`}>
+            {note.text}
+          </p>
+        )}
       </header>
 
-      <div className="queue-summary">
-        <section className="queue-section">
-          <h3>Objective</h3>
-          <p>{task.objective || "No objective recorded."}</p>
-        </section>
-        <section className="queue-section">
-          <h3>Changes</h3>
-          <p>{task.changes || "No implementation notes."}</p>
-        </section>
-        {(task.risks.length > 0 || task.questions.length > 0) && (
-          <div className="queue-disclosures">
-            {task.risks.length > 0 && (
-              <details>
-                <summary>Risks · {task.risks.length}</summary>
-                <ul>
-                  {task.risks.map((risk) => <li key={risk}>{risk}</li>)}
-                </ul>
-              </details>
-            )}
-            {task.questions.length > 0 && (
-              <details className="questions">
-                <summary>Questions · {task.questions.length}</summary>
-                <ul>
-                  {task.questions.map((question) => (
-                    <li key={question}>{question}</li>
-                  ))}
-                </ul>
-              </details>
-            )}
-          </div>
-        )}
-      </div>
+      <details className="queue-details">
+        <summary>Details</summary>
+        <div className="queue-details-body">
+          <section className="queue-section">
+            <h3>Objective</h3>
+            <p>{task.objective || "No objective recorded."}</p>
+          </section>
+          <section className="queue-section">
+            <h3>Changes</h3>
+            <p>{task.changes || "No implementation notes."}</p>
+          </section>
+        </div>
+      </details>
 
       <StepBoard task={task} />
     </div>
   );
 }
 
-function statusNote(task: TaskView): { text: string; tone: "" | "warning" | "error" } {
+function statusNote(
+  task: TaskView,
+): { text: string; tone: "warning" | "error" } | null {
   switch (task.status) {
     case "ready":
-      if (task.error) {
-        return {
-          text: `Could not start: ${task.error}`,
-          tone: "error",
-        };
-      }
-      return {
-        text: "Not started. Executing creates an isolated worktree and the agent advances one step at a time.",
-        tone: "",
-      };
+      return task.error
+        ? { text: `Could not start: ${task.error}`, tone: "error" }
+        : null;
     case "running":
-      return {
-        text: "The agent is executing this task; completed steps move automatically.",
-        tone: "",
-      };
+      return null;
     case "paused":
-      return {
-        text: task.error
-          ? `Paused: ${task.error} Completed steps are kept; you can continue.`
-          : "Paused. Completed steps are kept; you can continue.",
-        tone: task.error ? "error" : "",
-      };
+      return task.error
+        ? {
+            text: `Paused: ${task.error} Completed steps are kept; you can continue.`,
+            tone: "error",
+          }
+        : null;
     case "done":
-      return {
-        text: task.error
-          ? `All steps completed. ${task.error}`
-          : "All steps completed. The branch and worktree are kept.",
-        tone: task.error ? "warning" : "",
-      };
+      return task.error
+        ? { text: `All steps completed. ${task.error}`, tone: "warning" }
+        : null;
   }
 }

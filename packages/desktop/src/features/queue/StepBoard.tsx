@@ -1,7 +1,15 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ArrowRightRegular,
   CheckRegular,
+  CloseRegular,
   CopyRegular,
 } from "@mingcute/react/core-regular";
 import {
@@ -17,16 +25,32 @@ import {
 
 export function StepBoard({ task }: { task: TaskView }) {
   const columns = useMemo(() => boardColumns(task), [task]);
-  const [expanded, setExpanded] = useState<number | null>(null);
+  const nextStep = task.steps.find((step) => step.status !== "done")?.number;
+  const [detail, setDetail] = useState<number | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
   const focusedStep = useRef<number | null>(null);
+  const triggerStep = useRef<number | null>(null);
   const copyTimer = useRef<number | null>(null);
 
   useEffect(() => {
-    setExpanded(null);
+    setDetail(null);
     setCopied(null);
+    triggerStep.current = null;
   }, [task.id]);
+
+  // Return focus to the card that opened the dialog once it closes.
+  useEffect(() => {
+    if (detail !== null) return;
+    const number = triggerStep.current;
+    if (number === null) return;
+    triggerStep.current = null;
+    boardRef.current
+      ?.querySelector<HTMLButtonElement>(
+        `[data-step="${number}"] .queue-step-main`,
+      )
+      ?.focus({ preventScroll: true });
+  }, [detail]);
 
   useEffect(() => () => {
     if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
@@ -54,6 +78,11 @@ export function StepBoard({ task }: { task: TaskView }) {
     }
   }
 
+  const detailStep =
+    detail === null
+      ? undefined
+      : task.steps.find((step) => step.number === detail);
+
   return (
     <div className="queue-board" ref={boardRef} role="group" aria-label="Task steps">
       {columns.map((column) => (
@@ -71,14 +100,12 @@ export function StepBoard({ task }: { task: TaskView }) {
               <StepCard
                 key={step.number}
                 step={step}
-                task={task}
-                open={expanded === step.number}
+                next={step.number === nextStep}
                 copied={step.commitSha !== null && copied === step.commitSha}
-                onToggle={() =>
-                  setExpanded((current) =>
-                    current === step.number ? null : step.number,
-                  )
-                }
+                onOpen={() => {
+                  triggerStep.current = step.number;
+                  setDetail(step.number);
+                }}
                 onFocus={() => {
                   focusedStep.current = step.number;
                 }}
@@ -91,78 +118,63 @@ export function StepBoard({ task }: { task: TaskView }) {
           </ul>
         </section>
       ))}
+      {detailStep && (
+        <StepDialog
+          step={detailStep}
+          task={task}
+          copied={copied}
+          onClose={() => setDetail(null)}
+          onCopy={copySha}
+        />
+      )}
     </div>
   );
 }
 
 function StepCard({
   step,
-  task,
-  open,
+  next,
   copied,
-  onToggle,
+  onOpen,
   onFocus,
   onCopy,
 }: {
   step: TaskStepView;
-  task: TaskView;
-  open: boolean;
+  next: boolean;
   copied: boolean;
-  onToggle: () => void;
+  onOpen: () => void;
   onFocus: () => void;
   onCopy: (sha: string) => void;
 }) {
   const column = stepColumn(step);
-  const waiting = step.status === "pending" ? blockedBy(step, task) : [];
-  const detailId = `queue-step-detail-${step.number}`;
   const sha = step.commitSha;
   return (
     <li className="queue-step" data-step={step.number}>
-      <div
-        className="queue-step-card"
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && open) {
-            event.preventDefault();
-            onToggle();
-          }
-        }}
-      >
+      <div className="queue-step-card">
         <button
           type="button"
           className="queue-step-main"
-          aria-expanded={open}
-          aria-controls={open ? detailId : undefined}
-          onClick={onToggle}
+          aria-haspopup="dialog"
+          onClick={onOpen}
           onFocus={onFocus}
         >
           <span className="queue-step-top">
-            <ArrowRightRegular
-              size={11}
-              className={`queue-step-chevron${open ? " open" : ""}`}
-              aria-hidden="true"
-            />
             <span className="queue-step-number">
               {String(step.number).padStart(2, "0")}
             </span>
-            <span className="queue-step-title">{step.title}</span>
             <span className="queue-step-state" data-status={column}>
               {stepStatusLabel(step)}
             </span>
+            {next && (
+              <ArrowRightRegular
+                size={11}
+                className="queue-step-chevron"
+                aria-hidden="true"
+              />
+            )}
           </span>
-          {column === "blocked" && step.note ? (
-            <span className="queue-step-note">{step.note}</span>
-          ) : (
-            <span className="queue-step-outcome">{step.outcome}</span>
-          )}
+          <span className="queue-step-title">{step.title}</span>
           <span className="queue-step-meta">
-            {step.verification && (
-              <span className="queue-step-verify">Verify: {step.verification}</span>
-            )}
-            {waiting.length > 0 && (
-              <span className="queue-step-waiting">
-                Waiting on {waiting.map((number) => `#${number}`).join(", ")}
-              </span>
-            )}
             {step.dependsOn.length > 0 && (
               <span>Depends on {step.dependsOn.map((number) => `#${number}`).join(", ")}</span>
             )}
@@ -184,54 +196,143 @@ function StepCard({
             </button>
           </div>
         )}
-        {open && (
-          <div className="queue-step-detail" id={detailId}>
-            <p>{step.outcome}</p>
-            {step.verification && (
-              <div className="queue-step-detail-row">
-                <span>Verify</span>
-                <code>{step.verification}</code>
-              </div>
-            )}
-            {step.dependsOn.length > 0 && (
-              <div className="queue-step-detail-row">
-                <span>Depends on</span>
-                <span>{step.dependsOn.map((number) => `#${number}`).join(", ")}</span>
-              </div>
-            )}
-            {step.components.length > 0 && (
-              <div className="queue-step-detail-row">
-                <span>Components</span>
-                <span>{step.components.join(", ")}</span>
-              </div>
-            )}
-            {step.files.length > 0 && (
-              <div className="queue-step-detail-row">
-                <span>Files</span>
-                <ul>
-                  {step.files.map((path) => (
-                    <li key={path}>
-                      <code>{path}</code>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {step.note && (
-              <div className="queue-step-detail-row">
-                <span>Note</span>
-                <span>{step.note}</span>
-              </div>
-            )}
-            {sha && (
-              <div className="queue-step-detail-row">
-                <span>Commit</span>
-                <code className="queue-step-full-sha">{sha}</code>
-              </div>
-            )}
-          </div>
-        )}
       </div>
     </li>
+  );
+}
+
+function StepDialog({
+  step,
+  task,
+  copied,
+  onClose,
+  onCopy,
+}: {
+  step: TaskStepView;
+  task: TaskView;
+  copied: string | null;
+  onClose: () => void;
+  onCopy: (sha: string) => void;
+}) {
+  const titleId = useId();
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    }
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [onClose]);
+
+  const column = stepColumn(step);
+  const waiting = step.status === "pending" ? blockedBy(step, task) : [];
+  const sha = step.commitSha;
+  const commitCopied = sha !== null && copied === sha;
+
+  return (
+    <div
+      className="modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="modal queue-step-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+      >
+        <button
+          type="button"
+          className="ghost icon-button modal-close"
+          onClick={onClose}
+          aria-label="Close step details"
+          title="Close"
+          autoFocus
+        >
+          <CloseRegular size={16} aria-hidden="true" />
+        </button>
+
+        <h2 id={titleId}>
+          <span className="queue-step-modal-number">
+            {String(step.number).padStart(2, "0")}
+          </span>{" "}
+          {step.title}
+        </h2>
+        <p className="queue-step-modal-status">
+          <span className="queue-step-state" data-status={column}>
+            {stepStatusLabel(step)}
+          </span>
+          {waiting.length > 0 && (
+            <span className="queue-step-waiting">
+              Waiting on {waiting.map((number) => `#${number}`).join(", ")}
+            </span>
+          )}
+        </p>
+
+        <p className="queue-step-modal-outcome">{step.outcome}</p>
+
+        <div className="queue-step-detail">
+          {step.verification && (
+            <div className="queue-step-detail-row">
+              <span>Verify</span>
+              <code>{step.verification}</code>
+            </div>
+          )}
+          {step.dependsOn.length > 0 && (
+            <div className="queue-step-detail-row">
+              <span>Depends on</span>
+              <span>{step.dependsOn.map((number) => `#${number}`).join(", ")}</span>
+            </div>
+          )}
+          {step.components.length > 0 && (
+            <div className="queue-step-detail-row">
+              <span>Components</span>
+              <span>{step.components.join(", ")}</span>
+            </div>
+          )}
+          {step.files.length > 0 && (
+            <div className="queue-step-detail-row">
+              <span>Files</span>
+              <ul>
+                {step.files.map((path) => (
+                  <li key={path}>
+                    <code>{path}</code>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {step.note && (
+            <div className="queue-step-detail-row">
+              <span>Note</span>
+              <span>{step.note}</span>
+            </div>
+          )}
+          {sha && (
+            <div className="queue-step-detail-row">
+              <span>Commit</span>
+              <span className="queue-step-commit">
+                <code className="queue-step-full-sha">{sha}</code>
+                <button
+                  type="button"
+                  className="ghost icon-button"
+                  onClick={() => {
+                    onCopy(sha);
+                  }}
+                  title={commitCopied ? "Commit SHA copied" : "Copy full commit SHA"}
+                  aria-label={commitCopied ? "Commit SHA copied" : "Copy full commit SHA"}
+                >
+                  {commitCopied ? <CheckRegular size={12} /> : <CopyRegular size={12} />}
+                </button>
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
