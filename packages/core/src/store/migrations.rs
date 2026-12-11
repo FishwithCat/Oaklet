@@ -226,6 +226,49 @@ mod tests {
             )
             .unwrap();
         assert!(commit_sha);
+        for column in ["session_id", "attempt", "summary"] {
+            let exists: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('task_steps') \
+                     WHERE name = ?1)",
+                    [column],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(exists, "missing task_steps.{column}");
+        }
+        let kind: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sessions') \
+                 WHERE name = 'kind')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(kind);
+        conn.execute(
+            "INSERT INTO sessions (id, workspace, created_at, updated_at) \
+             VALUES ('fresh', '/tmp', 1, 1)",
+            [],
+        )
+        .unwrap();
+        let default_kind: String = conn
+            .query_row("SELECT kind FROM sessions WHERE id = 'fresh'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(default_kind, "chat");
+        for index in ["task_steps_by_session", "sessions_by_kind"] {
+            let exists: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' \
+                     AND name = ?1)",
+                    [index],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(exists, "missing index {index}");
+        }
         let running_index: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' \

@@ -134,9 +134,15 @@ impl Store {
         project: &Path,
     ) -> Result<Vec<super::SessionSummary>, String> {
         let conn = self.connection()?;
-        let mut stmt = conn.prepare(
-            "SELECT s.id, s.title, s.updated_at, s.turns FROM session_worktrees w              JOIN sessions s ON s.id = w.session_id WHERE s.workspace = ?1 AND w.archived = 1              ORDER BY s.updated_at DESC",
-        ).map_err(|error| error.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT s.id, s.title, s.updated_at, s.turns \
+             FROM session_worktrees w \
+             JOIN sessions s ON s.id = w.session_id \
+             WHERE s.workspace = ?1 AND w.archived = 1 AND s.kind = 'chat' \
+             ORDER BY s.updated_at DESC",
+            )
+            .map_err(|error| error.to_string())?;
         stmt.query_map([project.to_string_lossy().as_ref()], |row| {
             Ok(super::SessionSummary {
                 id: row.get(0)?,

@@ -178,7 +178,8 @@ impl Store {
                 "SELECT s.id, COALESCE(NULLIF(s.title, ''), json_extract(w.state, '$.waiting.turn.title'), ''), \
                         s.updated_at, s.turns FROM sessions s \
                  LEFT JOIN session_worktrees w ON w.session_id = s.id \
-                 WHERE s.workspace = ?1 AND COALESCE(w.archived, 0) = 0 \
+                 WHERE s.workspace = ?1 AND s.kind = 'chat' \
+                    AND COALESCE(w.archived, 0) = 0 \
                     AND (s.turns > 0 OR json_type(w.state, '$.waiting') = 'object') \
                  ORDER BY s.updated_at DESC",
             )
@@ -195,5 +196,56 @@ impl Store {
             .map_err(|error| format!("Could not read session history: {error}"))?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|error| format!("Could not read session history: {error}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::workspace::worktrees::SessionWorktree;
+
+    #[test]
+    fn history_and_archive_hide_task_card_sessions() {
+        let store = Store::in_memory().unwrap();
+        store.create_session("chat", "/tmp/a", 1).unwrap();
+        store.create_session("card", "/tmp/a", 2).unwrap();
+        {
+            let conn = store.connection().unwrap();
+            conn.execute(
+                "UPDATE sessions SET turns = 1, title = 'Chat' WHERE id = 'chat'",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE sessions SET turns = 1, title = 'Card', kind = 'task_card' \
+                 WHERE id = 'card'",
+                [],
+            )
+            .unwrap();
+        }
+
+        let listed = store
+            .list_sessions("/tmp/a")
+            .unwrap()
+            .into_iter()
+            .map(|session| session.id)
+            .collect::<Vec<_>>();
+        assert_eq!(listed, ["chat"]);
+
+        let archived_state = SessionWorktree {
+            archived: true,
+            ..Default::default()
+        };
+        store.save_worktree("chat", &archived_state, None).unwrap();
+        store.save_worktree("card", &archived_state, None).unwrap();
+        let archived = store
+            .archived_sessions(Path::new("/tmp/a"))
+            .unwrap()
+            .into_iter()
+            .map(|session| session.id)
+            .collect::<Vec<_>>();
+        assert_eq!(archived, ["chat"]);
     }
 }

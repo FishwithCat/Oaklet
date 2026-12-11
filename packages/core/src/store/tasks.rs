@@ -117,6 +117,9 @@ pub struct TaskStepView {
     pub status: TaskStepStatus,
     pub note: Option<String>,
     pub commit_sha: Option<String>,
+    pub session_id: Option<String>,
+    pub attempt: u32,
+    pub summary: Option<String>,
 }
 
 /// A queued task with its complete plan and current progress.
@@ -135,11 +138,43 @@ pub struct TaskView {
     pub source_session_id: Option<String>,
     pub source_session_title: String,
     pub session_id: Option<String>,
+    pub current_step: Option<u64>,
     pub branch: Option<String>,
     pub worktree_path: Option<String>,
     pub error: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+impl TaskView {
+    /// The card the Queue board highlights.
+    ///
+    /// This is UI focus only. Execution asks `first_unfinished` instead, which
+    /// also returns a failed card. Keep the rule in one place so the frontend
+    /// and the board do not drift.
+    pub fn current_step(&self) -> Option<u64> {
+        if let Some(running) = self
+            .steps
+            .iter()
+            .find(|step| step.status == TaskStepStatus::Running)
+        {
+            return Some(running.number);
+        }
+        if self.status != TaskStatus::Running {
+            return None;
+        }
+        if self
+            .steps
+            .iter()
+            .any(|step| step.status == TaskStepStatus::Failed)
+        {
+            return None;
+        }
+        self.steps
+            .iter()
+            .find(|step| step.status == TaskStepStatus::Pending)
+            .map(|step| step.number)
+    }
 }
 
 /// Values needed to insert a freshly decomposed `ready` task.
@@ -181,6 +216,9 @@ struct StoredStep {
     status: String,
     note: Option<String>,
     commit_sha: Option<String>,
+    session_id: Option<String>,
+    attempt: u32,
+    summary: Option<String>,
 }
 
 impl Store {
@@ -625,7 +663,8 @@ impl Store {
         let progress = {
             let mut statement = conn
                 .prepare(
-                    "SELECT step, status, note, commit_sha FROM task_steps \
+                    "SELECT step, status, note, commit_sha, session_id, attempt, summary \
+                     FROM task_steps \
                      WHERE task_id = ?1 ORDER BY step",
                 )
                 .map_err(|error| format!("Could not read task steps: {error}"))?;
@@ -637,6 +676,9 @@ impl Store {
                             status: row.get(1)?,
                             note: row.get(2)?,
                             commit_sha: row.get(3)?,
+                            session_id: row.get(4)?,
+                            attempt: row.get::<_, i64>(5)?.max(0) as u32,
+                            summary: row.get(6)?,
                         },
                     ))
                 })
@@ -665,10 +707,13 @@ impl Store {
                         .unwrap_or_default(),
                     note: progress.and_then(|progress| progress.note.clone()),
                     commit_sha: progress.and_then(|progress| progress.commit_sha.clone()),
+                    session_id: progress.and_then(|progress| progress.session_id.clone()),
+                    attempt: progress.map_or(0, |progress| progress.attempt),
+                    summary: progress.and_then(|progress| progress.summary.clone()),
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        Ok(TaskView {
+        let mut task = TaskView {
             id: task.id,
             title: task.title,
             status,
@@ -681,12 +726,15 @@ impl Store {
             source_session_id: task.source_session_id,
             source_session_title: task.source_session_title,
             session_id: task.session_id,
+            current_step: None,
             branch: task.branch,
             worktree_path: task.worktree_path,
             error: task.error,
             created_at: task.created_at,
             updated_at: task.updated_at,
-        })
+        };
+        task.current_step = task.current_step();
+        Ok(task)
     }
 }
 
@@ -795,6 +843,74 @@ mod tests {
         assert!(store.list_tasks("/tmp/c").unwrap().is_empty());
         assert!(store.task("/tmp/a", "other").unwrap().is_none());
         assert!(store.task("/tmp/b", "other").unwrap().is_some());
+    }
+
+    #[test]
+    fn reads_step_session_attempt_and_summary() {
+        let store = Store::in_memory().unwrap();
+        store.create_session("card", "/tmp/a", 2).unwrap();
+        store.create_task(new_task("t1", "/tmp/a", 1)).unwrap();
+        store.claim_task("/tmp/a", "t1", 10).unwrap();
+        store
+            .connection()
+            .unwrap()
+            .execute(
+                "INSERT INTO task_steps \
+                     (task_id, step, status, session_id, attempt, summary) \
+                 VALUES ('t1', 1, 'running', 'card', 2, 'Earlier card summary')",
+                [],
+            )
+            .unwrap();
+
+        let task = store.task("/tmp/a", "t1").unwrap().unwrap();
+        assert_eq!(task.current_step, Some(1));
+        assert_eq!(task.steps[0].session_id.as_deref(), Some("card"));
+        assert_eq!(task.steps[0].attempt, 2);
+        assert_eq!(
+            task.steps[0].summary.as_deref(),
+            Some("Earlier card summary")
+        );
+        assert_eq!(task.steps[1].session_id, None);
+        assert_eq!(task.steps[1].attempt, 0);
+        assert_eq!(task.steps[1].summary, None);
+    }
+
+    #[test]
+    fn current_step_tracks_the_board_focus_not_the_retry_target() {
+        let store = Store::in_memory().unwrap();
+        store.create_task(new_task("t1", "/tmp/a", 1)).unwrap();
+        assert_eq!(
+            store.task("/tmp/a", "t1").unwrap().unwrap().current_step,
+            None
+        );
+
+        store.claim_task("/tmp/a", "t1", 10).unwrap();
+        assert_eq!(
+            store.task("/tmp/a", "t1").unwrap().unwrap().current_step,
+            Some(1)
+        );
+
+        store.start_task_step("t1", 1, None, 11).unwrap();
+        assert_eq!(
+            store.task("/tmp/a", "t1").unwrap().unwrap().current_step,
+            Some(1)
+        );
+
+        store.finish_task_step("t1", 1, None, None, 12).unwrap();
+        store.start_task_step("t1", 2, None, 13).unwrap();
+        assert_eq!(
+            store.task("/tmp/a", "t1").unwrap().unwrap().current_step,
+            Some(2)
+        );
+
+        store
+            .fail_task_step("t1", 2, Some("Verification failed"), 14)
+            .unwrap();
+        assert_eq!(
+            store.task("/tmp/a", "t1").unwrap().unwrap().current_step,
+            None,
+            "a failed card is not the board focus"
+        );
     }
 
     #[test]
