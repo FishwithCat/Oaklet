@@ -36,10 +36,6 @@ export function TaskCard({
   onDraftChange: (sessionId: string, text: string, sent?: string) => void;
 }) {
   const [loadState, setLoadState] = useState<"idle" | "loading" | "failed">("idle");
-  const [diffOpen, setDiffOpen] = useState(false);
-  const [diff, setDiff] = useState<CardDiff | null>(null);
-  const [diffError, setDiffError] = useState("");
-  const [diffLoading, setDiffLoading] = useState(false);
   const threadRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
   const current = step.number === currentStepNumber(task);
@@ -68,31 +64,6 @@ export function TaskCard({
       cancelled = true;
     };
   }, [sessionId, session, loadState, loadSession]);
-
-  useEffect(() => {
-    setDiff(null);
-    setDiffError("");
-    setDiffOpen(false);
-  }, [sha]);
-
-  useEffect(() => {
-    if (!diffOpen || !sha || diff || diffError || diffLoading) return;
-    let cancelled = false;
-    setDiffLoading(true);
-    invoke<CardDiff>("task_step_diff", { taskId: task.id, step: step.number })
-      .then((result) => {
-        if (!cancelled) setDiff(result);
-      })
-      .catch((error) => {
-        if (!cancelled) setDiffError(errorText(error));
-      })
-      .finally(() => {
-        if (!cancelled) setDiffLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [diffOpen, sha, diff, diffError, diffLoading, task.id, step.number]);
 
   return (
     <section
@@ -160,29 +131,7 @@ export function TaskCard({
       </header>
 
       {sha ? (
-        <details
-          className="queue-card-diff"
-          open={diffOpen}
-          onToggle={(event) => setDiffOpen(event.currentTarget.open)}
-        >
-          <summary>
-            Commit diff <code>{shortSha(sha)}</code>
-          </summary>
-          {diffLoading && <p className="queue-card-muted">Loading diff…</p>}
-          {diffError && <p className="queue-note error">{diffError}</p>}
-          {diff && (
-            <>
-              {diff.truncated && (
-                <p className="queue-note warning">
-                  This diff is larger than 200 KB; the preview is truncated.
-                </p>
-              )}
-              <pre className="queue-card-patch">
-                {diff.patch || "This commit has no file changes."}
-              </pre>
-            </>
-          )}
-        </details>
+        <TaskCardDiff key={sha} taskId={task.id} step={step.number} sha={sha} />
       ) : (
         step.status === "done" && (
           <p className="queue-card-muted queue-card-no-diff">
@@ -270,5 +219,58 @@ export function TaskCard({
         </div>
       )}
     </section>
+  );
+}
+
+function TaskCardDiff({
+  taskId,
+  step,
+  sha,
+}: {
+  taskId: string;
+  step: number;
+  sha: string;
+}) {
+  const [diff, setDiff] = useState<
+    CardDiff | { error: string } | "loading" | null
+  >(null);
+  const requested = useRef(false);
+
+  return (
+    <details
+      className="queue-card-diff"
+      onToggle={(event) => {
+        if (!event.currentTarget.open || requested.current) return;
+        requested.current = true;
+        setDiff("loading");
+        void invoke<CardDiff>("task_step_diff", { taskId, step }).then(
+          setDiff,
+          (error) => {
+            setDiff({ error: errorText(error) });
+          },
+        );
+      }}
+    >
+      <summary>
+        Commit diff <code>{shortSha(sha)}</code>
+      </summary>
+      {diff === "loading" && <p className="queue-card-muted">Loading diff…</p>}
+      {diff &&
+        diff !== "loading" &&
+        ("error" in diff ? (
+          <p className="queue-note error">{diff.error}</p>
+        ) : (
+          <>
+            {diff.truncated && (
+              <p className="queue-note warning">
+                This diff is larger than 200 KB; the preview is truncated.
+              </p>
+            )}
+            <pre className="queue-card-patch">
+              {diff.patch || "This commit has no file changes."}
+            </pre>
+          </>
+        ))}
+    </details>
   );
 }
