@@ -223,6 +223,12 @@ function App() {
     return result;
   }
 
+  async function mergeByAgent(prompt: string) {
+    const id = await session.createTab();
+    setView("chat");
+    if (!(await session.sendToSession(id, prompt))) chatRef.current?.prefill(prompt, id);
+  }
+
   function newChat() {
     setView("chat");
     session.newTab();
@@ -500,6 +506,7 @@ function App() {
           loadSession={session.loadSession}
           sendToSession={session.sendToSession}
           onMergeTask={mergeQueueTask}
+          onMergeByAgent={mergeByAgent}
           onCardApproval={(sessionId, item, choice) =>
             session.respondToApproval(item, choice, sessionId)
           }

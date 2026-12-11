@@ -7,7 +7,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { createServer } from "vite";
 
-test("Project keeps file edits and Git review state while switching views", async (t) => {
+test("Project preserves state across views and Queue hands failed merges to a new Chat", async (t) => {
   const window = new Window();
   const { document } = window;
   Object.assign(globalThis, {
@@ -62,6 +62,18 @@ test("Project keeps file edits and Git review state while switching views", asyn
     refs: [],
   }));
   const requests = [];
+  const task = {
+    id: "task-1",
+    title: "Merge task",
+    status: "done",
+    branch: "oaklet-task",
+    steps: [],
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const mergeError = "Commit or stash the changes on main before merging.";
+  const mergeChat = { id: "merge-session", workspace, turns: 0, pending: [], items: [] };
+  let sessionCount = 0;
   let newLine = "new";
   mockWindows("main");
   mockIPC(
@@ -75,6 +87,7 @@ test("Project keeps file edits and Git review state while switching views", asyn
         case "plugin:path|resolve_directory":
           return "/home";
         case "session_create":
+          if (++sessionCount > 1) return mergeChat;
           return {
             id: "session",
             workspace,
@@ -90,10 +103,17 @@ test("Project keeps file edits and Git review state while switching views", asyn
             ],
           };
         case "session_worktree":
-          return { directory: worktree };
+          return { directory: args.sessionId === mergeChat.id ? workspace : worktree };
+        case "session_send":
+          return { session: mergeChat, queued: false };
         case "session_list":
-        case "task_list":
           return [];
+        case "task_list":
+          return [task];
+        case "task_merge_targets":
+          return { branches: ["main"], defaultBranch: "main" };
+        case "task_merge":
+          throw mergeError;
         case "git_branches":
           return {
             branch: "main",
@@ -216,6 +236,25 @@ test("Project keeps file edits and Git review state while switching views", asyn
         args.target.path === "beta.txt",
     ),
   );
+
+  await click('.sidebar button[aria-label="Queue Task"]');
+  await click('.queue-actions [aria-haspopup="dialog"]');
+  const dialog = find('.queue-merge-modal');
+  const action = dialog.querySelector('button.primary');
+  assert.equal(action.textContent, "Merge");
+  await act(() => action.click());
+  assert.equal(dialog.querySelector('[role="alert"]').textContent, mergeError);
+  assert.deepEqual([...dialog.querySelectorAll("button")].map((button) => button.textContent), ["Cancel", "Merge by Agent"]);
+  await act(() => action.click());
+
+  assert.equal(container.querySelector('.queue-merge-modal'), null);
+  assert.equal(find('.chat-pane').hidden, false);
+  assert.equal(sessionCount, 2);
+  const [sent] = requests.filter(([command]) => command === "session_send");
+  assert.equal(sent[1].sessionId, mergeChat.id);
+  assert.equal(sent[1].mode, "normal");
+  assert.match(sent[1].text, /refs\/heads\/oaklet-task into refs\/heads\/main/);
+  assert.ok(sent[1].text.includes(`> ${mergeError}`));
 });
 
 async function until(read) {

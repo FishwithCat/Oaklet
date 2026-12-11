@@ -66,6 +66,7 @@ export function Queue({
   sendToSession,
   onCardApproval,
   onMergeTask,
+  onMergeByAgent,
 }: {
   active: boolean;
   workspace: string;
@@ -79,6 +80,7 @@ export function Queue({
     choice: ApprovalChoice,
   ) => void;
   onMergeTask: (taskId: string, target: string) => Promise<TaskMergeResult>;
+  onMergeByAgent: (prompt: string) => Promise<void>;
 }) {
   const {
     tasks,
@@ -282,6 +284,7 @@ export function Queue({
               onOpenSession={onOpenSession}
               onRemove={() => remove(selectedTask)}
               onMerge={(target) => onMergeTask(selectedTask.id, target)}
+              onMergeByAgent={onMergeByAgent}
               sessions={sessions}
               loadSession={loadSession}
               sendToSession={sendToSession}
@@ -316,6 +319,7 @@ function TaskDetail({
   onOpenSession,
   onRemove,
   onMerge,
+  onMergeByAgent,
   sessions,
   loadSession,
   sendToSession,
@@ -331,6 +335,7 @@ function TaskDetail({
   onOpenSession: (id: string) => void;
   onRemove: () => void;
   onMerge: (target: string) => Promise<TaskMergeResult>;
+  onMergeByAgent: (prompt: string) => Promise<void>;
   sessions: Record<string, SessionView>;
   loadSession: (id: string) => Promise<boolean>;
   sendToSession: (id: string, text: string, mode?: SendMode) => Promise<boolean>;
@@ -514,6 +519,7 @@ function TaskDetail({
           taskId={task.id}
           source={task.branch}
           onClose={() => setMergeOpen(false)}
+          onMergeByAgent={onMergeByAgent}
           onMerge={async (target) => {
             const result = await onMerge(target);
             const text = result.changed

@@ -40,7 +40,7 @@ import { useSelectionAction } from "../../shared/useSelectionAction";
 import type { FileTarget } from "../../shared/file-link";
 
 export type ChatHandle = {
-  prefill: (prompt: string) => void;
+  prefill: (prompt: string, tabId?: string) => void;
 };
 
 export function Chat({
@@ -232,14 +232,16 @@ export function Chat({
   useImperativeHandle(
     ref,
     () => ({
-      prefill: (prompt: string) => {
-        const next = mergeDraft(input, prompt);
-        draftsRef.current.set(activeTabId, next);
-        setInput(next);
-        requestAnimationFrame(() => composerRef.current?.focus());
+      prefill: (prompt, tabId = activeTabIdRef.current) => {
+        const next = mergeDraft(draftsRef.current.get(tabId) ?? "", prompt);
+        draftsRef.current.set(tabId, next);
+        if (activeTabIdRef.current === tabId) setInput(next);
+        requestAnimationFrame(() => {
+          if (activeTabIdRef.current === tabId) composerRef.current?.focus();
+        });
       },
     }),
-    [activeTabId, input],
+    [],
   );
 
   function onScroll() {

@@ -125,6 +125,15 @@ export function useSessionStore(workspace: string) {
       .catch(() => {});
   }
 
+  async function createTab() {
+    const workspace = workspaceRef.current;
+    if (!workspace) throw new Error("Open a workspace to start a chat.");
+    const view = await invoke<SessionView>("session_create");
+    if (workspaceRef.current !== workspace) throw new Error("The workspace changed while opening the chat.");
+    addTab(view);
+    return view.id;
+  }
+
   async function newTab() {
     const workspace = workspaceRef.current;
     if (!workspace) return;
@@ -132,9 +141,7 @@ export function useSessionStore(workspace: string) {
     const active = sessionsRef.current[activeTabIdRef.current];
     if (active && isBlankTab(active)) return;
     try {
-      const view = await invoke<SessionView>("session_create");
-      if (workspaceRef.current !== workspace) return;
-      addTab(view);
+      await createTab();
     } catch (error) {
       if (workspaceRef.current === workspace) showError(errorText(error));
     }
@@ -212,6 +219,7 @@ export function useSessionStore(workspace: string) {
     activate,
     reset,
     addTab,
+    createTab,
     showError,
     refreshHistory,
     newTab,

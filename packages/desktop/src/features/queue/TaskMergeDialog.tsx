@@ -5,11 +5,12 @@ import { errorText } from "../../shared/error-text";
 
 type MergeTargets = { branches: string[]; defaultBranch: string | null };
 
-export function TaskMergeDialog({ taskId, source, onClose, onMerge }: {
+export function TaskMergeDialog({ taskId, source, onClose, onMerge, onMergeByAgent }: {
   taskId: string;
   source: string;
   onClose: () => void;
   onMerge: (target: string) => Promise<void>;
+  onMergeByAgent: (prompt: string) => Promise<void>;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -17,8 +18,12 @@ export function TaskMergeDialog({ taskId, source, onClose, onMerge }: {
   const targetId = useId();
   const [targets, setTargets] = useState<MergeTargets>();
   const [target, setTarget] = useState("");
-  const [merging, setMerging] = useState(false);
+  const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [failure, setFailure] = useState("");
+  const actionLabel = failure
+    ? (pending ? "Opening Chat…" : "Merge by Agent")
+    : (pending ? "Merging…" : "Merge");
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -43,14 +48,32 @@ export function TaskMergeDialog({ taskId, source, onClose, onMerge }: {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!target || merging) return;
+    if (!target || pending) return;
     setError("");
-    setMerging(true);
+    setPending(true);
+    if (failure) return mergeByAgent();
     try {
       await onMerge(target);
     } catch (error) {
-      setError(errorText(error));
-      setMerging(false);
+      setFailure(errorText(error) || "Git merge failed.");
+      setPending(false);
+    }
+  }
+
+  async function mergeByAgent() {
+    try {
+      await onMergeByAgent([
+        `Complete the local merge of refs/heads/${source} into refs/heads/${target}.`,
+        "Inspect Git status, the branch checkouts, and any in-progress Git operation first. Resolve merge conflicts where the intended result is clear, and ask me where it is ambiguous.",
+        "Preserve all existing local changes, including untracked files. Ask before committing existing changes or replacing either version of a local file. Keep the source branch and worktree, and leave remotes untouched.",
+        "Verify that the target contains the source branch and report the final Git status and where any local changes are saved.",
+        "Oaklet reported this error during the merge attempt:",
+        failure.split("\n").map((line) => `> ${line}`).join("\n"),
+      ].join("\n\n"));
+      onClose();
+    } catch (error) {
+      setError(errorText(error) || "Could not open a chat for the merge.");
+      setPending(false);
     }
   }
 
@@ -62,7 +85,7 @@ export function TaskMergeDialog({ taskId, source, onClose, onMerge }: {
       onKeyDown={(event) => event.stopPropagation()}
       onCancel={(event) => {
         event.preventDefault();
-        if (!merging) onClose();
+        if (!pending) onClose();
       }}
     >
       <form onSubmit={submit}>
@@ -81,8 +104,9 @@ export function TaskMergeDialog({ taskId, source, onClose, onMerge }: {
               onChange={(event) => {
                 setTarget(event.target.value);
                 setError("");
+                setFailure("");
               }}
-              disabled={merging || !targets?.branches.length}
+              disabled={pending || !targets?.branches.length}
               required
             >
               <option value="" disabled>
@@ -94,11 +118,11 @@ export function TaskMergeDialog({ taskId, source, onClose, onMerge }: {
           </div>
         </div>
         {targets?.branches.length === 0 && <p className="queue-note" role="status">No local target branches are available.</p>}
-        {error && <p className="queue-note error" role="alert">{error}</p>}
+        {(error || failure) && <p className="queue-note error" role="alert">{error || failure}</p>}
         <div className="modal-actions">
-          <button type="button" className="ghost" disabled={merging} onClick={onClose}>Cancel</button>
-          <button type="submit" className="primary" disabled={!target || merging}>
-            {merging ? "Merging…" : "Merge"}
+          <button type="button" className="ghost" disabled={pending} onClick={onClose}>Cancel</button>
+          <button type="submit" className="primary" disabled={!target || pending}>
+            {actionLabel}
           </button>
         </div>
       </form>
