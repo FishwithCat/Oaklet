@@ -6,7 +6,7 @@ import { quoteDiffSelection } from "../src/features/source-control/diff-selectio
 test("quotes preserve whitespace and fence-like source text", () => {
   assert.equal(
     quoteExcerpt("File notes.md:2-4", "  ```\r\n\r\n  /queue  "),
-    "> ````\n> File notes.md:2-4\n> \n>   ```\n> \n>   /queue  \n> ````",
+    "````\nFile notes.md:2-4\n\n  ```\n\n  /queue  \n````",
   );
 });
 
@@ -18,10 +18,10 @@ test("diff quotes track old and new paths and skip gaps between selected lines",
       { oldLine: 3, newLine: 4, text: "" },
       { oldLine: 9, newLine: 10, text: "next head" },
     ]),
-    "> ```\n> Old src/old.ts:2-3, 9\n> New src/new.ts:3-4, 10\n> \n> -old tail\n> +new text\n>  \n>  next head\n> ```",
+    "```\nOld src/old.ts:2-3, 9\nNew src/new.ts:3-4, 10\n\n-old tail\n+new text\n \n next head\n```",
   );
   assert.equal(
     quoteDiffSelection("src/new.ts", null, [{ oldLine: 0, newLine: 7, text: "addition" }]),
-    "> ```\n> New src/new.ts:7\n> \n> +addition\n> ```",
+    "```\nNew src/new.ts:7\n\n+addition\n```",
   );
 });

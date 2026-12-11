@@ -9,5 +9,7 @@ export function quoteExcerpt(source: string, text: string): string {
     fenceLength = Math.max(fenceLength, run.length + 1);
   }
   const fence = "`".repeat(fenceLength);
-  return [fence, ...body.split("\n"), fence].map((line) => `> ${line}`).join("\n");
+  // The fence already delimits the quote, so a blockquote prefix on every
+  // line only adds noise to the draft.
+  return [fence, ...body.split("\n"), fence].join("\n");
 }
