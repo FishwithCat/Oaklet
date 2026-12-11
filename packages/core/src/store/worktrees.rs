@@ -102,16 +102,52 @@ impl Store {
         Ok(paths)
     }
 
-    pub(crate) fn worktree_referenced(&self, path: &Path) -> Result<bool, String> {
+    /// Whether a task or a live session still needs this worktree path.
+    ///
+    /// Task deletion passes its own task and card sessions so it can remove
+    /// what it owns; every other reference still keeps the worktree alive.
+    pub(crate) fn worktree_referenced_except(
+        &self,
+        path: &Path,
+        except_task: Option<&str>,
+        except_sessions: &[String],
+    ) -> Result<bool, String> {
         let conn = self.connection()?;
+        // A task owns the worktree for its whole lifetime. `instr` keeps the
+        // prefix comparison literal; a LIKE pattern would treat `_` and `%` in
+        // the path as wildcards.
+        let task_reference = conn
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM tasks
+                    WHERE worktree_path IS NOT NULL
+                      AND (?2 IS NULL OR id <> ?2)
+                      AND instr(worktree_path, ?1) = 1
+                 )",
+                params![path.to_string_lossy().as_ref(), except_task],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if task_reference {
+            return Ok(true);
+        }
         let mut stmt = conn
-            .prepare("SELECT state FROM session_worktrees WHERE archived = 0")
+            .prepare("SELECT session_id, state FROM session_worktrees WHERE archived = 0")
             .map_err(|error| error.to_string())?;
         let rows = stmt
-            .query_map([], |row| row.get::<_, String>(0))
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
             .map_err(|error| error.to_string())?;
         for row in rows {
-            let state = decode(&row.map_err(|error| error.to_string())?, false)?;
+            let (session_id, raw) = row.map_err(|error| error.to_string())?;
+            if except_sessions
+                .iter()
+                .any(|excepted| excepted == &session_id)
+            {
+                continue;
+            }
+            let state = decode(&raw, false)?;
             if state
                 .active
                 .iter()
@@ -169,8 +205,37 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::store::NewUserTurn;
+    use crate::store::{NewTask, NewUserTurn, PlanDetails, PlanStep, TaskPriority};
     use crate::workspace::worktrees::{Checkout, WaitingTurn};
+
+    fn task_plan() -> PlanDetails {
+        PlanDetails {
+            objective: "Protect the task worktree.".into(),
+            changes: String::new(),
+            steps: vec![PlanStep {
+                title: "Guard the worktree".into(),
+                outcome: "Archiving a chat keeps it.".into(),
+                files: Vec::new(),
+                components: Vec::new(),
+                depends_on: Vec::new(),
+                verification: "cargo test".into(),
+            }],
+            risks: Vec::new(),
+            questions: Vec::new(),
+        }
+    }
+
+    fn new_task(id: &str, workspace: &str) -> NewTask {
+        NewTask {
+            id: id.into(),
+            workspace: workspace.into(),
+            source_session_id: None,
+            title: format!("Task {id}"),
+            plan: task_plan(),
+            priority: TaskPriority::Normal,
+            created_at: 1,
+        }
+    }
 
     #[test]
     fn saves_waiting_input_and_checkout_without_moving_project_history() {
@@ -223,6 +288,113 @@ mod tests {
             store.archived_sessions(Path::new(project)).unwrap()[0].id,
             "s"
         );
-        assert!(!store.worktree_referenced(Path::new(directory)).unwrap());
+        assert!(
+            !store
+                .worktree_referenced_except(Path::new(directory), None, &[])
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn a_task_owns_its_worktree_until_its_row_is_deleted() {
+        let store = Store::in_memory().unwrap();
+        let project = "/projects/repo";
+        let directory = "/projects/repo/.agents/worktrees/fix";
+        let task = store.create_task(new_task("t1", project)).unwrap();
+        store.claim_task(project, &task.id, 2).unwrap();
+        store
+            .attach_task_worktree(&task.id, directory, Some("oaklet/fix"), 3)
+            .unwrap();
+
+        assert!(
+            store
+                .worktree_referenced_except(Path::new(directory), None, &[])
+                .unwrap()
+        );
+        assert!(
+            store
+                .worktree_referenced_except(Path::new(directory), Some("other"), &[])
+                .unwrap()
+        );
+        assert!(
+            !store
+                .worktree_referenced_except(Path::new(directory), Some("t1"), &[])
+                .unwrap()
+        );
+
+        store
+            .connection()
+            .unwrap()
+            .execute("DELETE FROM tasks WHERE id = 't1'", [])
+            .unwrap();
+        assert!(
+            !store
+                .worktree_referenced_except(Path::new(directory), None, &[])
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn excepted_card_sessions_do_not_keep_a_task_worktree_referenced() {
+        let store = Store::in_memory().unwrap();
+        let project = "/projects/repo";
+        let directory = "/projects/repo/.agents/worktrees/fix";
+        store.create_session("card", project, 1).unwrap();
+        let entry = Checkout {
+            path: directory.into(),
+            source: project.into(),
+            common_dir: "/projects/repo/.git".into(),
+            branch: Some("oaklet/fix".into()),
+            base_commit: None,
+        };
+        let state = SessionWorktree {
+            active: vec![entry.clone()],
+            created: vec![entry],
+            ..Default::default()
+        };
+        store.save_worktree("card", &state, None).unwrap();
+
+        let task = store.create_task(new_task("t1", project)).unwrap();
+        store.claim_task(project, &task.id, 2).unwrap();
+        store
+            .attach_task_worktree(&task.id, directory, Some("oaklet/fix"), 3)
+            .unwrap();
+        let card_sessions = ["card".to_string()];
+
+        assert!(
+            store
+                .worktree_referenced_except(Path::new(directory), Some("t1"), &[])
+                .unwrap()
+        );
+        assert!(
+            store
+                .worktree_referenced_except(Path::new(directory), None, &card_sessions)
+                .unwrap()
+        );
+        assert!(
+            !store
+                .worktree_referenced_except(Path::new(directory), Some("t1"), &card_sessions)
+                .unwrap()
+        );
+
+        let mut archived = state;
+        archived.archived = true;
+        store.save_worktree("card", &archived, None).unwrap();
+        assert!(
+            store
+                .worktree_referenced_except(Path::new(directory), None, &[])
+                .unwrap()
+        );
+
+        store
+            .connection()
+            .unwrap()
+            .execute("DELETE FROM tasks WHERE id = 't1'", [])
+            .unwrap();
+        assert!(
+            !store
+                .worktree_referenced_except(Path::new(directory), None, &[])
+                .unwrap()
+        );
     }
 }

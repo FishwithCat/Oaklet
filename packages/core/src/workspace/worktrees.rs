@@ -559,7 +559,7 @@ pub(crate) async fn cleanup(store: &Store, entry: &Checkout) -> Result<bool, Str
     let Some(branch) = &entry.branch else {
         return Ok(false);
     };
-    if !path.is_dir() || store.worktree_referenced(&path)? {
+    if !path.is_dir() || store.worktree_referenced_except(&path, None, &[])? {
         return Ok(false);
     }
     validate(entry).await?;
@@ -596,7 +596,9 @@ pub(crate) async fn cleanup(store: &Store, entry: &Checkout) -> Result<bool, Str
         ],
     )
     .await?;
-    if Path::new(without_newline(&modules)).exists() || store.worktree_referenced(&path)? {
+    if Path::new(without_newline(&modules)).exists()
+        || store.worktree_referenced_except(&path, None, &[])?
+    {
         return Ok(false);
     }
     git(source, &["worktree", "remove", "--", &entry.path]).await?;
@@ -606,7 +608,25 @@ pub(crate) async fn cleanup(store: &Store, entry: &Checkout) -> Result<bool, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::{NewTask, PlanDetails, PlanStep, TaskPriority, TaskStatus};
     use crate::tools::{CancelHandle, test_support::temp_root};
+
+    fn task_plan() -> PlanDetails {
+        PlanDetails {
+            objective: "Keep a task worktree safe.".into(),
+            changes: String::new(),
+            steps: vec![PlanStep {
+                title: "Guard the worktree".into(),
+                outcome: "The chat cannot delete it.".into(),
+                files: Vec::new(),
+                components: Vec::new(),
+                depends_on: Vec::new(),
+                verification: "cargo test".into(),
+            }],
+            risks: Vec::new(),
+            questions: Vec::new(),
+        }
+    }
 
     async fn init_repository(source: &Path) {
         git(source, &["init", "-b", "main"]).await.unwrap();
@@ -757,6 +777,31 @@ mod tests {
         std::fs::write(target.join("untracked"), "keep this").unwrap();
         assert!(!cleanup(&store, &entry).await.unwrap());
         std::fs::remove_file(target.join("untracked")).unwrap();
+
+        let workspace = text(&source).unwrap().to_owned();
+        let task = store
+            .create_task(NewTask {
+                id: "task".into(),
+                workspace: workspace.clone(),
+                source_session_id: None,
+                title: "Ship the queue".into(),
+                plan: task_plan(),
+                priority: TaskPriority::Normal,
+                created_at: 1,
+            })
+            .unwrap();
+        store.claim_task(&workspace, &task.id, 2).unwrap();
+        store
+            .attach_task_worktree(&task.id, &entry.path, entry.branch.as_deref(), 3)
+            .unwrap();
+        assert!(
+            !cleanup(&store, &entry).await.unwrap(),
+            "a task reference keeps the worktree"
+        );
+        store
+            .restore_task(&task.id, TaskStatus::Ready, None, 4)
+            .unwrap();
+        store.remove_task(&workspace, &task.id).unwrap();
         assert!(cleanup(&store, &entry).await.unwrap());
         assert!(branch_exists(&source, "feature/login").await.unwrap());
 
