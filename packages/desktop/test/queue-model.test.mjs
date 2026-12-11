@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   blockedBy,
   boardColumns,
+  currentStepNumber,
   filterTasks,
   priorityLabel,
   relativeTime,
@@ -58,9 +59,42 @@ function makeTask(overrides = {}) {
 
 test("stepColumn maps progress rows to the four board columns", () => {
   assert.equal(stepColumn(makeStep(1, "pending")), "pending");
+  assert.equal(stepColumn(makeStep(1, "pending"), true), "running");
   assert.equal(stepColumn(makeStep(1, "running")), "running");
   assert.equal(stepColumn(makeStep(1, "failed")), "blocked");
   assert.equal(stepColumn(makeStep(1, "done")), "done");
+});
+
+test("a running task shows its first unfinished step as in progress", () => {
+  const running = makeTask({
+    status: "running",
+    steps: [makeStep(1, "pending"), makeStep(2, "pending")],
+  });
+  assert.equal(currentStepNumber(running), 1);
+  assert.equal(stepStatusLabel(running.steps[0], true), "Running");
+  const columns = boardColumns(running);
+  assert.deepEqual(columns[0].steps.map(({ number }) => number), [2]);
+  assert.deepEqual(columns[1].steps.map(({ number }) => number), [1]);
+
+  assert.equal(currentStepNumber(makeTask({ status: "paused" })), null);
+  assert.equal(
+    currentStepNumber(
+      makeTask({
+        status: "running",
+        steps: [makeStep(1, "running"), makeStep(2, "pending")],
+      }),
+    ),
+    1,
+  );
+  assert.equal(
+    currentStepNumber(
+      makeTask({
+        status: "running",
+        steps: [makeStep(1, "failed"), makeStep(2, "pending")],
+      }),
+    ),
+    null,
+  );
 });
 
 test("boardColumns keeps the fixed order and sorts each column by step number", () => {

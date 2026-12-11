@@ -15,6 +15,7 @@ import {
 import {
   blockedBy,
   boardColumns,
+  currentStepNumber,
   shortSha,
   stepColumn,
   stepFileLabel,
@@ -25,6 +26,7 @@ import {
 
 export function StepBoard({ task }: { task: TaskView }) {
   const columns = useMemo(() => boardColumns(task), [task]);
+  const current = currentStepNumber(task);
   const nextStep = task.steps.find((step) => step.status !== "done")?.number;
   const [detail, setDetail] = useState<number | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -100,6 +102,7 @@ export function StepBoard({ task }: { task: TaskView }) {
               <StepCard
                 key={step.number}
                 step={step}
+                current={step.number === current}
                 next={step.number === nextStep}
                 copied={step.commitSha !== null && copied === step.commitSha}
                 onOpen={() => {
@@ -133,6 +136,7 @@ export function StepBoard({ task }: { task: TaskView }) {
 
 function StepCard({
   step,
+  current,
   next,
   copied,
   onOpen,
@@ -140,13 +144,14 @@ function StepCard({
   onCopy,
 }: {
   step: TaskStepView;
+  current: boolean;
   next: boolean;
   copied: boolean;
   onOpen: () => void;
   onFocus: () => void;
   onCopy: (sha: string) => void;
 }) {
-  const column = stepColumn(step);
+  const column = stepColumn(step, current);
   const sha = step.commitSha;
   return (
     <li className="queue-step" data-step={step.number}>
@@ -163,9 +168,9 @@ function StepCard({
               {String(step.number).padStart(2, "0")}
             </span>
             <span className="queue-step-state" data-status={column}>
-              {stepStatusLabel(step)}
+              {stepStatusLabel(step, current)}
             </span>
-            {next && (
+            {next && column !== "running" && (
               <ArrowRightRegular
                 size={11}
                 className="queue-step-chevron"
@@ -227,8 +232,9 @@ function StepDialog({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [onClose]);
 
-  const column = stepColumn(step);
-  const waiting = step.status === "pending" ? blockedBy(step, task) : [];
+  const current = step.number === currentStepNumber(task);
+  const column = stepColumn(step, current);
+  const waiting = column === "pending" ? blockedBy(step, task) : [];
   const sha = step.commitSha;
   const commitCopied = sha !== null && copied === sha;
 
@@ -264,7 +270,7 @@ function StepDialog({
         </h2>
         <p className="queue-step-modal-status">
           <span className="queue-step-state" data-status={column}>
-            {stepStatusLabel(step)}
+            {stepStatusLabel(step, current)}
           </span>
           {waiting.length > 0 && (
             <span className="queue-step-waiting">

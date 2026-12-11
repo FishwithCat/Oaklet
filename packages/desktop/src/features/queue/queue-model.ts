@@ -67,7 +67,24 @@ const PRIORITY_RANK: Record<TaskPriority, number> = {
   low: 3,
 };
 
-export function stepColumn(step: TaskStepView): StepColumn {
+/**
+ * The step a running task is working on.
+ *
+ * The run reports steps through `task_step`, but there is a gap between
+ * claiming the task and the first report. A running task always works on its
+ * first unfinished step, so the board can show that card as in progress
+ * instead of leaving it pending.
+ */
+export function currentStepNumber(task: TaskView): number | null {
+  const running = task.steps.find((step) => step.status === "running");
+  if (running) return running.number;
+  if (task.status !== "running") return null;
+  if (task.steps.some((step) => step.status === "failed")) return null;
+  return task.steps.find((step) => step.status === "pending")?.number ?? null;
+}
+
+export function stepColumn(step: TaskStepView, current = false): StepColumn {
+  if (current && step.status === "pending") return "running";
   switch (step.status) {
     case "running":
       return "running";
@@ -97,10 +114,11 @@ export function blockedBy(step: TaskStepView, task: TaskView): number[] {
 }
 
 export function boardColumns(task: TaskView) {
+  const current = currentStepNumber(task);
   return STEP_COLUMNS.map((column) => ({
     ...column,
     steps: task.steps
-      .filter((step) => stepColumn(step) === column.id)
+      .filter((step) => stepColumn(step, step.number === current) === column.id)
       .sort((left, right) => left.number - right.number),
   }));
 }
@@ -184,8 +202,8 @@ export function stepColumnTitle(column: StepColumn): string {
 }
 
 /** The card label uses the action state, not the raw `failed` status. */
-export function stepStatusLabel(step: TaskStepView): string {
-  switch (stepColumn(step)) {
+export function stepStatusLabel(step: TaskStepView, current = false): string {
+  switch (stepColumn(step, current)) {
     case "running":
       return "Running";
     case "blocked":
