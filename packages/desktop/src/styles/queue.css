@@ -436,7 +436,7 @@ button.queue-link:hover:not(:disabled) {
   text-underline-offset: 3px;
 }
 
-.queue-actions .queue-remove:is(:hover, :focus-visible):not(:disabled) {
+.queue-actions button.queue-remove:is(:hover, :focus-visible):not(:disabled) {
   color: var(--red);
 }
 
