@@ -38,6 +38,7 @@ pub struct AppState {
     pub spill_root: PathBuf,
     pub approvals: Mutex<HashMap<String, PendingApproval>>,
     pub chat: chat::ChatState,
+    pub(crate) task_operations: crate::tasks::TaskOperations,
     /// Canonical workspaces where `run_command` approvals were waived for this
     /// session.
     pub command_allow_all: Mutex<HashSet<PathBuf>>,
@@ -139,6 +140,7 @@ pub(crate) fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         spill_root,
         approvals: Mutex::new(HashMap::new()),
         chat,
+        task_operations: Default::default(),
         command_allow_all: Mutex::new(command_allow_all),
         terminal: Mutex::new(HashMap::new()),
         jobs: Arc::new(tools::jobs::JobRegistry::new()),

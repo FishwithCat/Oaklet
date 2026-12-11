@@ -305,6 +305,7 @@ WHERE status = 'running';
 - **job notice**：卡 run 启动的后台 job 若在 run 结束后完成，不允许唤醒已冻结的卡会话；记录为 muted event，或直接投递到任务详情，不启动 run。
 - **purge**：清理 workspace 历史会删除卡会话，`task_steps.session_id` 置空；任务与 worktree 保留，卡视图显示“记录已删除”。
 - **任务删除**：`running` 不允许删除，先停止。`ready / paused / done` 可删除，卡会话、worktree 和任务分支一并删除。
+  - 同一任务的删除和执行（含 Continue、自动推进）串行。删除先开始时，Continue 等删除结束后再读取任务。Continue 先领取任务时，删除检查到任务仍在执行便拒绝，跳过所有 Git 操作。
   - 顺序固定为：worktree → 分支 → 卡会话 → 任务行。每一步失败都中止并保留任务，便于重试。
   - 移除 worktree：有未提交改动时需要二次确认并 force；路径不存在时跳过（幂等）。
   - 删除分支：在项目 checkout 执行 `git branch -D <tasks.branch>`；`tasks.branch` 为空或分支不存在时跳过。只删 `tasks.branch` 记录的分支，删除前确认它既不是项目当前分支，也不被其他 worktree 占用；不满足则中止，不做部分删除。

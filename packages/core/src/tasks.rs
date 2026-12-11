@@ -4,14 +4,16 @@
 //! it snapshots the conversation, asks a planning model for an ordered plan,
 //! and stores a `ready` task.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::Path;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 use crate::app::config::AppConfig;
 use crate::app::windows::workspace_for_window;
@@ -22,6 +24,28 @@ use crate::store::{
 use crate::tools::{Cancel, Workspace, cap};
 use crate::workspace::worktrees::{self, Checkout, WorktreeRequest};
 use crate::{AppState, SharedState};
+
+/// Serialize starts and deletion of the same task across the Git and database steps.
+#[derive(Default)]
+pub(crate) struct TaskOperations(Mutex<HashMap<String, Weak<AsyncMutex<()>>>>);
+
+impl TaskOperations {
+    async fn lock(&self, task_id: &str) -> OwnedMutexGuard<()> {
+        let operation = {
+            let mut operations = self.0.lock().unwrap_or_else(|error| error.into_inner());
+            operations.retain(|_, operation| operation.strong_count() > 0);
+            operations
+                .get(task_id)
+                .and_then(Weak::upgrade)
+                .unwrap_or_else(|| {
+                    let operation = Arc::new(AsyncMutex::new(()));
+                    operations.insert(task_id.to_owned(), Arc::downgrade(&operation));
+                    operation
+                })
+        };
+        operation.lock_owned().await
+    }
+}
 
 const PLANNER_TIMEOUT: Duration = Duration::from_secs(150);
 const MAX_OUTPUT_TOKENS: usize = 8_192;
@@ -747,6 +771,7 @@ async fn remove_task_data(
     task_id: &str,
     force: bool,
 ) -> Result<(), String> {
+    let _operation = state.task_operations.lock(task_id).await;
     let store = state.chat.store();
     let task = store
         .task(workspace, task_id)?
@@ -816,6 +841,26 @@ async fn execute_task(
     workspace: &str,
     task_id: &str,
 ) -> Result<TaskExecution, String> {
+    let (previous, _operation) = claim_task_for_execution(state, workspace, task_id).await?;
+    match start_next_card(app, state, window, task_id, previous).await {
+        Ok(execution) => {
+            emit_changed(app, window, task_id);
+            Ok(execution)
+        }
+        Err(error) => {
+            // `start_next_card` pauses or restores the task when a claimed card fails to start.
+            emit_changed(app, window, task_id);
+            Err(error)
+        }
+    }
+}
+
+async fn claim_task_for_execution(
+    state: &AppState,
+    workspace: &str,
+    task_id: &str,
+) -> Result<(TaskStatus, OwnedMutexGuard<()>), String> {
+    let operation = state.task_operations.lock(task_id).await;
     let store = state.chat.store();
     let task = store
         .task(workspace, task_id)?
@@ -823,21 +868,19 @@ async fn execute_task(
     if !matches!(task.status, TaskStatus::Ready | TaskStatus::Paused) {
         return Err("Only ready or paused tasks can be executed.".into());
     }
-    let previous = task.status;
-    let claimed = store.claim_task(workspace, task_id, crate::store::now_ms())?;
-    match advance_card(app, state, window, &claimed.id, previous).await {
-        Ok(execution) => {
-            emit_changed(app, window, task_id);
-            Ok(execution)
-        }
-        Err(error) => {
-            // `advance_card` pauses or restores the task on every path that
-            // claimed a card. A concurrent starter is the one exception: it
-            // keeps running and owns the cleanup.
-            emit_changed(app, window, task_id);
-            Err(error)
-        }
-    }
+    store.claim_task(workspace, task_id, crate::store::now_ms())?;
+    Ok((task.status, operation))
+}
+
+pub(crate) async fn advance_card(
+    app: &AppHandle,
+    state: &SharedState,
+    window: &str,
+    task_id: &str,
+    previous: TaskStatus,
+) -> Result<TaskExecution, String> {
+    let _operation = state.task_operations.lock(task_id).await;
+    start_next_card(app, state, window, task_id, previous).await
 }
 
 /// Start the first unfinished card of a running task.
@@ -845,7 +888,7 @@ async fn execute_task(
 /// `previous` is the state the task was claimed from, so a failure before the
 /// worktree exists can restore it instead of leaving a paused task that never
 /// started.
-pub(crate) async fn advance_card(
+async fn start_next_card(
     app: &AppHandle,
     state: &SharedState,
     window: &str,
@@ -2431,5 +2474,68 @@ mod tests {
         drop(store);
         drop(state);
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn continuing_cannot_claim_a_task_while_its_worktree_is_being_removed() {
+        let (state, store, state_root) = crate::chat::test_support::state(AppConfig::default());
+        let root = temp_root("task-remove-vs-continue");
+        initialized_repository(&root);
+        let workspace = root.to_str().unwrap();
+        let task = store
+            .create_task(NewTask {
+                id: "t1".into(),
+                workspace: workspace.into(),
+                source_session_id: None,
+                title: "Ship the queue".into(),
+                plan: two_card_plan(),
+                priority: TaskPriority::Normal,
+                created_at: 1,
+            })
+            .unwrap();
+        store.claim_task(workspace, &task.id, 2).unwrap();
+        let claimed = store.task_by_id(&task.id).unwrap().unwrap();
+        let (entry, _) = ensure_task_worktree(&state, workspace, &claimed)
+            .await
+            .unwrap();
+        store
+            .settle_task(&task.id, TaskStatus::Paused, Some("Stopped."), 3)
+            .unwrap();
+
+        let (_, execution) = claim_task_for_execution(&state, workspace, &task.id)
+            .await
+            .unwrap();
+        let mut removal = std::pin::pin!(remove_task_data(&state, workspace, &task.id, false));
+        assert!(futures_util::poll!(&mut removal).is_pending());
+        drop(execution);
+        assert!(removal.await.unwrap_err().contains("Stop the task"));
+        assert!(Path::new(&entry.path).exists());
+        assert!(branch_present(&root, entry.branch.as_deref().unwrap()));
+        store
+            .settle_task(&task.id, TaskStatus::Paused, Some("Stopped."), 4)
+            .unwrap();
+
+        let mut removal = std::pin::pin!(remove_task_data(&state, workspace, &task.id, false));
+        // Suspend Remove after it has checked the task, before its Git subprocess returns.
+        assert!(futures_util::poll!(&mut removal).is_pending());
+        let (removed, continued) = tokio::join!(removal, async {
+            claim_task_for_execution(&state, workspace, &task.id)
+                .await
+                .map(|(previous, _)| previous)
+        });
+        let task_exists = store.task(workspace, &task.id).unwrap().is_some();
+        let worktree_exists = Path::new(&entry.path).exists();
+        let branch_exists = branch_present(&root, entry.branch.as_deref().unwrap());
+
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::remove_dir_all(state_root).ok();
+        assert!(
+            continued.is_err()
+                && removed.is_ok()
+                && !task_exists
+                && !worktree_exists
+                && !branch_exists,
+            "Continue: {continued:?}, Remove: {removed:?}, task: {task_exists}, worktree: {worktree_exists}, branch: {branch_exists}"
+        );
     }
 }

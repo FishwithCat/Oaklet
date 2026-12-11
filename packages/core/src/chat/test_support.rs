@@ -17,6 +17,7 @@ pub(crate) fn state(
         spill_root: Default::default(),
         approvals: Mutex::new(Default::default()),
         chat: crate::chat::ChatState::open(&database).unwrap(),
+        task_operations: Default::default(),
         command_allow_all: Mutex::new(Default::default()),
         terminal: Mutex::new(Default::default()),
         jobs: Arc::new(crate::tools::jobs::JobRegistry::new()),
