@@ -366,9 +366,9 @@ export function ChatThread({
         );
       })}
       {pushing && (
-        <div className="notice" role="status">
+        <div className="notice notice-inline" role="status">
           <LoadingRegular size={12} className="spin" aria-hidden="true" />
-          Pushing to Queue…
+          <span>Pushing to Queue…</span>
           <button
             type="button"
             className="notice-cancel"

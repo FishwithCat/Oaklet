@@ -423,9 +423,11 @@
   color: var(--red);
 }
 
-.notice > .spin {
-  margin-inline-end: 5px;
-  vertical-align: middle;
+.notice-inline {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
 }
 
 .notice-cancel {
@@ -433,13 +435,11 @@
   place-items: center;
   width: 20px;
   height: 20px;
-  margin-inline-start: 3px;
   padding: 0;
   border: 0;
   border-radius: 4px;
   background: transparent;
   color: var(--muted);
-  vertical-align: middle;
   cursor: pointer;
 }
 
