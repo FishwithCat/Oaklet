@@ -5,6 +5,7 @@ import {
   boardColumns,
   currentStepNumber,
   filterTasks,
+  initialStepNumber,
   priorityLabel,
   relativeTime,
   shortSha,
@@ -107,6 +108,38 @@ test("a running task shows its first unfinished step as in progress", () => {
         status: "running",
         currentStep: null,
         steps: [makeStep(1, "failed"), makeStep(2, "pending")],
+      }),
+    ),
+    null,
+  );
+});
+
+test("initialStepNumber prefers the current card, then the first unfinished card", () => {
+  assert.equal(
+    initialStepNumber(
+      makeTask({
+        status: "running",
+        currentStep: 2,
+        steps: [makeStep(1, "done"), makeStep(2, "running")],
+      }),
+    ),
+    2,
+  );
+  assert.equal(
+    initialStepNumber(
+      makeTask({
+        status: "paused",
+        steps: [makeStep(1, "done"), makeStep(2, "failed")],
+      }),
+    ),
+    2,
+  );
+  assert.equal(initialStepNumber(makeTask()), 1);
+  assert.equal(
+    initialStepNumber(
+      makeTask({
+        status: "done",
+        steps: [makeStep(1, "done"), makeStep(2, "done")],
       }),
     ),
     null,

@@ -109,6 +109,7 @@ export function ChatThread({
   onLoadPlanCompare,
   onCancelPush,
   onOpenFile,
+  readOnly = false,
 }: {
   sessionId: string;
   items: Item[];
@@ -127,6 +128,8 @@ export function ChatThread({
   ) => Promise<PlanCompareData>;
   onCancelPush: () => void;
   onOpenFile: (target: FileTarget) => void;
+  /** Embedded card records hide edits, retries, and plan actions. */
+  readOnly?: boolean;
 }) {
   const [preview, setPreview] = useState<ImageAttachment | null>(null);
   const [edit, setEdit] = useState<{ seq: number; text: string; error: string } | null>(null);
@@ -288,7 +291,7 @@ export function ChatThread({
               ) : (
                 <>
                   {message}
-                  {seq !== undefined && (
+                  {!readOnly && seq !== undefined && (
                     <button
                       type="button"
                       className="icon-button message-edit-button"
@@ -323,6 +326,7 @@ export function ChatThread({
           );
         }
         if (item.kind === "plan") {
+          if (readOnly) return null;
           return (
             <PlanCard
               key={

@@ -12,6 +12,7 @@ import { confirm } from "@tauri-apps/plugin-dialog";
 import {
   TASK_FILTERS,
   filterTasks,
+  initialStepNumber,
   priorityLabel,
   relativeTime,
   sortTasks,
@@ -25,7 +26,10 @@ import {
   type TaskView,
 } from "./queue-model";
 import { StepBoard } from "./StepBoard";
+import { TaskCard } from "./TaskCard";
 import { useQueue } from "./useQueue";
+import type { ApprovalChoice, ToolItem } from "../chat/process-model";
+import type { SendMode, SessionView } from "../chat/session-model";
 
 const PRIORITIES: TaskPriority[] = ["low", "normal", "high", "urgent"];
 
@@ -33,10 +37,22 @@ export function Queue({
   active,
   workspace,
   onOpenSession,
+  sessions,
+  loadSession,
+  sendToSession,
+  onCardApproval,
 }: {
   active: boolean;
   workspace: string;
   onOpenSession: (id: string) => void;
+  sessions: Record<string, SessionView>;
+  loadSession: (id: string) => Promise<boolean>;
+  sendToSession: (id: string, text: string, mode?: SendMode) => Promise<boolean>;
+  onCardApproval: (
+    sessionId: string,
+    item: ToolItem,
+    choice: ApprovalChoice,
+  ) => void;
 }) {
   const {
     tasks,
@@ -245,6 +261,7 @@ export function Queue({
         <div className="queue-detail">
           {selectedTask ? (
             <TaskDetail
+              key={selectedTask.id}
               task={selectedTask}
               savingPriority={savingPriority}
               busyAction={busy?.id === selectedTask.id ? busy.action : null}
@@ -257,6 +274,10 @@ export function Queue({
               }}
               onOpenSession={onOpenSession}
               onRemove={() => remove(selectedTask)}
+              sessions={sessions}
+              loadSession={loadSession}
+              sendToSession={sendToSession}
+              onCardApproval={onCardApproval}
             />
           ) : (
             <div className="queue-detail-empty">
@@ -279,6 +300,10 @@ function TaskDetail({
   onStop,
   onOpenSession,
   onRemove,
+  sessions,
+  loadSession,
+  sendToSession,
+  onCardApproval,
 }: {
   task: TaskView;
   savingPriority: boolean;
@@ -288,11 +313,23 @@ function TaskDetail({
   onStop: () => void;
   onOpenSession: (id: string) => void;
   onRemove: () => void;
+  sessions: Record<string, SessionView>;
+  loadSession: (id: string) => Promise<boolean>;
+  sendToSession: (id: string, text: string, mode?: SendMode) => Promise<boolean>;
+  onCardApproval: (
+    sessionId: string,
+    item: ToolItem,
+    choice: ApprovalChoice,
+  ) => void;
 }) {
+  const [selectedStep, setSelectedStep] = useState<number | null>(() =>
+    initialStepNumber(task),
+  );
   const actions = taskActions(task);
   const progress = taskProgress(task);
   const percent = progress.total === 0 ? 0 : Math.round((progress.done / progress.total) * 100);
   const note = statusNote(task);
+  const selectedCard = task.steps.find((step) => step.number === selectedStep) ?? null;
   return (
     <div className="queue-detail-scroll">
       <header className="queue-head">
@@ -417,7 +454,28 @@ function TaskDetail({
         </div>
       </details>
 
-      <StepBoard task={task} />
+      <div className="queue-detail-main" data-card={selectedCard ? "true" : undefined}>
+        <StepBoard
+          task={task}
+          selected={selectedCard?.number ?? null}
+          onSelect={setSelectedStep}
+        />
+        {selectedCard && (
+          <TaskCard
+            key={`${task.id}:${selectedCard.number}`}
+            task={task}
+            step={selectedCard}
+            session={
+              selectedCard.sessionId
+                ? sessions[selectedCard.sessionId]
+                : undefined
+            }
+            loadSession={loadSession}
+            sendToSession={sendToSession}
+            onApproval={onCardApproval}
+          />
+        )}
+      </div>
     </div>
   );
 }

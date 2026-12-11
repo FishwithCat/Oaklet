@@ -801,6 +801,259 @@ button.queue-sha:hover:not(:disabled) {
   font-size: 10px;
 }
 
+.queue-detail-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.queue-detail-main[data-card="true"] .queue-board {
+  flex: 0 1 42%;
+  min-height: 180px;
+}
+
+.queue-step[data-selected="true"] .queue-step-card {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.queue-card {
+  flex: 1 1 58%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+}
+
+.queue-card-head {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.queue-card-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+}
+
+.queue-card-heading h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.queue-card-number {
+  flex: none;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+.queue-card-attempt {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+
+.queue-card-outcome {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.queue-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  color: var(--text);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.queue-card-meta code {
+  font-family: var(--mono);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.queue-card-label {
+  margin-right: 5px;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.queue-card-muted {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.queue-card-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.queue-card-summary p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.queue-card-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.queue-card-note.error {
+  color: var(--red);
+}
+
+.queue-card-diff {
+  flex: none;
+}
+
+.queue-card-diff > summary {
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  user-select: none;
+}
+
+.queue-card-diff > summary code {
+  margin-left: 4px;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  text-transform: none;
+}
+
+.queue-card-patch {
+  max-height: 210px;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel-muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.45;
+  white-space: pre;
+}
+
+.queue-card-no-diff {
+  flex: none;
+}
+
+.queue-card-thread {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 0;
+}
+
+.queue-card-thread .thread {
+  margin: 0 4px;
+}
+
+.queue-card-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.queue-card-empty p {
+  margin: 0;
+}
+
+.queue-card-pending {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--panel-muted);
+}
+
+.queue-card-pending p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.queue-card-composer {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 7px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border);
+}
+
+.queue-card-composer textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  max-height: 120px;
+  padding: 7px 9px;
+  resize: none;
+  field-sizing: content;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.queue-card-composer textarea:focus-visible {
+  border-color: var(--accent-border-strong);
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.queue-card-composer button {
+  flex: none;
+  padding: 6px 11px;
+  font-size: 11px;
+}
+
 @media (max-width: 980px) {
   .queue-list {
     width: 220px;
@@ -853,5 +1106,14 @@ button.queue-sha:hover:not(:disabled) {
     flex: none;
     min-height: 260px;
     grid-template-columns: repeat(4, minmax(180px, 1fr));
+  }
+
+  .queue-detail-main[data-card="true"] .queue-board {
+    flex: none;
+  }
+
+  .queue-card {
+    flex: none;
+    min-height: 420px;
   }
 }

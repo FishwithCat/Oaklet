@@ -112,6 +112,14 @@ pub(crate) fn commit_all(workspace: &Path, message: &str) -> Result<Option<Strin
 }
 
 const MAX_PATCH_BYTES: usize = 1024 * 1024;
+const MAX_COMMIT_PATCH_BYTES: usize = 200 * 1024;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitDiff {
+    pub patch: String,
+    pub truncated: bool,
+}
 
 fn run_patch(workspace: &Path, args: &[&str], allow_one: bool) -> Result<String, String> {
     let mut command = crate::shared::launcher::command("git");
@@ -344,6 +352,90 @@ pub fn changes(workspace: &Path) -> Result<Vec<GitChange>, String> {
 
 pub fn diff(workspace: &Path, path: &str) -> Result<String, String> {
     worktree_patch(workspace, path, false)
+}
+
+/// The patch one commit introduced, capped for the card view.
+///
+/// Root commits have no parent; `git show` renders their initial tree instead.
+pub fn diff_commit(workspace: &Path, sha: &str) -> Result<CommitDiff, String> {
+    if !valid_hash(sha) {
+        return Err("Invalid commit hash.".into());
+    }
+    if !is_repository(workspace) {
+        return Err("This workspace is not a git repository.".into());
+    }
+    let parent = format!("{sha}^");
+    let args = if run_git(workspace, &["rev-parse", "--verify", "--quiet", &parent]).is_ok() {
+        vec![
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--full-index",
+            &parent,
+            sha,
+        ]
+    } else {
+        vec![
+            "show",
+            "--format=",
+            "--no-color",
+            "--no-ext-diff",
+            "--full-index",
+            sha,
+        ]
+    };
+    let (patch, truncated) = run_patch_capped(workspace, &args, MAX_COMMIT_PATCH_BYTES)?;
+    Ok(CommitDiff { patch, truncated })
+}
+
+fn run_patch_capped(
+    workspace: &Path,
+    args: &[&str],
+    limit: usize,
+) -> Result<(String, bool), String> {
+    let mut command = crate::shared::launcher::command("git");
+    command
+        .arg("--literal-pathspecs")
+        .arg("-C")
+        .arg(crate::shared::paths::display_path(workspace))
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command.apply_environment();
+    command.env("GIT_OPTIONAL_LOCKS", "0");
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("Could not run git: {error}"))?;
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let errors = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stderr.take(64 * 1024).read_to_end(&mut bytes);
+        bytes
+    });
+    let mut bytes = Vec::new();
+    let read = stdout.take((limit + 1) as u64).read_to_end(&mut bytes);
+    let truncated = bytes.len() > limit;
+    if truncated || read.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait();
+    let errors = errors.join().unwrap_or_default();
+    read.map_err(|error| format!("Could not read git diff: {error}"))?;
+    if truncated {
+        bytes.truncate(limit);
+        return Ok((String::from_utf8_lossy(&bytes).into_owned(), true));
+    }
+    let status = status.map_err(|error| format!("Could not wait for git: {error}"))?;
+    if !status.success() {
+        let message = String::from_utf8_lossy(&errors).trim().to_string();
+        return Err(if message.is_empty() {
+            "git exited with an error.".into()
+        } else {
+            message
+        });
+    }
+    Ok((String::from_utf8_lossy(&bytes).into_owned(), false))
 }
 
 fn worktree_patch(workspace: &Path, path: &str, review: bool) -> Result<String, String> {
@@ -973,6 +1065,38 @@ mod tests {
         );
 
         assert_eq!(super::commit_all(&root, "No changes").unwrap(), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn commit_diff_handles_the_root_commit_and_a_normal_commit() {
+        let root = crate::tools::test_support::temp_root("git-commit-diff");
+        super::run_git(&root, &["init", "-b", "main"]).unwrap();
+        super::run_git(&root, &["config", "user.name", "Test"]).unwrap();
+        super::run_git(&root, &["config", "user.email", "test@example.com"]).unwrap();
+
+        std::fs::write(root.join("first.txt"), "one\n").unwrap();
+        let first = super::commit_all(&root, "First").unwrap().unwrap();
+        let diff = super::diff_commit(&root, &first).unwrap();
+        assert!(!diff.truncated);
+        assert!(diff.patch.contains("first.txt"), "{}", diff.patch);
+        assert!(diff.patch.contains("+one"), "{}", diff.patch);
+
+        std::fs::write(root.join("second.txt"), "two\n").unwrap();
+        let second = super::commit_all(&root, "Second").unwrap().unwrap();
+        let diff = super::diff_commit(&root, &second).unwrap();
+        assert!(!diff.truncated);
+        assert!(diff.patch.contains("second.txt"), "{}", diff.patch);
+        assert!(diff.patch.contains("+two"), "{}", diff.patch);
+        assert!(!diff.patch.contains("first.txt"), "{}", diff.patch);
+
+        std::fs::write(root.join("large.txt"), "line\n".repeat(250 * 1024 / 5)).unwrap();
+        let large = super::commit_all(&root, "Large").unwrap().unwrap();
+        let diff = super::diff_commit(&root, &large).unwrap();
+        assert!(diff.truncated);
+        assert!(diff.patch.len() <= super::MAX_COMMIT_PATCH_BYTES);
+
+        assert!(super::diff_commit(&root, "not-a-hash").is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

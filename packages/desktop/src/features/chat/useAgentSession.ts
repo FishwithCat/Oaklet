@@ -242,13 +242,41 @@ export function useAgentSession({
     mode: SendMode = "normal",
     retryWorktree?: boolean,
   ): Promise<boolean> {
+    const tab = sessionsRef.current[activeTabIdRef.current];
+    if (!tab) return false;
+    return sendTo(tab, text, attachments, mode, retryWorktree, true);
+  }
+
+  /** Send into a loaded session without making it the active tab. */
+  async function sendToSession(
+    id: string,
+    text: string,
+    mode: SendMode = "normal",
+  ): Promise<boolean> {
+    const tab = sessionsRef.current[id];
+    if (!tab) return false;
+    return sendTo(tab, text, [], mode, undefined, false);
+  }
+
+  async function sendTo(
+    tab: SessionView,
+    text: string,
+    attachments: Attachment[],
+    mode: SendMode,
+    retryWorktree: boolean | undefined,
+    pushAllowed: boolean,
+  ): Promise<boolean> {
     const trimmed = text.trim();
     if ((!trimmed && attachments.length === 0 && retryWorktree === undefined) || !enabled) return false;
 
-    const tab = sessionsRef.current[activeTabIdRef.current];
-    if (!tab) return false;
     const compacting = tab.compacting || compactingIdsRef.current.has(tab.id);
     if (pushCommand(trimmed)) {
+      if (!pushAllowed) {
+        putSession(
+          appendNotice(tab, "error", "/push is only available in a chat tab."),
+        );
+        return false;
+      }
       if (attachments.length > 0) {
         putSession(
           appendNotice(tab, "error", "/push does not support attachments."),
@@ -260,7 +288,7 @@ export function useAgentSession({
     // A stale running flag on the client would otherwise be rejected by the
     // backend; steer instead, which also handles a run that already ended.
     if (mode === "normal" && tab.running) {
-      return send(text, attachments, "steer");
+      return sendTo(tab, text, attachments, "steer", retryWorktree, pushAllowed);
     }
 
     const workspaceAtSend = workspaceRef.current;
@@ -313,7 +341,7 @@ export function useAgentSession({
       const message = errorText(error);
       if (mode === "normal" && retryWorktree === undefined && message.includes("already working")) {
         putSession(previous);
-        return send(text, attachments, "steer");
+        return sendTo(previous, text, attachments, "steer", retryWorktree, pushAllowed);
       }
       // A steer ran alongside the stream, so keep what arrived while it was
       // in flight instead of restoring the pre-send snapshot.
@@ -596,6 +624,20 @@ export function useAgentSession({
     }
   }
 
+  /** Hydrate a session for an embedded view without opening a chat tab. */
+  async function loadSession(id: string): Promise<boolean> {
+    if (!enabled) return false;
+    const workspaceAtStart = workspaceRef.current;
+    try {
+      const view = await invoke<SessionView>("session_get", { id });
+      if (workspaceRef.current !== workspaceAtStart) return false;
+      putSession(view);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** Prepend one older page, or enough pages to reach a user message. */
   async function loadOlder(untilUser: boolean): Promise<boolean> {
     const id = activeTabIdRef.current;
@@ -650,13 +692,18 @@ export function useAgentSession({
     }
   }
 
-  function respondToApproval(item: ToolItem, choice: ApprovalChoice) {
+  function respondToApproval(
+    item: ToolItem,
+    choice: ApprovalChoice,
+    sessionId?: string,
+  ) {
     if (!item.requestId) return;
-    const tab = sessionsRef.current[activeTabIdRef.current];
+    const id = sessionId ?? activeTabIdRef.current;
+    const tab = sessionsRef.current[id];
     if (!tab) return;
 
     const requestId = item.requestId;
-    updateSession(tab.id, (view) =>
+    updateSession(id, (view) =>
       withItems(
         view,
         view.items.map((entry) =>
@@ -680,7 +727,7 @@ export function useAgentSession({
         if (choice === "allowAll") setAllowAll(true);
       })
       .catch((error) => {
-        updateSession(tab.id, (view) =>
+        updateSession(id, (view) =>
           appendNotice(view, "error", errorText(error)),
         );
       });
@@ -715,6 +762,7 @@ export function useAgentSession({
   });
 
   return {
+    sessions,
     items: activeTab?.items ?? [],
     pending: activeTab?.pending ?? [],
     firstSeq: activeTab?.firstSeq ?? null,
@@ -741,6 +789,8 @@ export function useAgentSession({
     closeTab,
     closeTabsToRight,
     send,
+    sendToSession,
+    loadSession,
     editMessage,
     removePending,
     confirmPlan,

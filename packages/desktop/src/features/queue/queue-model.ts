@@ -87,6 +87,15 @@ export function currentStepNumber(task: TaskView): number | null {
   return task.steps.find((step) => step.status === "pending")?.number ?? null;
 }
 
+/** The card a task opens with; later refresh behavior is C6's follow logic. */
+export function initialStepNumber(task: TaskView): number | null {
+  return (
+    currentStepNumber(task) ??
+    task.steps.find((step) => step.status !== "done")?.number ??
+    null
+  );
+}
+
 export function stepColumn(step: TaskStepView, current = false): StepColumn {
   if (current && step.status === "pending") return "running";
   switch (step.status) {

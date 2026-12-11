@@ -1081,6 +1081,64 @@ pub fn task_stop(
     Ok(task)
 }
 
+/// The patch one finished card committed, for the Queue card view.
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskStepDiff {
+    pub patch: String,
+    pub truncated: bool,
+}
+
+#[tauri::command]
+pub async fn task_step_diff(
+    window: WebviewWindow,
+    state: State<'_, SharedState>,
+    task_id: String,
+    step: u64,
+) -> Result<TaskStepDiff, String> {
+    let workspace = workspace_for_window(&state, window.label())?
+        .to_string_lossy()
+        .into_owned();
+    let store = state.chat.store().clone();
+    let Some((path, sha)) = task_step_commit(&store, &workspace, &task_id, step)? else {
+        return Ok(TaskStepDiff::default());
+    };
+    let diff = tauri::async_runtime::spawn_blocking(move || {
+        crate::workspace::git::diff_commit(Path::new(&path), &sha)
+    })
+    .await
+    .map_err(|error| format!("Could not read the card diff: {error}"))??;
+    Ok(TaskStepDiff {
+        patch: diff.patch,
+        truncated: diff.truncated,
+    })
+}
+
+/// Resolve the worktree and commit that one card's diff should come from.
+fn task_step_commit(
+    store: &Store,
+    workspace: &str,
+    task_id: &str,
+    step: u64,
+) -> Result<Option<(String, String)>, String> {
+    let task = store
+        .task(workspace, task_id)?
+        .ok_or_else(|| "Task not found in this workspace.".to_string())?;
+    let card = task
+        .steps
+        .iter()
+        .find(|card| card.number == step)
+        .ok_or_else(|| format!("Step {step} is not part of this task."))?;
+    let Some(sha) = card.commit_sha.clone() else {
+        return Ok(None);
+    };
+    let path = task
+        .worktree_path
+        .clone()
+        .ok_or_else(|| "This task has no worktree to read the diff from.".to_string())?;
+    Ok(Some((path, sha)))
+}
+
 /// Stop whatever live card run a task owns, or settle it directly when idle.
 fn stop_running_task(state: &AppState, window: &str, task: TaskView) -> Result<TaskView, String> {
     let store = state.chat.store();
@@ -1969,6 +2027,49 @@ mod tests {
             guard_card_command(&store, "card", "Card sessions cannot do that.").unwrap_err();
         assert!(error.contains("cannot do that"), "{error}");
         assert!(guard_card_command(&store, "chat", "Card sessions cannot do that.").is_ok());
+    }
+
+    #[test]
+    fn card_diff_resolves_only_committed_steps() {
+        let root = temp_root("task-card-diff");
+        initialized_repository(&root);
+        let workspace = root.to_string_lossy().into_owned();
+        let store = crate::store::Store::in_memory().unwrap();
+        let task = store
+            .create_task(NewTask {
+                id: "t1".into(),
+                workspace: workspace.clone(),
+                source_session_id: None,
+                title: "Ship the queue".into(),
+                plan: two_card_plan(),
+                priority: TaskPriority::Normal,
+                created_at: 1,
+            })
+            .unwrap();
+        store.claim_task(&workspace, &task.id, 2).unwrap();
+        store
+            .attach_task_worktree(&task.id, &workspace, Some("main"), 3)
+            .unwrap();
+        store.claim_step(&task.id, 1, 4).unwrap();
+        std::fs::write(root.join("card.txt"), "card\n").unwrap();
+        let sha = crate::workspace::git::commit_all(&root, "Card")
+            .unwrap()
+            .unwrap();
+        store
+            .finish_task_step(&task.id, 1, Some(&sha), None, "Added the card.", 5)
+            .unwrap();
+
+        assert_eq!(
+            task_step_commit(&store, &workspace, &task.id, 1).unwrap(),
+            Some((workspace.clone(), sha))
+        );
+        assert_eq!(
+            task_step_commit(&store, &workspace, &task.id, 2).unwrap(),
+            None
+        );
+        assert!(task_step_commit(&store, &workspace, "missing", 1).is_err());
+        assert!(task_step_commit(&store, &workspace, &task.id, 9).is_err());
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[tokio::test]

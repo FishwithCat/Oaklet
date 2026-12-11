@@ -461,6 +461,12 @@ function App() {
         <Queue
           active={view === "queue"}
           workspace={workspace}
+          sessions={session.sessions}
+          loadSession={session.loadSession}
+          sendToSession={session.sendToSession}
+          onCardApproval={(sessionId, item, choice) =>
+            session.respondToApproval(item, choice, sessionId)
+          }
           onOpenSession={(id) => {
             void session.restore(id);
             setView("chat");
