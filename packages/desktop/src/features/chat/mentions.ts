@@ -99,7 +99,7 @@ export function mentionOptions(
 
 /**
  * The note after a leading `/push`, or null when the text is an ordinary
- * message. Mirrors `push_note` in `packages/core/src/tasks.rs`: `/pushy`,
+ * message. Mirrors `push_note` in `packages/core/src/tasks/push.rs`: `/pushy`,
  * `/push,`, and `please /push` are not commands.
  */
 export function pushCommand(text: string): { note: string } | null {
