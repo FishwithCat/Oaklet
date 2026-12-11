@@ -72,6 +72,7 @@
 }
 
 @media (hover: none) {
+  .process-chevron,
   .row-chevron {
     opacity: 0.5;
   }

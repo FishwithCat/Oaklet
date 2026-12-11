@@ -35,26 +35,22 @@
 }
 
 .process-title {
-  min-width: 0;
-  overflow: hidden;
   font-weight: 500;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .process-chevron,
 .row-chevron {
   flex: none;
-  transition: transform 120ms ease;
-}
-
-.row-chevron {
   margin-left: auto;
   opacity: 0;
-  transition: opacity 120ms ease, transform 120ms ease;
+  transition:
+    opacity 120ms ease,
+    transform 120ms ease;
 }
 
-.process-chevron,
+.process-head:hover .process-chevron,
+.process-head[aria-expanded="true"] .process-chevron,
 .row-head:hover .row-chevron,
 .row-head[aria-expanded="true"] .row-chevron {
   opacity: 0.65;
