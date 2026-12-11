@@ -11,6 +11,7 @@ test("file editor parses supported source languages", async () => {
     [["rs"], "fn answer() -> i32 { 42 }"],
     [["py"], "def answer():\n    return 42\n"],
     [["java"], "class Example { int answer() { return 42; } }"],
+    [["swift"], "struct Example { let answer: Int = 42 }"],
   ];
 
   for (const [extensions, source] of samples) {

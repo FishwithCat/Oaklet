@@ -12,5 +12,10 @@ export async function fileLanguage(path: string) {
     case "java": return (await import("@codemirror/lang-java")).java();
     case "css": return (await import("@codemirror/lang-css")).css();
     case "html": case "htm": return (await import("@codemirror/lang-html")).html();
+    case "swift": {
+      const { LanguageSupport, StreamLanguage } = await import("@codemirror/language");
+      const { swift } = await import("@codemirror/legacy-modes/mode/swift");
+      return new LanguageSupport(StreamLanguage.define(swift));
+    }
   }
 }

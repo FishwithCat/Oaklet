@@ -21,6 +21,8 @@
     "@codemirror/lang-markdown": "^6.5.2",
     "@codemirror/lang-python": "^6.2.1",
     "@codemirror/lang-rust": "^6.0.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/legacy-modes": "^6.5.5",
     "@codemirror/search": "^6.7.2",
     "@codemirror/state": "^6.7.6",
     "@likec4/core": "1.61.0",
