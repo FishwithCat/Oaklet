@@ -198,6 +198,50 @@ fn branches(workspace: &Path) -> Result<GitBranches, String> {
     })
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MergeTargets {
+    branches: Vec<String>,
+    default_branch: Option<String>,
+}
+
+pub(crate) fn merge_targets(workspace: &Path, source: &str) -> Result<MergeTargets, String> {
+    let local = local_branches(workspace)?;
+    let remote_head = run_git(
+        workspace,
+        &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+    )
+    .ok();
+    let configured = run_git(workspace, &["config", "--get", "init.defaultBranch"]).ok();
+    let primary = remote_head
+        .as_deref()
+        .and_then(|reference| {
+            reference
+                .lines()
+                .next()?
+                .strip_prefix("refs/remotes/origin/")
+        })
+        .into_iter()
+        .chain(["main", "master"])
+        .chain(configured.as_deref().and_then(|value| value.lines().next()))
+        .find(|candidate| local.iter().any(|branch| branch == candidate));
+    let occupied = other_worktree_branches(workspace);
+    let available: Vec<_> = local
+        .iter()
+        .filter(|branch| branch.as_str() != source && !occupied.contains(branch))
+        .cloned()
+        .collect();
+    let default_branch = match primary {
+        Some(primary) => available.iter().find(|branch| branch.as_str() == primary),
+        None => available.first().filter(|_| available.len() == 1),
+    }
+    .cloned();
+    Ok(MergeTargets {
+        branches: available,
+        default_branch,
+    })
+}
+
 fn recent_commits(workspace: &Path) -> Result<Vec<GitCommit>, String> {
     if !is_repository(workspace) {
         return Err("This workspace is not a git repository.".into());
@@ -261,32 +305,26 @@ fn other_worktree_branches(workspace: &Path) -> Vec<String> {
     let current = run_git(workspace, &["rev-parse", "--show-toplevel"])
         .ok()
         .and_then(|root| Path::new(root.trim()).canonicalize().ok());
-    let Ok(output) = run_git(workspace, &["worktree", "list", "--porcelain"]) else {
+    let Ok(output) = run_git(workspace, &["worktree", "list", "--porcelain", "-z"]) else {
         return Vec::new();
     };
-    let mut found = Vec::new();
-    let mut path = None;
-    let mut branch = None;
-    for line in output.lines().chain(std::iter::once("")) {
-        if line.is_empty() {
-            if let (Some(path), Some(branch)) = (path.take(), branch.take()) {
-                let canonical = Path::new(&path)
-                    .canonicalize()
-                    .unwrap_or_else(|_| Path::new(&path).to_path_buf());
-                if current.as_deref() != Some(canonical.as_path()) {
-                    found.push(branch);
-                }
+    output
+        .split("\0\0")
+        .filter_map(|entry| {
+            let mut fields = entry.split('\0');
+            let path = fields.next()?.strip_prefix("worktree ")?;
+            let path = Path::new(path);
+            let canonical = path.canonicalize();
+            if current.as_deref().is_some_and(|current| {
+                crate::shared::paths::same_workspace(current, canonical.as_deref().unwrap_or(path))
+            }) {
+                return None;
             }
-            continue;
-        }
-        if let Some(value) = line.strip_prefix("worktree ") {
-            path = Some(value.to_owned());
-        } else if let Some(value) = line.strip_prefix("branch refs/heads/") {
-            branch = Some(value.to_owned());
-        }
-    }
-    found.sort();
-    found
+            fields
+                .find_map(|field| field.strip_prefix("branch refs/heads/"))
+                .map(str::to_owned)
+        })
+        .collect()
 }
 
 fn local_branches(workspace: &Path) -> Result<Vec<String>, String> {
@@ -304,7 +342,6 @@ fn local_branches(workspace: &Path) -> Result<Vec<String>, String> {
 fn parse_branches(output: &str) -> Vec<String> {
     output
         .lines()
-        .map(str::trim)
         .filter(|branch| !branch.is_empty())
         .map(str::to_string)
         .collect()
@@ -683,6 +720,7 @@ pub(crate) async fn git_switch(
     branch: String,
 ) -> Result<(), String> {
     let label = window.label().to_string();
+    let _mutation = super::worktrees::MUTATION.lock().await;
     if state.chat.window_busy(&label) {
         return Err("Stop the running chat before switching branches.".into());
     }
@@ -724,6 +762,47 @@ mod tests {
     use super::{
         parse_branches, parse_log, parse_refs, parse_status, valid_hash, valid_relative_path,
     };
+
+    #[test]
+    fn merge_targets_prefer_the_remote_default_and_exclude_occupied_branches() {
+        let project = crate::tools::test_support::temp_root("git-merge-targets");
+        super::run_git(&project, &["init", "-b", "main"]).unwrap();
+        std::fs::write(project.join("tracked"), "initial").unwrap();
+        super::run_git(&project, &["config", "user.name", "Oaklet"]).unwrap();
+        super::run_git(&project, &["config", "user.email", "oaklet@example.test"]).unwrap();
+        super::commit_all(&project, "Initial").unwrap();
+        for branch in ["release", "task", "occupied"] {
+            super::run_git(&project, &["branch", branch]).unwrap();
+        }
+        let checkout = project.join("other checkout 项目");
+        super::run_git(
+            &project,
+            &[
+                "worktree",
+                "add",
+                "--",
+                checkout.to_str().unwrap(),
+                "occupied",
+            ],
+        )
+        .unwrap();
+        let targets = super::merge_targets(&project, "task").unwrap();
+        assert_eq!(targets.branches, ["main", "release"]);
+        assert_eq!(targets.default_branch.as_deref(), Some("main"));
+
+        super::run_git(
+            &project,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/release",
+            ],
+        )
+        .unwrap();
+        let targets = super::merge_targets(&project, "task").unwrap();
+        assert_eq!(targets.default_branch.as_deref(), Some("release"));
+        std::fs::remove_dir_all(project).unwrap();
+    }
 
     #[test]
     fn branch_metadata_and_recent_commits_are_loaded_separately() {

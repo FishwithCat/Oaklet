@@ -402,10 +402,37 @@ button.queue-link:hover:not(:disabled) {
   align-items: center;
   gap: 4px;
   padding: 5px 9px;
+  border: 0;
   font-size: 11px;
+  line-height: 16px;
 }
 
-.queue-actions .queue-remove:hover:not(:disabled) {
+.queue-actions button.primary {
+  --accent: var(--brand-green);
+  --accent-hover: var(--brand-green-hover);
+  --on-accent: var(--on-brand-green);
+}
+
+.queue-actions button:not(.primary) {
+  background: transparent;
+  color: var(--muted);
+}
+
+.queue-actions button:not(.primary):is(:hover, :focus-visible):not(:disabled) {
+  background: transparent;
+  color: var(--text);
+}
+
+.queue-actions button:focus {
+  outline: none;
+}
+
+.queue-actions button:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.queue-actions .queue-remove:is(:hover, :focus-visible):not(:disabled) {
   color: var(--red);
 }
 
@@ -422,6 +449,89 @@ button.queue-link:hover:not(:disabled) {
 
 .queue-note.error {
   color: var(--red);
+}
+
+.modal.queue-merge-modal {
+  position: fixed;
+  width: min(400px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  color: var(--text);
+}
+
+.queue-merge-modal::backdrop {
+  background: var(--backdrop);
+}
+
+.modal.queue-merge-modal h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  padding: 0;
+}
+
+.queue-merge-modal h2:focus {
+  outline: none;
+}
+
+.queue-merge-modal h2 svg {
+  color: var(--accent);
+}
+
+.queue-merge-fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 12px 16px;
+  margin-top: 20px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.queue-merge-fields code {
+  padding-inline: 10px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.queue-merge-select {
+  position: relative;
+}
+
+.queue-merge-modal select {
+  appearance: none;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 32px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: 12px var(--mono);
+  text-overflow: ellipsis;
+}
+
+.queue-merge-modal select:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.queue-merge-modal select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.queue-merge-select svg {
+  position: absolute;
+  inset-inline-end: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.queue-merge-modal .queue-note {
+  margin-top: 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .queue-tabs {

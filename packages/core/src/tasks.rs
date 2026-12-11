@@ -22,10 +22,13 @@ use crate::store::{
     TaskStepStatus, TaskStepView, TaskView,
 };
 use crate::tools::{Cancel, Workspace, cap};
-use crate::workspace::worktrees::{self, Checkout, WorktreeRequest};
+use crate::workspace::{
+    git,
+    worktrees::{self, Checkout, WorktreeRequest},
+};
 use crate::{AppState, SharedState};
 
-/// Serialize starts and deletion of the same task across the Git and database steps.
+/// Serialize execution, merging, and deletion of the same task.
 #[derive(Default)]
 pub(crate) struct TaskOperations(Mutex<HashMap<String, Weak<AsyncMutex<()>>>>);
 
@@ -724,6 +727,59 @@ pub fn task_list(
 ) -> Result<Vec<TaskView>, String> {
     let workspace = workspace_for_window(&state, window.label())?;
     state.chat.store().list_tasks(&workspace.to_string_lossy())
+}
+
+fn completed_task_branch(store: &Store, workspace: &Path, task_id: &str) -> Result<String, String> {
+    let task = store
+        .task(&workspace.to_string_lossy(), task_id)?
+        .ok_or("Task not found in this workspace.")?;
+    if task.status != TaskStatus::Done {
+        return Err("Complete the task before merging it.".into());
+    }
+    task.branch
+        .ok_or_else(|| "This task has no local branch.".into())
+}
+
+#[tauri::command]
+pub(crate) async fn task_merge_targets(
+    window: WebviewWindow,
+    state: State<'_, SharedState>,
+    task_id: String,
+) -> Result<git::MergeTargets, String> {
+    let workspace = workspace_for_window(&state, window.label())?;
+    let source = completed_task_branch(state.chat.store(), &workspace, &task_id)?;
+    tauri::async_runtime::spawn_blocking(move || git::merge_targets(&workspace, &source))
+        .await
+        .map_err(|error| format!("Could not load merge targets: {error}"))?
+}
+
+#[tauri::command]
+pub(crate) async fn task_merge(
+    window: WebviewWindow,
+    state: State<'_, SharedState>,
+    task_id: String,
+    target_branch: String,
+    project_has_unsaved_files: bool,
+) -> Result<worktrees::TaskMerge, String> {
+    let workspace = workspace_for_window(&state, window.label())?;
+    let _operation = state.task_operations.lock(&task_id).await;
+    let _mutation = worktrees::MUTATION.lock().await;
+    let source = completed_task_branch(state.chat.store(), &workspace, &task_id)?;
+    let project_block = if project_has_unsaved_files {
+        Some("Save or close the edited file before merging into the checked-out branch.")
+    } else if state.chat.window_busy(window.label()) {
+        Some("Stop the running chat before merging into the checked-out branch.")
+    } else {
+        None
+    };
+    worktrees::merge_task_branch(
+        &workspace,
+        &source,
+        &target_branch,
+        &state.next_id(),
+        project_block,
+    )
+    .await
 }
 
 /// Remove an idle task together with its worktree, local branch, and cards.

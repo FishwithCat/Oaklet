@@ -4,7 +4,13 @@ export type TaskStatus = "ready" | "running" | "paused" | "done";
 export type TaskStepStatus = "pending" | "running" | "done" | "failed";
 export type TaskFilter = "all" | TaskStatus;
 export type StepColumn = "pending" | "running" | "blocked" | "done";
-export type TaskAction = "execute" | "continue" | "stop" | "remove";
+export type TaskAction = "execute" | "continue" | "stop" | "merge" | "remove";
+
+export type TaskMergeResult = {
+  changed: boolean;
+  updatedProject: boolean;
+  cleanupWarning: string | null;
+};
 
 export type TaskStepView = {
   number: number;
@@ -158,7 +164,7 @@ export function taskActions(task: TaskView): TaskAction[] {
     case "paused":
       return ["continue", "remove"];
     case "done":
-      return ["remove"];
+      return task.branch ? ["merge", "remove"] : ["remove"];
   }
 }
 

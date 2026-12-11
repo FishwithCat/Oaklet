@@ -72,6 +72,8 @@ pub fn run() {
             tasks::task_push,
             tasks::task_push_cancel,
             tasks::task_list,
+            tasks::task_merge_targets,
+            tasks::task_merge,
             tasks::task_remove,
             tasks::task_execute,
             tasks::task_stop,

@@ -3,6 +3,7 @@ import {
   BulbRegular,
   Delete2Regular,
   GitBranch2Regular,
+  GitMergeRegular,
   LoadingRegular,
   PlayCircleRegular,
   Refresh3Regular,
@@ -23,10 +24,12 @@ import {
   taskProgress,
   taskStatusLabel,
   type TaskFilter,
+  type TaskMergeResult,
   type TaskView,
 } from "./queue-model";
 import { StepBoard } from "./StepBoard";
 import { TaskCardDialog } from "./TaskCard";
+import { TaskMergeDialog } from "./TaskMergeDialog";
 import { useQueue } from "./useQueue";
 import type { ApprovalChoice, ToolItem } from "../chat/process-model";
 import type { SendMode, SessionView } from "../chat/session-model";
@@ -62,6 +65,7 @@ export function Queue({
   loadSession,
   sendToSession,
   onCardApproval,
+  onMergeTask,
 }: {
   active: boolean;
   workspace: string;
@@ -74,6 +78,7 @@ export function Queue({
     item: ToolItem,
     choice: ApprovalChoice,
   ) => void;
+  onMergeTask: (taskId: string, target: string) => Promise<TaskMergeResult>;
 }) {
   const {
     tasks,
@@ -276,6 +281,7 @@ export function Queue({
               }}
               onOpenSession={onOpenSession}
               onRemove={() => remove(selectedTask)}
+              onMerge={(target) => onMergeTask(selectedTask.id, target)}
               sessions={sessions}
               loadSession={loadSession}
               sendToSession={sendToSession}
@@ -309,6 +315,7 @@ function TaskDetail({
   onStop,
   onOpenSession,
   onRemove,
+  onMerge,
   sessions,
   loadSession,
   sendToSession,
@@ -323,6 +330,7 @@ function TaskDetail({
   onStop: () => void;
   onOpenSession: (id: string) => void;
   onRemove: () => void;
+  onMerge: (target: string) => Promise<TaskMergeResult>;
   sessions: Record<string, SessionView>;
   loadSession: (id: string) => Promise<boolean>;
   sendToSession: (id: string, text: string, mode?: SendMode) => Promise<boolean>;
@@ -339,6 +347,8 @@ function TaskDetail({
   );
   const [tab, setTab] = useState<TaskTab>("tasks");
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [mergeNotice, setMergeNotice] = useState<{ text: string; warning: boolean }>();
   const [followCurrent, setFollowCurrent] = useState(true);
   const board = useRef<HTMLDivElement>(null);
   const openedFrom = useRef<number | null>(null);
@@ -351,7 +361,10 @@ function TaskDetail({
   }, [task, followCurrent]);
 
   useEffect(() => {
-    if (!active) setDialogOpen(false);
+    if (!active) {
+      setDialogOpen(false);
+      setMergeOpen(false);
+    }
   }, [active]);
 
   useLayoutEffect(() => {
@@ -430,7 +443,6 @@ function TaskDetail({
             {(actions.includes("execute") || actions.includes("continue")) && (
               <button
                 type="button"
-                className="primary"
                 onClick={onExecute}
                 disabled={busyAction !== null}
               >
@@ -445,7 +457,6 @@ function TaskDetail({
             {actions.includes("stop") && (
               <button
                 type="button"
-                className="ghost"
                 onClick={onStop}
                 disabled={busyAction !== null}
               >
@@ -453,10 +464,25 @@ function TaskDetail({
                 {busyAction === "stop" ? "Stopping…" : "Stop"}
               </button>
             )}
+            {actions.includes("merge") && (
+              <button
+                type="button"
+                className="primary"
+                aria-haspopup="dialog"
+                onClick={(event) => {
+                  event.currentTarget.focus({ preventScroll: true });
+                  setMergeNotice(undefined);
+                  setMergeOpen(true);
+                }}
+              >
+                <GitMergeRegular size={13} aria-hidden="true" />
+                Merge
+              </button>
+            )}
             {actions.includes("remove") && (
               <button
                 type="button"
-                className="ghost queue-remove"
+                className="queue-remove"
                 onClick={onRemove}
                 disabled={busyAction !== null}
               >
@@ -475,7 +501,31 @@ function TaskDetail({
             {note.text}
           </p>
         )}
+        {mergeNotice && (
+          <p className={`queue-note${mergeNotice.warning ? " warning" : ""}`} role="status">
+            {mergeNotice.text}
+          </p>
+        )}
       </header>
+
+      {active && mergeOpen && task.branch && (
+        <TaskMergeDialog
+          taskId={task.id}
+          source={task.branch}
+          onClose={() => setMergeOpen(false)}
+          onMerge={async (target) => {
+            const result = await onMerge(target);
+            const text = result.changed
+              ? `Merged ${task.branch} into ${target}.`
+              : `${target} already contains ${task.branch}.`;
+            setMergeNotice({
+              text: result.cleanupWarning ? `${text} ${result.cleanupWarning}` : text,
+              warning: Boolean(result.cleanupWarning),
+            });
+            setMergeOpen(false);
+          }}
+        />
+      )}
 
       <div className="queue-tabs" role="tablist" aria-label="Task view" onKeyDown={moveTab}>
         {TASK_TABS.map((option) => (

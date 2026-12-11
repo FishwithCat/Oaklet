@@ -6,7 +6,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { createServer } from "vite";
 
-test("Queue opens step results over the board and loads sessions on demand", async (t) => {
+test("Queue opens step results and offers to merge a completed task", async (t) => {
   const window = new Window();
   const { document } = window;
   Object.assign(globalThis, {
@@ -86,10 +86,13 @@ test("Queue opens step results over the board and loads sessions on demand", asy
 
   mockWindows("main");
   mockIPC(
-    (command) => {
+    (command, args) => {
       switch (command) {
         case "task_list":
           return [task, olderTask];
+        case "task_merge_targets":
+          assert.deepEqual(args, { taskId: task.id });
+          return { branches: ["main", "release"], defaultBranch: "main" };
         default:
           return null;
       }
@@ -99,6 +102,7 @@ test("Queue opens step results over the board and loads sessions on demand", asy
 
   const { Queue } = await vite.ssrLoadModule("/src/features/queue/Queue.tsx");
   const loadedSessions = [];
+  const merges = [];
   await act(() =>
     root.render(
       createElement(Queue, {
@@ -112,6 +116,10 @@ test("Queue opens step results over the board and loads sessions on demand", asy
         },
         sendToSession: async () => true,
         onCardApproval: () => {},
+        onMergeTask: async (taskId, target) => {
+          merges.push([taskId, target]);
+          return { changed: true, updatedProject: false, cleanupWarning: null };
+        },
       }),
     ),
   );
@@ -191,4 +199,30 @@ test("Queue opens step results over the board and loads sessions on demand", asy
   assert.equal(panel("overview").hidden, false);
   assert.match(panel("overview").textContent, /Add the queue view\./);
 
+  assert.equal(container.querySelector(".queue-actions [aria-haspopup='dialog']"), null);
+  task = {
+    ...task,
+    status: "done",
+    branch: "oaklet-task",
+    steps: task.steps.map((entry) => ({ ...entry, status: "done" })),
+  };
+  await act(() => container.querySelector('[aria-label="Refresh queue"]').click());
+  await act(() => container.querySelector(".queue-actions [aria-haspopup='dialog']").click());
+  const mergeDialog = container.querySelector("dialog");
+  const target = mergeDialog.querySelector("select");
+  assert.equal(mergeDialog.open, true);
+  assert.equal(document.activeElement, mergeDialog.querySelector("h2"));
+  assert.equal(mergeDialog.querySelector("label").htmlFor, target.id);
+  assert.equal(target.value, "main");
+  assert.deepEqual(merges, []);
+  await act(() => {
+    target.value = "release";
+    target.dispatchEvent(new window.Event("change", { bubbles: true }));
+  });
+  await act(() => mergeDialog.querySelector("form").dispatchEvent(
+    new window.Event("submit", { bubbles: true, cancelable: true }),
+  ));
+  assert.deepEqual(merges, [[task.id, "release"]]);
+  assert.equal(container.querySelector("dialog"), null);
+  assert.match(container.querySelector(".queue-head [role='status']").textContent, /Merged oaklet-task into release/);
 });

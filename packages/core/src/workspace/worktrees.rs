@@ -309,6 +309,184 @@ async fn worktrees_on_branch(source: &Path, branch: &str) -> Result<Vec<String>,
         .collect())
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TaskMerge {
+    changed: bool,
+    updated_project: bool,
+    cleanup_warning: Option<String>,
+}
+
+pub(crate) async fn merge_task_branch(
+    project: &Path,
+    source: &str,
+    target: &str,
+    operation_id: &str,
+    project_block: Option<&str>,
+) -> Result<TaskMerge, String> {
+    let project = root(project).await?;
+    if source == target || !branch_exists(&project, target).await? {
+        return Err("Choose a different existing local branch.".into());
+    }
+    if !branch_exists(&project, source).await? {
+        return Err("The task branch no longer exists.".into());
+    }
+    let source = format!("refs/heads/{source}");
+    let checkouts = worktrees_on_branch(&project, target).await?;
+    match checkouts.as_slice() {
+        [path] if crate::shared::paths::same_workspace(Path::new(path), &project) => {
+            if let Some(reason) = project_block {
+                return Err(reason.into());
+            }
+            let changed = merge_in_checkout(&project, &source, target).await?;
+            return Ok(TaskMerge {
+                changed,
+                updated_project: changed,
+                cleanup_warning: None,
+            });
+        }
+        [] => {}
+        _ => {
+            return Err(format!(
+                "Branch {target} is checked out in another worktree."
+            ));
+        }
+    }
+
+    let temporary = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|error| format!("Could not locate the temporary directory: {error}"))?
+        .join(format!(
+            "oaklet-merge-{}-{operation_id}",
+            std::process::id()
+        ));
+    let directory = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    let directory = {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut directory = directory;
+        directory.mode(0o700);
+        directory
+    };
+    directory
+        .create(&temporary)
+        .map_err(|error| format!("Could not allocate a temporary worktree: {error}"))?;
+    let path = crate::shared::paths::display_path(&temporary);
+    let merged = async {
+        git(
+            &project,
+            &["worktree", "add", "--no-guess-remote", "--", &path, target],
+        )
+        .await?;
+        merge_in_checkout(&temporary, &source, target).await
+    }
+    .await;
+    let cleanup = async {
+        if registered(&project, &temporary).await?.is_some() {
+            git(&project, &["worktree", "remove", "--force", "--", &path]).await?;
+        } else if temporary.is_dir() {
+            std::fs::remove_dir(&temporary).map_err(|error| error.to_string())?;
+        }
+        Ok::<_, String>(())
+    }
+    .await;
+    let cleanup_warning = cleanup
+        .err()
+        .map(|error| format!("Could not remove the temporary worktree at {path}. {error}"));
+    match (merged, cleanup_warning) {
+        (Ok(changed), cleanup_warning) => Ok(TaskMerge {
+            changed,
+            updated_project: false,
+            cleanup_warning,
+        }),
+        (Err(error), Some(warning)) => Err(format!("{error}\n{warning}")),
+        (Err(error), None) => Err(error),
+    }
+}
+
+async fn merge_in_checkout(path: &Path, source: &str, target: &str) -> Result<bool, String> {
+    let branch = format!("refs/heads/{target}");
+    let head = git(path, &["symbolic-ref", "HEAD"]).await?;
+    if head.lines().next() != Some(branch.as_str()) {
+        return Err(format!("Branch {target} is no longer checked out here."));
+    }
+    let git_dir = git_path(path, &["rev-parse", "--absolute-git-dir"]).await?;
+    if [
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "rebase-apply",
+        "rebase-merge",
+        "sequencer",
+        "BISECT_START",
+    ]
+    .iter()
+    .any(|entry| git_dir.join(entry).exists())
+    {
+        return Err(format!(
+            "Finish the Git operation on {target} before merging."
+        ));
+    }
+    let status = git(
+        path,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+            "--ignore-submodules=none",
+        ],
+    )
+    .await?;
+    if !status.is_empty() {
+        return Err(format!(
+            "Commit or stash the changes on {target} before merging."
+        ));
+    }
+
+    let before = git(path, &["rev-parse", "HEAD"]).await?;
+    if let Err(error) = git(
+        path,
+        &[
+            "-c",
+            "submodule.recurse=false",
+            "-c",
+            "rerere.enabled=false",
+            "merge",
+            "--commit",
+            "--no-squash",
+            "--no-edit",
+            "--no-autostash",
+            "--no-overwrite-ignore",
+            "--",
+            source,
+        ],
+    )
+    .await
+    {
+        if !git_dir.join("MERGE_HEAD").exists() {
+            return Err(error);
+        }
+        let conflicts = git(path, &["diff", "--name-only", "--diff-filter=U"])
+            .await
+            .unwrap_or_default();
+        git(path, &["merge", "--abort"]).await.map_err(|abort| {
+            format!(
+                "Merge failed on {target}. Git could not abort it at {}.\n{error}\n{abort}",
+                path.display()
+            )
+        })?;
+        if !conflicts.is_empty() {
+            return Err(format!(
+                "Merge into {target} was aborted because of conflicts in:\n{}",
+                conflicts.trim_end()
+            ));
+        }
+        return Err(error);
+    }
+    Ok(before != git(path, &["rev-parse", "HEAD"]).await?)
+}
+
 fn stopped(cancel: &Cancel) -> Result<(), String> {
     if cancel.is_cancelled() {
         Err("Worktree operation stopped.".into())
@@ -770,6 +948,138 @@ mod tests {
         )
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn merges_into_checked_out_and_idle_local_branches() {
+        let project = temp_root("task-merge");
+        init_repository(&project).await;
+        git(&project, &["config", "user.name", "Oaklet"])
+            .await
+            .unwrap();
+        git(&project, &["config", "user.email", "oaklet@example.test"])
+            .await
+            .unwrap();
+        git(&project, &["switch", "-c", "release"]).await.unwrap();
+        std::fs::write(project.join("release"), "release change").unwrap();
+        crate::workspace::git::commit_all(&project, "Release change").unwrap();
+        let release = git(&project, &["rev-parse", "HEAD"]).await.unwrap();
+        git(&project, &["switch", "main"]).await.unwrap();
+
+        let (_handle, cancel) = CancelHandle::new();
+        let task = create(
+            &project,
+            WorktreeRequest::default(),
+            "task",
+            &cancel,
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let task_path = Path::new(&task.path);
+        std::fs::write(task_path.join("task"), "task change").unwrap();
+        let task_tip = crate::workspace::git::commit_all(task_path, "Task change")
+            .unwrap()
+            .unwrap();
+
+        let listing_before = git(&project, &["worktree", "list", "--porcelain"])
+            .await
+            .unwrap();
+        let result = merge_task_branch(
+            &project,
+            "task",
+            "release",
+            "test-release",
+            Some("Unsaved editor"),
+        )
+        .await
+        .unwrap();
+        assert!(result.changed);
+        assert!(!result.updated_project);
+        assert_eq!(result.cleanup_warning, None);
+        assert_eq!(
+            git(&project, &["branch", "--show-current"])
+                .await
+                .unwrap()
+                .trim(),
+            "main"
+        );
+        assert!(!project.join("task").exists());
+        assert_eq!(
+            git(&project, &["worktree", "list", "--porcelain"])
+                .await
+                .unwrap(),
+            listing_before
+        );
+        let parents = git(&project, &["show", "-s", "--format=%P", "release"])
+            .await
+            .unwrap();
+        assert_eq!(
+            parents.split_whitespace().collect::<Vec<_>>(),
+            [release.trim(), &task_tip]
+        );
+
+        let result = merge_task_branch(&project, "task", "main", "test-main", None)
+            .await
+            .unwrap();
+        assert!(result.updated_project);
+        assert_eq!(
+            std::fs::read_to_string(project.join("task")).unwrap(),
+            "task change"
+        );
+        let retry = merge_task_branch(&project, "task", "main", "test-main", None)
+            .await
+            .unwrap();
+        assert!(!retry.changed);
+        std::fs::remove_dir_all(project).unwrap();
+    }
+
+    #[tokio::test]
+    async fn blocks_dirty_targets_and_aborts_merge_conflicts() {
+        let project = temp_root("task-merge-conflict");
+        init_repository(&project).await;
+        git(&project, &["config", "user.name", "Oaklet"])
+            .await
+            .unwrap();
+        git(&project, &["config", "user.email", "oaklet@example.test"])
+            .await
+            .unwrap();
+        git(&project, &["switch", "-c", "task"]).await.unwrap();
+        std::fs::write(project.join("tracked"), "task change").unwrap();
+        crate::workspace::git::commit_all(&project, "Task change").unwrap();
+        git(&project, &["switch", "main"]).await.unwrap();
+
+        std::fs::write(project.join("tracked"), "main change").unwrap();
+        let dirty = merge_task_branch(&project, "task", "main", "test-dirty", None).await;
+        assert!(dirty.unwrap_err().contains("Commit or stash"));
+        assert_eq!(
+            std::fs::read_to_string(project.join("tracked")).unwrap(),
+            "main change"
+        );
+        let main = crate::workspace::git::commit_all(&project, "Main change")
+            .unwrap()
+            .unwrap();
+        let conflict = merge_task_branch(&project, "task", "main", "test-conflict", None).await;
+        assert!(
+            conflict
+                .unwrap_err()
+                .contains("aborted because of conflicts in:\ntracked")
+        );
+        assert_eq!(
+            git(&project, &["rev-parse", "HEAD"]).await.unwrap().trim(),
+            main
+        );
+        assert!(
+            crate::workspace::git::status_porcelain(&project)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            std::fs::read_to_string(project.join("tracked")).unwrap(),
+            "main change"
+        );
+        assert!(!project.join(".git/MERGE_HEAD").exists());
+        std::fs::remove_dir_all(project).unwrap();
     }
 
     #[tokio::test]

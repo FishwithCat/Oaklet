@@ -1,7 +1,10 @@
 /* Light theme: palette, semantic colors, and terminal ANSI colors. */
 :root {
   color-scheme: light;
-  --palette-primary: #1a5319;
+  --brand-green: #1a5319;
+  --brand-green-hover: color-mix(in srgb, var(--brand-green) 82%, #000);
+  --on-brand-green: #ffffff;
+  --palette-primary: var(--brand-green);
   --palette-secondary: #508d4e;
   --palette-tertiary: #80af81;
   --palette-soft: #d6efd8;
@@ -22,8 +25,8 @@
   --stop-icon-active: #252525;
   /* The palette primary is already dark enough for text and button labels. */
   --accent: var(--palette-primary);
-  --accent-hover: color-mix(in srgb, var(--palette-primary) 82%, #000);
-  --on-accent: #ffffff;
+  --accent-hover: var(--brand-green-hover);
+  --on-accent: var(--on-brand-green);
   --accent-soft: color-mix(in srgb, var(--palette-primary) 9%, transparent);
   --accent-border: color-mix(in srgb, var(--palette-primary) 30%, transparent);
   --accent-border-strong: color-mix(in srgb, var(--palette-primary) 50%, transparent);

@@ -93,9 +93,11 @@ queue task instead of implementing it in the same chat:
 
 Queue tasks are listed newest first by creation time. Only one task runs at a
 time in each project workspace.
-An existing Plan in the chat is used as the basis for the breakdown. Completed
-tasks stay in the queue with their branch and worktree; Oaklet does not merge,
-push, or open a pull request. Only tasks that have not started can be removed.
+An existing Plan in the chat is used as the basis for the breakdown. When a task
+is done, click **Merge** in its header, choose a local target branch, and
+confirm. The repository's default branch is preselected when available. A
+branch checked out in another worktree is unavailable. The merge is local.
+**Remove** deletes the task, its worktree, and its local branch.
 
 `/push` is only available at the start of a message, outside a worktree chat,
 and after the current reply has finished.

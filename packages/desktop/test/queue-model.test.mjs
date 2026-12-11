@@ -222,6 +222,7 @@ test("taskActions follows the task status", () => {
   assert.deepEqual(taskActions(makeTask({ status: "running" })), ["stop"]);
   assert.deepEqual(taskActions(makeTask({ status: "paused" })), ["continue", "remove"]);
   assert.deepEqual(taskActions(makeTask({ status: "done" })), ["remove"]);
+  assert.deepEqual(taskActions(makeTask({ status: "done", branch: "oaklet-task" })), ["merge", "remove"]);
 });
 
 test("removeTaskMessage names the branch and the remote branches it keeps", () => {

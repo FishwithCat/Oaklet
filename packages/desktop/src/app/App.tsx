@@ -21,6 +21,7 @@ import { useGitChanges } from "../features/source-control/useGitChanges";
 import { Terminal, type TerminalHandle } from "../features/terminal/Terminal";
 import Files, { type FilesHandle } from "../features/files/Files";
 import { Queue } from "../features/queue/Queue";
+import type { TaskMergeResult } from "../features/queue/queue-model";
 import { agentShortcut } from "./shortcuts";
 import { Sidebar, type AppView } from "./Sidebar";
 import { useWorkspaceConfig } from "./useWorkspaceConfig";
@@ -205,6 +206,21 @@ function App() {
       files?.closeDocument();
     }
     return switched;
+  }
+
+  async function mergeQueueTask(taskId: string, target: string): Promise<TaskMergeResult> {
+    const files = workspace ? filesRefs.current.get(workspace) : undefined;
+    const result = await invoke<TaskMergeResult>("task_merge", {
+      taskId,
+      targetBranch: target,
+      projectHasUnsavedFiles: files?.hasUnsaved() ?? false,
+    });
+    if (result.updatedProject) files?.closeDocument();
+    if (result.changed) {
+      setWorkspaceTick((value) => value + 1);
+      setCommitRevision((value) => value + 1);
+    }
+    return result;
   }
 
   function newChat() {
@@ -483,6 +499,7 @@ function App() {
           sessions={session.sessions}
           loadSession={session.loadSession}
           sendToSession={session.sendToSession}
+          onMergeTask={mergeQueueTask}
           onCardApproval={(sessionId, item, choice) =>
             session.respondToApproval(item, choice, sessionId)
           }
