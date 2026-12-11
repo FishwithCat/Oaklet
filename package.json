@@ -12,10 +12,14 @@
     "fetch:node": "node packages/core/scripts/fetch-node-sidecar.mjs",
     "tauri": "pnpm --dir packages/desktop tauri",
     "test:release": "node --test scripts/release/*.test.mjs",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "format:rust": "cargo fmt --manifest-path packages/core/Cargo.toml",
     "prepare": "git config core.hooksPath .githooks && git config commit.template .gitmessage || true"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.2.4",
-    "@commitlint/config-conventional": "^21.2.4"
+    "@commitlint/config-conventional": "^21.2.4",
+    "prettier": "^3.10.2"
   }
 }
