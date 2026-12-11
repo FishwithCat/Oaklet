@@ -1398,8 +1398,9 @@ fn render_card_brief(
     brief.push_str(
         "\nRules:\n\
          - Work only on the current card. Leave later and completed cards untouched.\n\
-         - Call task_step(started) before working. Once verification passes, call task_step(done, summary=...).\n\
+         - Call task_step(started) before working. Once verification passes, call task_step(done, summary=..., commit_subject=...).\n\
          - Use summary to explain what changed, how you verified it, and what the next card needs to know. Keep it within 800 characters.\n\
+         - Use commit_subject to describe the feature or fix delivered by this card in one line. Follow the repository's commit conventions and keep it within 100 characters. Omit the task title, step number, and verification details.\n\
          - Handle and verify every Card steer before completing the card. In steer_results, report how you handled and verified each steer by number. If any cannot be completed, call task_step(failed, note).\n\
          - done automatically stages and commits the current worktree. Do not run git commit yourself.\n\
          - End the turn after done. The next card starts automatically.\n\
@@ -2040,6 +2041,7 @@ mod tests {
             "{brief}"
         );
         assert!(!brief.contains("Outcome: First works"), "{brief}");
+        assert!(brief.contains("commit_subject=..."), "{brief}");
         assert!(brief.contains("Do not run git commit yourself"), "{brief}");
         std::fs::remove_dir_all(root).ok();
     }

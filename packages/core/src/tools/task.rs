@@ -42,6 +42,8 @@ struct Arguments {
     #[serde(default)]
     summary: Option<String>,
     #[serde(default)]
+    commit_subject: Option<String>,
+    #[serde(default)]
     steer_results: Vec<SteerResult>,
 }
 
@@ -53,6 +55,7 @@ struct SteerResult {
 }
 
 const MAX_HANDOFF_CHARS: usize = 800;
+const MAX_COMMIT_SUBJECT_CHARS: usize = 100;
 
 fn required_handoff(value: Option<&str>, field: &str, status: &str) -> Result<String, ToolError> {
     let text = value.unwrap_or("").trim();
@@ -76,11 +79,11 @@ impl Tool for TaskStepTool {
     }
 
     fn description(&self) -> &str {
-        "Record queue-task step progress. Call with started before working on a step. Call with done after its verification passes, with a summary; done stages and commits the task worktree. Call with failed when blocked, with a note."
+        "Record queue-task step progress. Call with started before working on a step. Call with done after its verification passes, with a summary and commit_subject; done stages and commits the task worktree. Call with failed when blocked, with a note."
     }
 
     fn guidance(&self) -> &str {
-        "For a queued task, report every step through task_step in numeric order. Before done, handle and verify every numbered Card steer. Report each outcome and its verification in steer_results. If any request cannot be completed, call failed with a note and stop. done requires a summary of what changed, how it was verified, and what the next card must know. Do not create or confirm plans inside a card; if the plan needs an architecture change, call failed with a note and stop. Never run git commit yourself; done commits the task worktree."
+        "For a queued task, report every step through task_step in numeric order. Before done, handle and verify every numbered Card steer. Report each outcome and its verification in steer_results. If any request cannot be completed, call failed with a note and stop. done requires a summary of what changed, how it was verified, and what the next card must know. Review the final changes and write a commit_subject that names the specific feature, fix, or other change delivered by this card. Follow the repository's commit conventions and validate the message with its configured checks when available. Use Conventional Commits if no repository convention exists. Leave task names, step numbers, and verification details out of the subject. Do not create or confirm plans inside a card; if the plan needs an architecture change, call failed with a note and stop. Never run git commit yourself; done commits the task worktree."
     }
 
     fn access(&self) -> super::ToolAccess {
@@ -111,6 +114,11 @@ impl Tool for TaskStepTool {
                 "summary": {
                     "type": "string",
                     "description": "Required when status is done: 1-5 sentences on what changed, how it was verified, and what the next card must know. At most 800 characters."
+                },
+                "commit_subject": {
+                    "type": "string",
+                    "maxLength": MAX_COMMIT_SUBJECT_CHARS,
+                    "description": "Required when status is done. One line describing the change actually delivered by this card, following the repository's commit conventions, e.g. 'fix(capture): clear the selection when leaving the drawing tool'."
                 },
                 "steer_results": {
                     "type": "array",
@@ -211,6 +219,15 @@ impl Tool for TaskStepTool {
                 StepStatus::Done => {
                     check_order(&task, args.step)?;
                     let summary = required_handoff(args.summary.as_deref(), "summary", "done")?;
+                    let subject = args.commit_subject.as_deref().unwrap_or_default().trim();
+                    if subject.is_empty()
+                        || subject.chars().count() > MAX_COMMIT_SUBJECT_CHARS
+                        || subject.chars().any(char::is_control)
+                    {
+                        return Err(ToolError::Failed(format!(
+                            "task_step(done) requires a non-empty, single-line commit_subject of at most {MAX_COMMIT_SUBJECT_CHARS} characters."
+                        )));
+                    }
                     if let Some(run) = &self.run {
                         let mut reported = HashSet::new();
                         for result in &args.steer_results {
@@ -234,7 +251,12 @@ impl Tool for TaskStepTool {
                     let path = task.worktree_path.clone().ok_or_else(|| {
                         ToolError::Failed("This task has no worktree to commit.".into())
                     })?;
-                    let message = commit_message(&task, args.step);
+                    let message = format!(
+                        "{subject}\n\nTask: {}\nStep: {}/{}",
+                        task.id,
+                        args.step,
+                        task.steps.len()
+                    );
                     let sha = tauri::async_runtime::spawn_blocking(move || {
                         git::commit_all(Path::new(&path), &message)
                     })
@@ -348,30 +370,6 @@ fn next_hint(task: &TaskView, number: u64, commit: Option<&str>) -> String {
     format!("{done} This card is complete. End this turn; the next card starts automatically.")
 }
 
-fn commit_message(task: &TaskView, number: u64) -> String {
-    format!(
-        "oaklet: {} - step {number}/{}: {}\n\nTask: {}",
-        single_line(&task.title),
-        task.steps.len(),
-        task.steps
-            .iter()
-            .find(|step| step.number == number)
-            .map(|step| single_line(&step.title))
-            .unwrap_or_default(),
-        task.id
-    )
-}
-
-/// Keep a title on one line and avoid creating a multi-line commit subject.
-fn single_line(text: &str) -> String {
-    text.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(120)
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -453,17 +451,6 @@ mod tests {
         assert_eq!(
             next_hint(&done, 2, None),
             "All steps are done. End this turn with a short summary."
-        );
-    }
-
-    #[test]
-    fn commit_subject_stays_on_one_line() {
-        let mut task = task();
-        task.title = "Ship\nthe   queue".into();
-        let message = commit_message(&task, 2);
-        assert_eq!(
-            message,
-            "oaklet: Ship the queue - step 2/2: Add the board\n\nTask: t1"
         );
     }
 
@@ -592,6 +579,7 @@ mod tests {
                     "step": 1,
                     "status": "done",
                     "summary": "Added the store and verified it.",
+                    "commit_subject": "feat(queue): persist card progress across restarts",
                 }),
             )
             .await
@@ -617,14 +605,16 @@ mod tests {
             "{} did not contain {sha}",
             done.text
         );
-        let subject = std::process::Command::new("git")
-            .args(["show", "-s", "--format=%s", "HEAD"])
+        let message = std::process::Command::new("git")
+            .args(["show", "-s", "--format=%B", "HEAD"])
             .current_dir(&root)
             .output()
             .unwrap();
         assert_eq!(
-            String::from_utf8_lossy(&subject.stdout).trim(),
-            "oaklet: Ship the queue - step 1/2: Add the store"
+            String::from_utf8_lossy(&message.stdout).trim(),
+            format!(
+                "feat(queue): persist card progress across restarts\n\nTask: {task_id}\nStep: 1/2"
+            )
         );
 
         // A repeated done is idempotent and creates no second commit.
@@ -663,6 +653,7 @@ mod tests {
                     "status": "done",
                     "note": "Read-only check",
                     "summary": "Checked the board without changing files.",
+                    "commit_subject": "test(queue): verify board rendering",
                 }),
             )
             .await
@@ -756,6 +747,7 @@ mod tests {
                 "step": 1,
                 "status": "done",
                 "summary": "Added the store and verified it.",
+                "commit_subject": "feat(queue): persist card progress across restarts",
             }),
         )
         .await
@@ -792,6 +784,7 @@ mod tests {
                     "step": 2,
                     "status": "done",
                     "summary": "Added the board and verified it.",
+                    "commit_subject": "feat(queue): show card progress on the board",
                 }),
             )
             .await
@@ -807,7 +800,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rejects_done_without_a_summary_and_failed_without_a_note() {
+    async fn rejects_invalid_completion_and_failure_details() {
         let root = temp_root("task-step-handoff");
         initialized_repository(&root);
         let store = Store::in_memory().unwrap();
@@ -859,6 +852,29 @@ mod tests {
             );
         }
 
+        let long_subject = "字".repeat(MAX_COMMIT_SUBJECT_CHARS + 1);
+        for subject in [
+            None,
+            Some("  "),
+            Some("two\nlines"),
+            Some(long_subject.as_str()),
+        ] {
+            let error = first
+                .execute(
+                    &ctx,
+                    json!({
+                        "step": 1,
+                        "status": "done",
+                        "summary": "Added the store and verified it.",
+                        "commit_subject": subject,
+                    }),
+                )
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("commit_subject"), "{error}");
+            assert_eq!(head_sha(&root), before);
+        }
+
         first
             .execute(
                 &ctx,
@@ -866,6 +882,7 @@ mod tests {
                     "step": 1,
                     "status": "done",
                     "summary": "Added the store and verified it.",
+                    "commit_subject": "feat(queue): persist card progress across restarts",
                 }),
             )
             .await

@@ -155,7 +155,12 @@ async fn a_card_commits_only_after_its_steers_have_been_presented_and_reported()
         .send_card_steer("card", "test", text, card_message(text))
         .unwrap();
     let seq = item["seq"].as_i64().unwrap();
-    let done = json!({"status": "done", "step": 1, "summary": "Kept and verified the setting."});
+    let done = json!({
+        "status": "done",
+        "step": 1,
+        "summary": "Kept and verified the setting.",
+        "commit_subject": "fix(settings): preserve the existing setting",
+    });
     std::fs::write(checkout.join("change.txt"), "change\n").unwrap();
     let failed = tool.execute(&tool_context, done.clone()).await.unwrap_err();
     assert!(failed.to_string().contains("new steer"));
