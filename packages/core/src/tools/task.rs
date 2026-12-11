@@ -422,6 +422,7 @@ mod tests {
             source_session_title: String::new(),
             current_step: Some(2),
             branch: None,
+            merged_into: Vec::new(),
             worktree_path: None,
             error: None,
             created_at: 0,

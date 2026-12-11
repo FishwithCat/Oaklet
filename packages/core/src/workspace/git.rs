@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Component, Path};
 use std::process::Stdio;
@@ -240,6 +241,45 @@ pub(crate) fn merge_targets(workspace: &Path, source: &str) -> Result<MergeTarge
         branches: available,
         default_branch,
     })
+}
+
+/// Local branches whose tip already contains each source branch.
+///
+/// A fast-forward merge leaves the two tips equal, so containment is the only
+/// reliable signal. Branches checked out in other worktrees are dropped: Oaklet
+/// gives every chat its own branch, and those branches inherit the task's
+/// commits without being merge targets.
+pub(crate) fn merged_branches(
+    workspace: &Path,
+    sources: &[String],
+) -> HashMap<String, Vec<String>> {
+    if sources.is_empty() {
+        return HashMap::new();
+    }
+    let occupied = other_worktree_branches(workspace);
+    sources
+        .iter()
+        .map(|source| {
+            let branches = run_git(
+                workspace,
+                &[
+                    "for-each-ref",
+                    "--contains",
+                    source,
+                    "--format=%(refname:lstrip=2)",
+                    "refs/heads/",
+                ],
+            )
+            .map(|output| {
+                parse_branches(&output)
+                    .into_iter()
+                    .filter(|branch| branch != source && !occupied.contains(branch))
+                    .collect()
+            })
+            .unwrap_or_default();
+            (source.clone(), branches)
+        })
+        .collect()
 }
 
 fn recent_commits(workspace: &Path) -> Result<Vec<GitCommit>, String> {
@@ -801,6 +841,45 @@ mod tests {
         .unwrap();
         let targets = super::merge_targets(&project, "task").unwrap();
         assert_eq!(targets.default_branch.as_deref(), Some("release"));
+        std::fs::remove_dir_all(project).unwrap();
+    }
+
+    #[test]
+    fn merged_branches_report_every_target_and_skip_chat_worktrees() {
+        let project = crate::tools::test_support::temp_root("git-branches-containing");
+        let containing = |source: &str| {
+            super::merged_branches(&project, &[source.to_string()])
+                .remove(source)
+                .unwrap_or_default()
+        };
+        super::run_git(&project, &["init", "-b", "main"]).unwrap();
+        super::run_git(&project, &["config", "user.name", "Oaklet"]).unwrap();
+        super::run_git(&project, &["config", "user.email", "oaklet@example.test"]).unwrap();
+        std::fs::write(project.join("tracked"), "initial").unwrap();
+        super::commit_all(&project, "Initial").unwrap();
+        super::run_git(&project, &["branch", "release"]).unwrap();
+        super::run_git(&project, &["branch", "task"]).unwrap();
+        super::run_git(&project, &["switch", "task"]).unwrap();
+        std::fs::write(project.join("task.txt"), "task\n").unwrap();
+        super::commit_all(&project, "Task work").unwrap();
+        assert!(containing("task").is_empty());
+
+        super::run_git(&project, &["switch", "main"]).unwrap();
+        super::run_git(&project, &["merge", "--ff-only", "task"]).unwrap();
+        assert_eq!(containing("task"), ["main"]);
+
+        super::run_git(&project, &["branch", "chat"]).unwrap();
+        let checkout = project.join("chat checkout");
+        super::run_git(
+            &project,
+            &["worktree", "add", "--", checkout.to_str().unwrap(), "chat"],
+        )
+        .unwrap();
+        assert_eq!(containing("task"), ["main"]);
+
+        super::run_git(&project, &["switch", "release"]).unwrap();
+        super::run_git(&project, &["merge", "--ff-only", "task"]).unwrap();
+        assert_eq!(containing("task"), ["main", "release"]);
         std::fs::remove_dir_all(project).unwrap();
     }
 

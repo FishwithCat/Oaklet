@@ -6,8 +6,9 @@ import {
   currentStepNumber,
   filterTasks,
   followedStepNumber,
-  initialStepNumber,
-  relativeTime,
+    initialStepNumber,
+    mergedLabel,
+    relativeTime,
   removeTaskMessage,
   shortSha,
   stepColumn,
@@ -52,6 +53,7 @@ function makeTask(overrides = {}) {
     sourceSessionTitle: "Queue discussion",
     currentStep: null,
     branch: null,
+    mergedInto: [],
     worktreePath: null,
     error: null,
     createdAt: 1,
@@ -223,6 +225,18 @@ test("taskActions follows the task status", () => {
   assert.deepEqual(taskActions(makeTask({ status: "paused" })), ["continue", "remove"]);
   assert.deepEqual(taskActions(makeTask({ status: "done" })), ["remove"]);
   assert.deepEqual(taskActions(makeTask({ status: "done", branch: "oaklet-task" })), ["merge", "remove"]);
+  assert.deepEqual(
+    taskActions(
+      makeTask({ status: "done", branch: "oaklet-task", mergedInto: ["main"] }),
+    ),
+    ["remove"],
+  );
+});
+
+test("mergedLabel names the target branch and counts the rest", () => {
+  assert.equal(mergedLabel([]), "");
+  assert.equal(mergedLabel(["main"]), "Merged into main");
+  assert.equal(mergedLabel(["main", "release"]), "Merged into main +1");
 });
 
 test("removeTaskMessage names the branch and the remote branches it keeps", () => {

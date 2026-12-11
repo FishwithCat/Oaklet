@@ -41,6 +41,8 @@ export type TaskView = {
   sourceSessionTitle: string;
   currentStep: number | null;
   branch: string | null;
+  /** Local branches whose tip already contains the task branch, from Git. */
+  mergedInto: string[];
   worktreePath: string | null;
   error: string | null;
   createdAt: number;
@@ -155,6 +157,15 @@ export function taskProgress(task: TaskView): { done: number; total: number } {
   };
 }
 
+/** Compact "Merged into main" label for list cards and the task header. */
+export function mergedLabel(mergedInto: readonly string[]): string {
+  if (mergedInto.length === 0) return "";
+  const [first, ...rest] = mergedInto;
+  return rest.length === 0
+    ? `Merged into ${first}`
+    : `Merged into ${first} +${rest.length}`;
+}
+
 export function taskActions(task: TaskView): TaskAction[] {
   switch (task.status) {
     case "ready":
@@ -164,7 +175,9 @@ export function taskActions(task: TaskView): TaskAction[] {
     case "paused":
       return ["continue", "remove"];
     case "done":
-      return task.branch ? ["merge", "remove"] : ["remove"];
+      return task.branch && task.mergedInto.length === 0
+        ? ["merge", "remove"]
+        : ["remove"];
   }
 }
 

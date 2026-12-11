@@ -9,7 +9,8 @@ use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 use crate::SharedState;
 use crate::app::windows::workspace_for_window;
-use crate::store::{TaskStepStatus, TaskStepView, TaskView};
+use crate::store::{TaskStatus, TaskStepStatus, TaskStepView, TaskView};
+use crate::workspace::git;
 
 mod card_input;
 pub(crate) mod execution;
@@ -59,12 +60,32 @@ fn truncate_chars(text: &str, limit: usize) -> String {
 
 /// Every task in the current project workspace.
 #[tauri::command]
-pub fn task_list(
+pub async fn task_list(
     window: WebviewWindow,
     state: State<'_, SharedState>,
 ) -> Result<Vec<TaskView>, String> {
     let workspace = workspace_for_window(&state, window.label())?;
-    state.chat.store().list_tasks(&workspace.to_string_lossy())
+    let store = state.chat.store().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut tasks = store.list_tasks(&workspace.to_string_lossy())?;
+        let sources: Vec<String> = tasks
+            .iter()
+            .filter(|task| task.status == TaskStatus::Done)
+            .filter_map(|task| task.branch.clone())
+            .collect();
+        let merged = git::merged_branches(&workspace, &sources);
+        for task in &mut tasks {
+            if task.status != TaskStatus::Done {
+                continue;
+            }
+            if let Some(branch) = &task.branch {
+                task.merged_into = merged.get(branch).cloned().unwrap_or_default();
+            }
+        }
+        Ok(tasks)
+    })
+    .await
+    .map_err(|error| format!("Could not list tasks: {error}"))?
 }
 
 pub(crate) fn first_unfinished(task: &TaskView) -> Option<&TaskStepView> {

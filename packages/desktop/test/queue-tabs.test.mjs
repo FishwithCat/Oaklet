@@ -68,6 +68,7 @@ test("Queue opens step results and offers to merge a completed task", async (t) 
     sourceSessionTitle: "",
     currentStep: 1,
     branch: null,
+    mergedInto: [],
     worktreePath: null,
     error: null,
     createdAt: 2,
@@ -219,10 +220,18 @@ test("Queue opens step results and offers to merge a completed task", async (t) 
     target.value = "release";
     target.dispatchEvent(new window.Event("change", { bubbles: true }));
   });
-  await act(() => mergeDialog.querySelector("form").dispatchEvent(
-    new window.Event("submit", { bubbles: true, cancelable: true }),
-  ));
+  await act(async () => {
+    mergeDialog.querySelector("form").dispatchEvent(
+      new window.Event("submit", { bubbles: true, cancelable: true }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
   assert.deepEqual(merges, [[task.id, "release"]]);
   assert.equal(container.querySelector("dialog"), null);
-  assert.match(container.querySelector(".queue-head [role='status']").textContent, /Merged oaklet-task into release/);
+  assert.match(container.querySelector(".queue-merged").textContent, /Merged into release/);
+  assert.equal(container.querySelector(".queue-actions [aria-haspopup='dialog']"), null);
+  assert.match(
+    container.querySelector(".queue-task.active .queue-task-state").textContent,
+    /Merged into release/,
+  );
 });

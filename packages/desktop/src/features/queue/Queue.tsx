@@ -17,6 +17,7 @@ import {
   filterTasks,
   followedStepNumber,
   initialStepNumber,
+  mergedLabel,
   relativeTime,
   removeTaskMessage,
   taskActions,
@@ -95,6 +96,7 @@ export function Queue({
     removeTask,
     executeTask,
     stopTask,
+    markMerged,
   } = useQueue({ workspace, active });
   const [filter, setFilter] = useState<TaskFilter>("all");
   const [cardDrafts, setCardDrafts] = useState<Record<string, string>>({});
@@ -260,7 +262,16 @@ export function Queue({
                     ) : (
                       <span className="queue-status-dot" aria-hidden="true" />
                     )}
-                    <span>{taskStatusLabel(task.status)}</span>
+                    <span
+                      className="queue-task-state"
+                      title={
+                        task.mergedInto.length > 1
+                          ? task.mergedInto.join(", ")
+                          : undefined
+                      }
+                    >
+                      {mergedLabel(task.mergedInto) || taskStatusLabel(task.status)}
+                    </span>
                     <span className="queue-task-progress">
                       {progress.done}/{progress.total}
                     </span>
@@ -296,7 +307,11 @@ export function Queue({
               }}
               onOpenSession={onOpenSession}
               onRemove={() => remove(selectedTask)}
-              onMerge={(target) => onMergeTask(selectedTask.id, target)}
+              onMerge={async (target) => {
+                const result = await onMergeTask(selectedTask.id, target);
+                markMerged(selectedTask.id, target);
+                return result;
+              }}
               onMergeByAgent={onMergeByAgent}
               sessions={sessions}
               loadSession={loadSession}
@@ -368,6 +383,7 @@ function TaskDetail({
   const [mergeOpen, setMergeOpen] = useState(false);
   const [mergeNotice, setMergeNotice] = useState<{ text: string; warning: boolean }>();
   const [followCurrent, setFollowCurrent] = useState(true);
+  const mergedInto = task.mergedInto;
   const board = useRef<HTMLDivElement>(null);
   const openedFrom = useRef<number | null>(null);
   const current = currentStepNumber(task);
@@ -498,6 +514,15 @@ function TaskDetail({
                 Merge
               </button>
             )}
+            {mergedInto.length > 0 && (
+              <span
+                className="queue-merged"
+                title={`The task branch is already contained in ${mergedInto.join(", ")}.`}
+              >
+                <GitMergeRegular size={13} aria-hidden="true" />
+                {mergedLabel(mergedInto)}
+              </span>
+            )}
             {actions.includes("remove") && (
               <button
                 type="button"
@@ -535,13 +560,9 @@ function TaskDetail({
           onMergeByAgent={onMergeByAgent}
           onMerge={async (target) => {
             const result = await onMerge(target);
-            const text = result.changed
-              ? `Merged ${task.branch} into ${target}.`
-              : `${target} already contains ${task.branch}.`;
-            setMergeNotice({
-              text: result.cleanupWarning ? `${text} ${result.cleanupWarning}` : text,
-              warning: Boolean(result.cleanupWarning),
-            });
+            if (result.cleanupWarning) {
+              setMergeNotice({ text: result.cleanupWarning, warning: true });
+            }
             setMergeOpen(false);
           }}
         />

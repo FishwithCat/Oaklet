@@ -154,6 +154,20 @@ export function useQueue({
     }
   }
 
+  /**
+   * Show a merge the dialog just made before the next Git-backed list refresh.
+   * The task list replaces this with the branches Git actually reports.
+   */
+  function markMerged(taskId: string, target: string) {
+    setTasks((current) =>
+      current.map((task) =>
+        task.id === taskId && !task.mergedInto.includes(target)
+          ? { ...task, mergedInto: [...task.mergedInto, target] }
+          : task,
+      ),
+    );
+  }
+
   return {
     tasks,
     selectedId,
@@ -167,5 +181,6 @@ export function useQueue({
     removeTask,
     executeTask,
     stopTask,
+    markMerged,
   };
 }

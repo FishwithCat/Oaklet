@@ -106,6 +106,11 @@ pub struct TaskView {
     pub source_session_title: String,
     pub current_step: Option<u64>,
     pub branch: Option<String>,
+    /// Local branches whose tip already contains this task's branch.
+    ///
+    /// Filled by the task list from Git; a merge can happen in a chat or
+    /// outside Oaklet, so this is never trusted from the stored row.
+    pub merged_into: Vec<String>,
     pub worktree_path: Option<String>,
     pub error: Option<String>,
     pub created_at: i64,
@@ -846,6 +851,7 @@ impl Store {
             source_session_title: task.source_session_title,
             current_step: None,
             branch: task.branch,
+            merged_into: Vec::new(),
             worktree_path: task.worktree_path,
             error: task.error,
             created_at: task.created_at,

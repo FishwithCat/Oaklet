@@ -67,6 +67,7 @@ test("Project preserves state across views and Queue hands failed merges to a ne
     title: "Merge task",
     status: "done",
     branch: "oaklet-task",
+    mergedInto: [],
     steps: [],
     createdAt: 1,
     updatedAt: 1,
