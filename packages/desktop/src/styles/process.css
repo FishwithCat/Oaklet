@@ -423,6 +423,11 @@
   color: var(--red);
 }
 
+.notice > .spin {
+  margin-inline-end: 5px;
+  vertical-align: middle;
+}
+
 .notice-cancel {
   display: inline-grid;
   place-items: center;

@@ -1,5 +1,10 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { CloseRegular, FileRegular, PencilRegular } from "@mingcute/react/core-regular";
+import {
+  CloseRegular,
+  FileRegular,
+  LoadingRegular,
+  PencilRegular,
+} from "@mingcute/react/core-regular";
 import { ImageLightbox } from "../../shared/ImageLightbox";
 import { MarkdownText } from "../../shared/Markdown";
 import { errorText } from "../../shared/error-text";
@@ -362,6 +367,7 @@ export function ChatThread({
       })}
       {pushing && (
         <div className="notice" role="status">
+          <LoadingRegular size={12} className="spin" aria-hidden="true" />
           Pushing to Queue…
           <button
             type="button"
