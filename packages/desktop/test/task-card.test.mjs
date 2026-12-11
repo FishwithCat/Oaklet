@@ -20,7 +20,7 @@ after(async () => {
   await vite.close();
   await window.close();
 });
-const { TaskCard } = await vite.ssrLoadModule(
+const { TaskCardDetail } = await vite.ssrLoadModule(
   "/src/features/queue/TaskCard.tsx",
 );
 
@@ -54,10 +54,9 @@ async function renderCard(t) {
       createElement(
         StrictMode,
         null,
-        createElement(TaskCard, {
+        createElement(TaskCardDetail, {
           task: { id: "task-1", status: "done", steps: [step] },
           step,
-          draft: "",
         }),
       ),
     ),

@@ -30,12 +30,20 @@ import {
   type TaskView,
 } from "./queue-model";
 import { StepBoard } from "./StepBoard";
-import { TaskCard } from "./TaskCard";
+import { TaskCardChat, TaskCardDetail } from "./TaskCard";
 import { useQueue } from "./useQueue";
 import type { ApprovalChoice, ToolItem } from "../chat/process-model";
 import type { SendMode, SessionView } from "../chat/session-model";
 
 const PRIORITIES: TaskPriority[] = ["low", "normal", "high", "urgent"];
+
+const TASK_TABS = [
+  { id: "tasks", label: "Tasks" },
+  { id: "chat", label: "Chat" },
+  { id: "detail", label: "Detail" },
+] as const;
+
+type TaskTab = (typeof TASK_TABS)[number]["id"];
 
 export function Queue({
   active,
@@ -354,6 +362,7 @@ function TaskDetail({
   const [selectedStep, setSelectedStep] = useState<number | null>(() =>
     initialStepNumber(task),
   );
+  const [tab, setTab] = useState<TaskTab>("tasks");
   const followCurrent = useRef(true);
   const current = currentStepNumber(task);
 
@@ -368,6 +377,20 @@ function TaskDetail({
   function selectStep(number: number) {
     followCurrent.current = number === current;
     setSelectedStep(number);
+  }
+
+  function openCard(number: number) {
+    selectStep(number);
+    setTab("chat");
+  }
+
+  function selectTab(next: TaskTab) {
+    const hasCard = task.steps.some((step) => step.number === selectedStep);
+    if (next !== "tasks" && !hasCard) {
+      const first = task.steps[0];
+      if (first) selectStep(first.number);
+    }
+    setTab(next);
   }
 
   const actions = taskActions(task);
@@ -483,29 +506,47 @@ function TaskDetail({
         )}
       </header>
 
-      <details className="queue-details">
-        <summary>Details</summary>
-        <div className="queue-details-body">
-          <section className="queue-section">
-            <h3>Objective</h3>
-            <p>{task.objective || "No objective recorded."}</p>
-          </section>
-          <section className="queue-section">
-            <h3>Changes</h3>
-            <p>{task.changes || "No implementation notes."}</p>
-          </section>
-        </div>
-      </details>
+      <div className="queue-tabs" role="tablist" aria-label="Task view">
+        {TASK_TABS.map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            role="tab"
+            id={`queue-tab-${option.id}`}
+            className={`queue-tab${tab === option.id ? " active" : ""}`}
+            aria-selected={tab === option.id}
+            aria-controls={`queue-panel-${option.id}`}
+            onClick={() => selectTab(option.id)}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
 
-      <div className="queue-detail-main" data-card={selectedCard ? "true" : undefined}>
+      <div
+        className="queue-tab-panel"
+        id="queue-panel-tasks"
+        role="tabpanel"
+        aria-labelledby="queue-tab-tasks"
+        hidden={tab !== "tasks"}
+      >
         <StepBoard
           task={task}
           selected={selectedCard?.number ?? null}
-          onSelect={selectStep}
+          onSelect={openCard}
         />
-        {selectedCard && (
-          <TaskCard
-            key={`${task.id}:${selectedCard.number}`}
+      </div>
+
+      <div
+        className="queue-tab-panel"
+        id="queue-panel-chat"
+        role="tabpanel"
+        aria-labelledby="queue-tab-chat"
+        hidden={tab !== "chat"}
+      >
+        {selectedCard ? (
+          <TaskCardChat
+            key={`${task.id}:${selectedCard.number}:chat`}
             task={task}
             step={selectedCard}
             session={
@@ -513,13 +554,54 @@ function TaskDetail({
                 ? sessions[selectedCard.sessionId]
                 : undefined
             }
+            active={tab === "chat"}
             loadSession={loadSession}
             sendToSession={sendToSession}
             onApproval={onCardApproval}
             draft={drafts[selectedCard.sessionId ?? ""] ?? ""}
             onDraftChange={onDraftChange}
           />
+        ) : (
+          <p className="queue-tab-empty">
+            {task.steps.length === 0
+              ? "This task has no cards yet."
+              : "Select a card in Tasks to view its chat."}
+          </p>
         )}
+      </div>
+
+      <div
+        className="queue-tab-panel"
+        id="queue-panel-detail"
+        role="tabpanel"
+        aria-labelledby="queue-tab-detail"
+        hidden={tab !== "detail"}
+      >
+        <div className="queue-detail-pane">
+          <div className="queue-detail-sections">
+            <section className="queue-section">
+              <h3>Objective</h3>
+              <p>{task.objective || "No objective recorded."}</p>
+            </section>
+            <section className="queue-section">
+              <h3>Changes</h3>
+              <p>{task.changes || "No implementation notes."}</p>
+            </section>
+          </div>
+          {selectedCard ? (
+            <TaskCardDetail
+              key={`${task.id}:${selectedCard.number}:detail`}
+              task={task}
+              step={selectedCard}
+            />
+          ) : (
+            <p className="queue-tab-empty">
+              {task.steps.length === 0
+                ? "This task has no cards yet."
+                : "Select a card in Tasks to view its details."}
+            </p>
+          )}
+        </div>
       </div>
     </div>
   );

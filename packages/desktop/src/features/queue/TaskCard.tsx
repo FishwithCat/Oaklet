@@ -16,38 +16,56 @@ import { TaskCardComposer } from "./TaskCardComposer";
 
 type CardDiff = { patch: string; truncated: boolean };
 
-export function TaskCard({
+type CardChatProps = {
+  task: TaskView;
+  step: TaskStepView;
+  session: SessionView | undefined;
+  active: boolean;
+  loadSession: (id: string) => Promise<boolean>;
+  sendToSession: (
+    id: string,
+    text: string,
+    mode?: SendMode,
+  ) => Promise<boolean>;
+  onApproval: (
+    sessionId: string,
+    item: ToolItem,
+    choice: ApprovalChoice,
+  ) => void;
+  draft: string;
+  onDraftChange: (sessionId: string, text: string, sent?: string) => void;
+};
+
+/** The selected card's transcript, pending inputs and steer composer. */
+export function TaskCardChat({
   task,
   step,
   session,
+  active,
   loadSession,
   sendToSession,
   onApproval,
   draft,
   onDraftChange,
-}: {
-  task: TaskView;
-  step: TaskStepView;
-  session: SessionView | undefined;
-  loadSession: (id: string) => Promise<boolean>;
-  sendToSession: (id: string, text: string, mode?: SendMode) => Promise<boolean>;
-  onApproval: (sessionId: string, item: ToolItem, choice: ApprovalChoice) => void;
-  draft: string;
-  onDraftChange: (sessionId: string, text: string, sent?: string) => void;
-}) {
-  const [loadState, setLoadState] = useState<"idle" | "loading" | "failed">("idle");
+}: CardChatProps) {
+  const [loadState, setLoadState] = useState<"idle" | "loading" | "failed">(
+    "idle",
+  );
   const threadRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
   const current = step.number === currentStepNumber(task);
   const column = stepColumn(step, current);
-  const live = task.status === "running" && step.status === "running" && current;
+  const live =
+    task.status === "running" && step.status === "running" && current;
   const sessionId = step.sessionId;
-  const sha = step.commitSha;
 
+  // The panel stays mounted while another tab is open, so only follow new
+  // messages once it is visible and the user has not scrolled up.
   useLayoutEffect(() => {
     const thread = threadRef.current;
-    if (thread && stickToBottom.current) thread.scrollTop = thread.scrollHeight;
-  }, [session?.items, session?.pending.length]);
+    if (thread && active && stickToBottom.current)
+      thread.scrollTop = thread.scrollHeight;
+  }, [active, session?.items, session?.pending.length]);
 
   useEffect(() => {
     if (!sessionId || session) {
@@ -67,13 +85,132 @@ export function TaskCard({
 
   return (
     <section
-      className="queue-card"
-      id="queue-card-view"
-      aria-label={`Card ${step.number}: ${step.title}`}
+      className="queue-card-chat"
+      aria-label={`Card ${step.number} chat`}
     >
       <header className="queue-card-head">
         <div className="queue-card-heading">
-          <span className="queue-card-number">{String(step.number).padStart(2, "0")}</span>
+          <span className="queue-card-number">
+            {String(step.number).padStart(2, "0")}
+          </span>
+          <h3>{step.title}</h3>
+          <span className="queue-step-state" data-status={column}>
+            {stepStatusLabel(step, current)}
+          </span>
+          {step.attempt > 0 && (
+            <span className="queue-card-attempt">Attempt {step.attempt}</span>
+          )}
+        </div>
+      </header>
+
+      <div
+        className="queue-card-thread"
+        ref={threadRef}
+        onScroll={(event) => {
+          const thread = event.currentTarget;
+          stickToBottom.current =
+            thread.scrollHeight - thread.scrollTop - thread.clientHeight < 40;
+        }}
+      >
+        {session && sessionId ? (
+          <ChatThread
+            key={sessionId}
+            sessionId={sessionId}
+            items={session.items}
+            running={session.running}
+            compacting={session.compacting}
+            pushing={false}
+            activeRunId={session.activeRunId}
+            readOnly
+            onEditMessage={async () => {
+              throw new Error("Card records are read-only.");
+            }}
+            onApproval={(item, choice) => onApproval(sessionId, item, choice)}
+            onConfirmPlan={async () => false}
+            onRevisePlan={() => {}}
+            onCheckPlanBaseline={async () => {
+              throw new Error("Plans are not available in a card session.");
+            }}
+            onLoadPlanCompare={async () => {
+              throw new Error("Plans are not available in a card session.");
+            }}
+            onCancelPush={() => {}}
+            onOpenFile={() => {}}
+          />
+        ) : sessionId && loadState === "failed" ? (
+          <div className="queue-card-empty">
+            <p>Could not load this card's transcript.</p>
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => setLoadState("idle")}
+            >
+              Try again
+            </button>
+          </div>
+        ) : sessionId ? (
+          <p className="queue-card-empty">Loading card transcript…</p>
+        ) : (
+          <p className="queue-card-empty">
+            {step.status === "pending"
+              ? "This card has not run yet."
+              : "No transcript was recorded for this card."}
+          </p>
+        )}
+      </div>
+
+      {session && session.pending.length > 0 && (
+        <div className="queue-card-pending" aria-live="polite">
+          {session.pending.map((input) => (
+            <p key={input.id}>
+              <span className="queue-card-label">
+                {input.mode === "steer" ? "Steering" : "Queued"}
+              </span>
+              {input.text}
+            </p>
+          ))}
+        </div>
+      )}
+
+      {live && sessionId ? (
+        <TaskCardComposer
+          sessionId={sessionId}
+          text={draft}
+          onChange={(text, sent) => onDraftChange(sessionId, text, sent)}
+          onSend={(id, text) => sendToSession(id, text, "steer")}
+        />
+      ) : draft.trim() ? (
+        <div className="queue-card-pending">
+          <span className="queue-card-label">Unsent draft</span>
+          <p>{draft}</p>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/** The selected card's outcome, commit metadata and diff. */
+export function TaskCardDetail({
+  task,
+  step,
+}: {
+  task: TaskView;
+  step: TaskStepView;
+}) {
+  const current = step.number === currentStepNumber(task);
+  const column = stepColumn(step, current);
+  const sha = step.commitSha;
+
+  return (
+    <section
+      className="queue-card-detail"
+      aria-label={`Card ${step.number} details`}
+    >
+      <header className="queue-card-head">
+        <div className="queue-card-heading">
+          <span className="queue-card-number">
+            {String(step.number).padStart(2, "0")}
+          </span>
           <h3>{step.title}</h3>
           <span className="queue-step-state" data-status={column}>
             {stepStatusLabel(step, current)}
@@ -124,7 +261,9 @@ export function TaskCard({
           </div>
         )}
         {step.note && (
-          <p className={`queue-card-note${step.status === "failed" ? " error" : ""}`}>
+          <p
+            className={`queue-card-note${step.status === "failed" ? " error" : ""}`}
+          >
             {step.note}
           </p>
         )}
@@ -138,85 +277,6 @@ export function TaskCard({
             This card completed without file changes.
           </p>
         )
-      )}
-
-      <div
-        className="queue-card-thread"
-        ref={threadRef}
-        onScroll={(event) => {
-          const thread = event.currentTarget;
-          stickToBottom.current =
-            thread.scrollHeight - thread.scrollTop - thread.clientHeight < 40;
-        }}
-      >
-        {session && sessionId ? (
-          <ChatThread
-            key={sessionId}
-            sessionId={sessionId}
-            items={session.items}
-            running={session.running}
-            compacting={session.compacting}
-            pushing={false}
-            activeRunId={session.activeRunId}
-            readOnly
-            onEditMessage={async () => {
-              throw new Error("Card records are read-only.");
-            }}
-            onApproval={(item, choice) => onApproval(sessionId, item, choice)}
-            onConfirmPlan={async () => false}
-            onRevisePlan={() => {}}
-            onCheckPlanBaseline={async () => {
-              throw new Error("Plans are not available in a card session.");
-            }}
-            onLoadPlanCompare={async () => {
-              throw new Error("Plans are not available in a card session.");
-            }}
-            onCancelPush={() => {}}
-            onOpenFile={() => {}}
-          />
-        ) : sessionId && loadState === "failed" ? (
-          <div className="queue-card-empty">
-            <p>Could not load this card's transcript.</p>
-            <button type="button" className="ghost" onClick={() => setLoadState("idle")}>
-              Try again
-            </button>
-          </div>
-        ) : sessionId ? (
-          <p className="queue-card-empty">Loading card transcript…</p>
-        ) : (
-          <p className="queue-card-empty">
-            {step.status === "pending"
-              ? "This card has not run yet."
-              : "No transcript was recorded for this card."}
-          </p>
-        )}
-      </div>
-
-      {session && session.pending.length > 0 && (
-        <div className="queue-card-pending" aria-live="polite">
-          {session.pending.map((input) => (
-            <p key={input.id}>
-              <span className="queue-card-label">
-                {input.mode === "steer" ? "Steering" : "Queued"}
-              </span>
-              {input.text}
-            </p>
-          ))}
-        </div>
-      )}
-
-      {live && sessionId ? (
-        <TaskCardComposer
-          sessionId={sessionId}
-          text={draft}
-          onChange={(text, sent) => onDraftChange(sessionId, text, sent)}
-          onSend={(id, text) => sendToSession(id, text, "steer")}
-        />
-      ) : draft.trim() && (
-        <div className="queue-card-pending">
-          <span className="queue-card-label">Unsent draft</span>
-          <p>{draft}</p>
-        </div>
       )}
     </section>
   );
