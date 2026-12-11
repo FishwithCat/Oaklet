@@ -61,25 +61,26 @@ const MAX_TRANSCRIPT_CHARS: usize = 48_000;
 const TRUNCATED_HEADER: &str = "[Earlier conversation truncated]\n\n";
 
 const PLANNER_SYSTEM: &str = "\
-你是 Oaklet 的任务规划器。用户刚结束一段讨论，并把它推送到任务队列。
-把讨论变成 coding agent 可以逐步执行的任务。只返回一个 JSON 对象，不要 Markdown 代码块，不要解释。
+You are Oaklet's task planner. The user has queued a discussion for execution.
+Turn the discussion into a task a coding agent can execute one step at a time.
+Return exactly one JSON object with no Markdown fences or explanation.
 
-字段：
-objective（字符串）, changes（字符串）,
-steps（数组）[{title（字符串）, outcome（字符串）, files（字符串数组）, components（字符串数组）, dependsOn（数字数组）, verification（字符串）}],
-risks（字符串数组）, questions（字符串数组）
+Fields:
+objective (string), changes (string),
+steps (array of objects with title, outcome, and verification strings, files and components arrays of strings, and a dependsOn array of numbers),
+risks (array of strings), questions (array of strings)
 
-规则：
-- 1–20 步，按执行顺序排列。
-- 每一步必须可独立验证，粒度适合一次聚焦修改。
-- dependsOn 使用从 0 开始的步骤编号（第一个步骤是 0），只能引用更早的步骤；没有依赖时用 []。
-- files 使用 workspace 相对路径。
-- 只包含讨论已经要求的工作；不要添加重构、优化或推测性功能。
-- 如果讨论中已有计划，保持其顺序和范围。
-- 尚未决定的事项放进 questions，不要替用户猜。
-- objective、changes、每一步的 title / outcome / verification 不能为空。
-- steps、files、components、dependsOn、risks、questions 必须是数组；即使只有一项也用数组。
-- objective、changes、title、outcome、verification 都是单个字符串；有多条内容时用换行合并。";
+Rules:
+- Provide 1 to 20 steps in execution order.
+- Make each step small enough for one focused change and independently verifiable.
+- Use zero-based step indices in dependsOn. Reference only earlier steps and use [] when there are no dependencies.
+- Use workspace-relative paths in files.
+- Keep the scope to the work requested in the discussion. Exclude additional refactors, optimizations, and speculative features.
+- Preserve the order and scope of any existing plan in the discussion.
+- Put unresolved decisions in questions for the user.
+- Provide non-empty objective and changes strings and non-empty title, outcome, and verification strings for each step.
+- Keep steps, files, components, dependsOn, risks, and questions as arrays, even for a single item.
+- Keep objective, changes, title, outcome, and verification as single strings. Join multiple points with newlines.";
 
 struct DecomposeInput {
     note: String,
@@ -319,20 +320,20 @@ fn depends_on(step: &PlanStep) -> String {
 fn decompose_prompt(input: &DecomposeInput) -> String {
     let mut prompt = String::new();
     if !input.note.is_empty() {
-        prompt.push_str("# 推送备注\n");
+        prompt.push_str("# Queue note\n");
         prompt.push_str(&input.note);
         prompt.push_str("\n\n");
     }
     if let Some(plan) = &input.plan {
         let planned = render_plan(plan);
         if !planned.trim().is_empty() {
-            prompt.push_str("# 最近计划\n");
+            prompt.push_str("# Latest plan\n");
             prompt.push_str(&planned);
             prompt.push('\n');
         }
     }
     if !input.documents.is_empty() {
-        prompt.push_str("# 计划文档\n");
+        prompt.push_str("# Plan documents\n");
         for (path, text) in &input.documents {
             prompt.push_str("## ");
             prompt.push_str(path);
@@ -341,7 +342,7 @@ fn decompose_prompt(input: &DecomposeInput) -> String {
             prompt.push_str("\n\n");
         }
     }
-    prompt.push_str("# 会话\n");
+    prompt.push_str("# Conversation\n");
     prompt.push_str(&input.transcript);
     prompt
 }
@@ -1304,12 +1305,12 @@ fn render_card_brief(
     summary_limit: usize,
 ) -> String {
     let mut brief = String::new();
-    brief.push_str("你正在执行一个队列任务中的一张卡。只做当前卡，不要提前做后面的卡，也不要重做已完成的卡。\n\n");
+    brief.push_str("You are executing one card in a queued task. Work only on the current card and leave later and completed cards untouched.\n\n");
     brief.push_str(&format!(
-        "任务：{}\n目标：{}\n改动：{}\n\n",
+        "Task: {}\nObjective: {}\nChanges: {}\n\n",
         task.title, task.objective, task.changes
     ));
-    brief.push_str(&format!("计划（共 {} 张卡）：\n", task.steps.len()));
+    brief.push_str(&format!("Plan ({} cards):\n", task.steps.len()));
     for step in &task.steps {
         let marker = if step.number == current.number {
             " [current]"
@@ -1336,7 +1337,7 @@ fn render_card_brief(
         }
     }
     brief.push_str(&format!(
-        "\n当前卡 {:02}：{}\n  Outcome: {}\n",
+        "\nCurrent card {:02}: {}\n  Outcome: {}\n",
         current.number, current.title, current.outcome
     ));
     if !current.files.is_empty() {
@@ -1359,52 +1360,52 @@ fn render_card_brief(
         brief.push_str(&format!("  Previous note: {note}\n"));
     }
     if resume {
-        brief.push_str("  这是同一张卡的后续尝试；先检查已有改动，不要重做已完成的卡。\n");
+        brief.push_str("  This is a retry of the same card. Inspect existing changes first and leave completed cards untouched.\n");
     }
 
-    brief.push_str("\nWorktree：");
+    brief.push_str("\nWorktree: ");
     match task.branch.as_deref().or(worktree.branch.as_deref()) {
-        Some(branch) => brief.push_str(&format!("分支 {branch}")),
-        None => brief.push_str("分支未知"),
+        Some(branch) => brief.push_str(&format!("branch {branch}")),
+        None => brief.push_str("unknown branch"),
     }
     if let Some(base) = worktree.base_commit.as_deref() {
-        brief.push_str(&format!("，基点 {}", short_sha(base)));
+        brief.push_str(&format!(", base {}", short_sha(base)));
     }
     brief.push('\n');
 
     let path = Path::new(&worktree.path);
     match crate::workspace::git::log_oneline(path, worktree.base_commit.as_deref(), 20) {
         Ok(commits) if !commits.is_empty() => {
-            brief.push_str("最近提交：\n");
+            brief.push_str("Recent commits:\n");
             for commit in commits {
                 brief.push_str(&format!("  {commit}\n"));
             }
         }
         Ok(_) => {}
-        Err(error) => brief.push_str(&format!("最近提交：无法读取（{error}）\n")),
+        Err(error) => brief.push_str(&format!("Recent commits: unavailable ({error})\n")),
     }
     match crate::workspace::git::status_porcelain(path) {
-        Ok(status) if status.is_empty() => brief.push_str("工作区状态：clean\n"),
+        Ok(status) if status.is_empty() => brief.push_str("Worktree status: clean\n"),
         Ok(status) => {
-            brief.push_str("工作区状态：\n");
+            brief.push_str("Worktree status:\n");
             for line in status.lines().take(30) {
                 brief.push_str(&format!("  {line}\n"));
             }
         }
-        Err(error) => brief.push_str(&format!("工作区状态：无法读取（{error}）\n")),
+        Err(error) => brief.push_str(&format!("Worktree status: unavailable ({error})\n")),
     }
 
     brief.push_str(
-        "\n规则：\n\
-         - 只做当前卡；不要开始后面的卡，也不要改已完成的卡。\n\
-         - 开始前调用 task_step(started)；验证通过后调用 task_step(done, summary=...)。\n\
-         - summary 必须写：改了什么、怎么验证的、下一张卡需要注意什么；上限 800 字符。\n\
-         - 完成前处理并验证每条 Card steer；在 steer_results 中按编号记录每条的处理和验证结果。任何一条无法完成时，调用 task_step(failed, note)。\n\
-         - done 会自动 add/commit 当前 worktree；不要自行执行 git commit。\n\
-         - done 后立即结束本轮，不要继续工作；下一张卡会自动开始。\n\
-         - 如果这是最后一张卡，done 后用一段话总结整个任务。\n\
-         - 不要创建或切换 worktree，所有改动都在当前 worktree 中完成。\n\
-         - 如果需要架构变更或计划本身有问题，调用 task_step(failed, note) 并停下来说明。\n",
+        "\nRules:\n\
+         - Work only on the current card. Leave later and completed cards untouched.\n\
+         - Call task_step(started) before working. Once verification passes, call task_step(done, summary=...).\n\
+         - Use summary to explain what changed, how you verified it, and what the next card needs to know. Keep it within 800 characters.\n\
+         - Handle and verify every Card steer before completing the card. In steer_results, report how you handled and verified each steer by number. If any cannot be completed, call task_step(failed, note).\n\
+         - done automatically stages and commits the current worktree. Do not run git commit yourself.\n\
+         - End the turn after done. The next card starts automatically.\n\
+         - If this is the final card, summarize the whole task in one paragraph after done.\n\
+         - Make all changes in the current worktree. Do not create or switch worktrees.\n\
+         - If the card requires an architecture change or the plan has a problem, call task_step(failed, note), stop, and explain the blocker.\n",
     );
     brief
 }
@@ -1671,10 +1672,10 @@ mod tests {
             documents: vec![("docs/queue.md".into(), "Document body".into())],
         };
         let prompt = decompose_prompt(&input);
-        let note = prompt.find("# 推送备注").unwrap();
-        let plan = prompt.find("# 最近计划").unwrap();
-        let documents = prompt.find("# 计划文档").unwrap();
-        let chat = prompt.find("# 会话").unwrap();
+        let note = prompt.find("# Queue note").unwrap();
+        let plan = prompt.find("# Latest plan").unwrap();
+        let documents = prompt.find("# Plan documents").unwrap();
+        let chat = prompt.find("# Conversation").unwrap();
         assert!(note < plan && plan < documents && documents < chat);
         assert!(prompt.contains("focus on the board"));
         assert!(prompt.contains("Keep the order"));
@@ -1753,6 +1754,13 @@ mod tests {
         assert_eq!(body["stream"], false);
         assert_eq!(body["max_tokens"], MAX_OUTPUT_TOKENS);
         assert!(body.get("tools").is_none());
+        assert_eq!(body["messages"][0]["role"], "system");
+        assert!(
+            body["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with("You are Oaklet's task planner.")
+        );
         assert!(
             body["messages"][1]["content"]
                 .as_str()
@@ -1795,7 +1803,7 @@ mod tests {
             body["messages"][1]["content"]
                 .as_str()
                 .unwrap()
-                .contains("# 会话")
+                .contains("# Conversation")
         );
         handle.join().unwrap();
 
@@ -1858,7 +1866,7 @@ mod tests {
         let request = seen.lock().unwrap().clone();
         let body: Value = serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap();
         let prompt = body["messages"][1]["content"].as_str().unwrap();
-        assert!(prompt.contains("# 最近计划"), "{prompt}");
+        assert!(prompt.contains("# Latest plan"), "{prompt}");
         assert!(prompt.contains("1. Preserve the plan order"), "{prompt}");
         assert!(prompt.contains("Ship the queue"), "{prompt}");
         handle.join().unwrap();
@@ -2032,7 +2040,7 @@ mod tests {
             "{brief}"
         );
         assert!(!brief.contains("Outcome: First works"), "{brief}");
-        assert!(brief.contains("不要自行执行 git commit"), "{brief}");
+        assert!(brief.contains("Do not run git commit yourself"), "{brief}");
         std::fs::remove_dir_all(root).ok();
     }
 
