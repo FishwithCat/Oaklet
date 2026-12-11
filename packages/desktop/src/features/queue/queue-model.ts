@@ -166,10 +166,21 @@ export function taskActions(task: TaskView): TaskAction[] {
     case "running":
       return ["stop"];
     case "paused":
-      return ["continue"];
+      return ["continue", "remove"];
     case "done":
-      return [];
+      return ["remove"];
   }
+}
+
+/** Confirm text for deleting a task and everything it owns. */
+export function removeTaskMessage(task: TaskView): string {
+  if (task.status === "ready") {
+    return `Remove "${task.title}" from the queue? Its plan and steps will be deleted.`;
+  }
+  const branch = task.branch
+    ? `, and local branch "${task.branch}"`
+    : "";
+  return `Remove "${task.title}"? This deletes its card sessions, task worktree${branch}. Pushed remote branches are kept.`;
 }
 
 export function sortTasks(tasks: TaskView[], sort: TaskSort): TaskView[] {

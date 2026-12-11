@@ -17,6 +17,7 @@ import {
   initialStepNumber,
   priorityLabel,
   relativeTime,
+  removeTaskMessage,
   sortTasks,
   taskActions,
   taskCounts,
@@ -99,7 +100,7 @@ export function Queue({
     const index = visible.findIndex((entry) => entry.id === task.id);
     const next = visible[index + 1] ?? visible[index - 1];
     const confirmed = await confirm(
-      `Remove "${task.title}" from the queue? Its plan and steps will be deleted.`,
+      removeTaskMessage(task),
       {
         title: "Remove task",
         kind: "warning",
@@ -107,7 +108,19 @@ export function Queue({
         cancelLabel: "Cancel",
       },
     ).catch(() => false);
-    if (confirmed) await removeTask(task.id, next?.id ?? null);
+    if (!confirmed) return;
+    const result = await removeTask(task.id, next?.id ?? null);
+    if (result !== "dirty") return;
+    const forced = await confirm(
+      `The worktree for "${task.title}" has uncommitted changes. Remove it anyway? Those changes${task.branch ? ` and local branch "${task.branch}"` : ""} will be lost.`,
+      {
+        title: "Discard worktree changes",
+        kind: "warning",
+        okLabel: "Remove anyway",
+        cancelLabel: "Cancel",
+      },
+    ).catch(() => false);
+    if (forced) await removeTask(task.id, next?.id ?? null, true);
   }
 
   async function execute(task: TaskView) {
@@ -444,6 +457,7 @@ function TaskDetail({
               type="button"
               className="ghost queue-remove"
               onClick={onRemove}
+              disabled={busyAction !== null}
             >
               <Delete2Regular size={13} aria-hidden="true" />
               Remove

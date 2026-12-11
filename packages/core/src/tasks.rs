@@ -723,21 +723,68 @@ pub fn task_set_priority(
     Ok(task)
 }
 
-/// Remove a queue entry that has not started; paused and done work is kept.
+/// Remove an idle task together with its worktree, local branch, and cards.
 #[tauri::command]
-pub fn task_remove(
+pub async fn task_remove(
     app: AppHandle,
     window: WebviewWindow,
     state: State<'_, SharedState>,
     task_id: String,
+    force: bool,
 ) -> Result<(), String> {
-    let workspace = workspace_for_window(&state, window.label())?;
-    state
-        .chat
-        .store()
-        .remove_task(&workspace.to_string_lossy(), &task_id)?;
+    let workspace = workspace_for_window(&state, window.label())?
+        .to_string_lossy()
+        .into_owned();
+    remove_task_data(state.inner(), &workspace, &task_id, force).await?;
     emit_changed(&app, window.label(), &task_id);
     Ok(())
+}
+
+/// Delete the durable parts of a task after its checkout and branch are gone.
+async fn remove_task_data(
+    state: &AppState,
+    workspace: &str,
+    task_id: &str,
+    force: bool,
+) -> Result<(), String> {
+    let store = state.chat.store();
+    let task = store
+        .task(workspace, task_id)?
+        .ok_or_else(|| "Task not found in this workspace.".to_string())?;
+    if task.status == TaskStatus::Running {
+        return Err("Stop the task before removing it.".into());
+    }
+    let card_sessions: Vec<String> = task
+        .steps
+        .iter()
+        .filter_map(|step| step.session_id.clone())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    if card_sessions
+        .iter()
+        .any(|session_id| state.chat.has_live_run(session_id))
+    {
+        return Err("This task is still running. Stop it before removing it.".into());
+    }
+    if task.worktree_path.is_some()
+        || task
+            .branch
+            .as_deref()
+            .is_some_and(|branch| !branch.trim().is_empty())
+    {
+        worktrees::remove_task_worktree(
+            store,
+            Path::new(workspace),
+            task.worktree_path.as_deref().map(Path::new),
+            task.branch.as_deref(),
+            task_id,
+            &card_sessions,
+            force,
+        )
+        .await?;
+    }
+    store.remove_task(workspace, task_id)
 }
 
 /// Result of starting a queued task: the refreshed task and its card session.
@@ -1474,6 +1521,20 @@ mod tests {
         git(&["config", "user.email", "test@example.com"]);
         std::fs::write(root.join("tracked.txt"), "initial\n").unwrap();
         crate::workspace::git::commit_all(root, "Initial").unwrap();
+    }
+
+    fn branch_present(root: &Path, branch: &str) -> bool {
+        std::process::Command::new("git")
+            .args([
+                "show-ref",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{branch}"),
+            ])
+            .current_dir(root)
+            .status()
+            .unwrap()
+            .success()
     }
 
     #[test]
@@ -2266,6 +2327,105 @@ mod tests {
         assert_eq!(stopped.steps[0].status, TaskStepStatus::Done);
         assert_eq!(stopped.steps[1].status, TaskStepStatus::Failed);
         assert_eq!(stopped.steps[1].note.as_deref(), Some("Stopped."));
+
+        drop(store);
+        drop(state);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn removing_a_task_deletes_its_cards_worktree_and_branch() {
+        let (state, store, state_root) = crate::chat::test_support::state(AppConfig::default());
+        let workspace = temp_root("task-remove");
+        initialized_repository(&workspace);
+        let workspace_string = workspace.to_string_lossy().into_owned();
+        store
+            .create_session("source", &workspace_string, 1)
+            .unwrap();
+        let task = store
+            .create_task(NewTask {
+                id: "t1".into(),
+                workspace: workspace_string.clone(),
+                source_session_id: Some("source".into()),
+                title: "Ship the queue".into(),
+                plan: two_card_plan(),
+                priority: TaskPriority::Normal,
+                created_at: 2,
+            })
+            .unwrap();
+        store.claim_task(&workspace_string, &task.id, 3).unwrap();
+        store.claim_step(&task.id, 1, 3).unwrap();
+        let claimed = store.task_by_id(&task.id).unwrap().unwrap();
+        let (entry, created) = ensure_task_worktree(&state, &workspace_string, &claimed)
+            .await
+            .unwrap();
+        let claimed = store.task_by_id(&task.id).unwrap().unwrap();
+        let (card, path, _) = ensure_card_session(
+            &state,
+            &workspace_string,
+            &claimed,
+            &claimed.steps[0],
+            &entry,
+            created,
+        )
+        .await
+        .unwrap();
+        store
+            .finish_task_step(&task.id, 1, None, None, "The first card is done.", 4)
+            .unwrap();
+        store
+            .settle_task(&task.id, TaskStatus::Done, None, 5)
+            .unwrap();
+        let branch = entry.branch.clone().unwrap();
+        assert!(branch_present(&workspace, &branch));
+        assert_eq!(path, entry.path);
+
+        remove_task_data(&state, &workspace_string, &task.id, false)
+            .await
+            .unwrap();
+
+        assert!(store.task(&workspace_string, &task.id).unwrap().is_none());
+        assert!(store.session_kind(&card).unwrap().is_none());
+        assert_eq!(
+            store.session_kind("source").unwrap(),
+            Some(SessionKind::Chat)
+        );
+        assert!(!Path::new(&entry.path).exists());
+        assert!(!branch_present(&workspace, &branch));
+
+        let error = remove_task_data(&state, &workspace_string, &task.id, false)
+            .await
+            .unwrap_err();
+        assert!(error.contains("not found"), "{error}");
+
+        drop(store);
+        drop(state);
+        std::fs::remove_dir_all(workspace).ok();
+        std::fs::remove_dir_all(state_root).ok();
+    }
+
+    #[tokio::test]
+    async fn refuses_to_remove_a_running_task() {
+        let (state, store, root) = crate::chat::test_support::state(AppConfig::default());
+        let workspace = root.to_string_lossy().into_owned();
+        let task = store
+            .create_task(NewTask {
+                id: "t1".into(),
+                workspace: workspace.clone(),
+                source_session_id: None,
+                title: "Ship the queue".into(),
+                plan: two_card_plan(),
+                priority: TaskPriority::Normal,
+                created_at: 1,
+            })
+            .unwrap();
+        store.claim_task(&workspace, &task.id, 2).unwrap();
+
+        let error = remove_task_data(&state, &workspace, &task.id, false)
+            .await
+            .unwrap_err();
+        assert!(error.contains("Stop the task"), "{error}");
+        assert!(store.task(&workspace, &task.id).unwrap().is_some());
 
         drop(store);
         drop(state);

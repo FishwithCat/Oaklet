@@ -11,6 +11,8 @@ interface TaskExecution {
   sessionId: string;
 }
 
+const TASK_WORKTREE_DIRTY = "TASK_WORKTREE_DIRTY";
+
 /**
  * Queue data for one project workspace.
  *
@@ -111,20 +113,26 @@ export function useQueue({
     }
   }
 
-  async function removeTask(taskId: string, nextId?: string | null): Promise<boolean> {
+  async function removeTask(
+    taskId: string,
+    nextId?: string | null,
+    force = false,
+  ): Promise<"removed" | "dirty" | "error"> {
     const index = tasks.findIndex((task) => task.id === taskId);
     const next = nextId === undefined ? (tasks[index + 1] ?? tasks[index - 1])?.id : nextId;
     try {
-      await invoke("task_remove", { taskId });
+      await invoke("task_remove", { taskId, force });
       setTasks((current) => current.filter((task) => task.id !== taskId));
       setSelectedId((current) =>
         current === taskId ? (next ?? null) : current,
       );
       setError("");
-      return true;
+      return "removed";
     } catch (error) {
-      setError(errorText(error));
-      return false;
+      const message = errorText(error);
+      if (message.startsWith(TASK_WORKTREE_DIRTY)) return "dirty";
+      setError(message);
+      return "error";
     }
   }
 

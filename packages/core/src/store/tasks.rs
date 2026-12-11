@@ -731,19 +731,16 @@ impl Store {
             && (1..=plan.steps.len() as i64).all(|number| done.contains(&number)))
     }
 
-    /// Remove a not-yet-started task and cascade its progress rows.
+    /// Remove an idle task, its card sessions, and its progress rows.
+    ///
+    /// Worktree and branch removal happen before this call. Running tasks must
+    /// be stopped first so a live run never loses its session mid-turn.
     pub fn remove_task(&self, workspace: &str, id: &str) -> Result<(), String> {
-        let conn = self.connection()?;
-        let removed = conn
-            .execute(
-                "DELETE FROM tasks WHERE id = ?1 AND workspace = ?2 AND status = 'ready'",
-                params![id, workspace],
-            )
+        let mut conn = self.connection()?;
+        let tx = conn
+            .transaction()
             .map_err(|error| format!("Could not remove the task: {error}"))?;
-        if removed == 1 {
-            return Ok(());
-        }
-        let status = conn
+        let status = tx
             .query_row(
                 "SELECT status FROM tasks WHERE id = ?1 AND workspace = ?2",
                 params![id, workspace],
@@ -751,10 +748,30 @@ impl Store {
             )
             .optional()
             .map_err(|error| format!("Could not read the task: {error}"))?;
-        match status {
-            None => Err("Task not found in this workspace.".into()),
-            Some(_) => Err("Only ready tasks can be removed.".into()),
+        let Some(status) = status else {
+            return Err("Task not found in this workspace.".into());
+        };
+        if status == "running" {
+            return Err("Stop the task before removing it.".into());
         }
+        tx.execute(
+            "DELETE FROM sessions WHERE kind = 'task_card' AND id IN \
+             (SELECT session_id FROM task_steps \
+              WHERE task_id = ?1 AND session_id IS NOT NULL)",
+            [id],
+        )
+        .map_err(|error| format!("Could not remove the card sessions: {error}"))?;
+        let removed = tx
+            .execute(
+                "DELETE FROM tasks WHERE id = ?1 AND workspace = ?2",
+                params![id, workspace],
+            )
+            .map_err(|error| format!("Could not remove the task: {error}"))?;
+        if removed == 0 {
+            return Err("Task not found in this workspace.".into());
+        }
+        tx.commit()
+            .map_err(|error| format!("Could not remove the task: {error}"))
     }
 
     /// Change queue ordering without touching the plan or step order.
@@ -1430,13 +1447,15 @@ mod tests {
     }
 
     #[test]
-    fn removes_only_ready_tasks_and_cascades_progress() {
+    fn removes_idle_tasks_with_their_card_sessions_and_progress() {
         let store = Store::in_memory().unwrap();
         store.create_task(new_task("t1", "/tmp/a", 1)).unwrap();
+        store.create_task_card_session("card", "/tmp/a", 2).unwrap();
         {
             let conn = store.connection().unwrap();
             conn.execute(
-                "INSERT INTO task_steps (task_id, step, status) VALUES ('t1', 1, 'done')",
+                "INSERT INTO task_steps (task_id, step, status, session_id) \
+                 VALUES ('t1', 1, 'done', 'card')",
                 [],
             )
             .unwrap();
@@ -1449,13 +1468,31 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM task_steps", [], |row| row.get(0))
             .unwrap();
         assert_eq!(steps, 0);
+        assert!(store.session_kind("card").unwrap().is_none());
 
         store.create_task(new_task("t2", "/tmp/a", 2)).unwrap();
         store.claim_task("/tmp/a", "t2", 3).unwrap();
         let error = store.remove_task("/tmp/a", "t2").unwrap_err();
-        assert!(error.contains("Only ready"), "{error}");
+        assert!(error.contains("Stop the task"), "{error}");
         let error = store.remove_task("/tmp/b", "t2").unwrap_err();
         assert!(error.contains("not found"), "{error}");
+
+        store
+            .settle_task("t2", TaskStatus::Paused, None, 4)
+            .unwrap();
+        store.create_task(new_task("t3", "/tmp/a", 5)).unwrap();
+        store.claim_task("/tmp/a", "t3", 6).unwrap();
+        store
+            .settle_task("t3", TaskStatus::Paused, None, 7)
+            .unwrap();
+        store.remove_task("/tmp/a", "t3").unwrap();
+        assert!(store.task("/tmp/a", "t3").unwrap().is_none());
+
+        store.create_task(new_task("t4", "/tmp/a", 8)).unwrap();
+        store.claim_task("/tmp/a", "t4", 9).unwrap();
+        store.settle_task("t4", TaskStatus::Done, None, 10).unwrap();
+        store.remove_task("/tmp/a", "t4").unwrap();
+        assert!(store.task("/tmp/a", "t4").unwrap().is_none());
     }
 
     #[test]

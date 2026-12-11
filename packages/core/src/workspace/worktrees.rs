@@ -294,6 +294,21 @@ async fn registered(source: &Path, target: &Path) -> Result<Option<Vec<String>>,
     }))
 }
 
+async fn worktrees_on_branch(source: &Path, branch: &str) -> Result<Vec<String>, String> {
+    let listing = git(source, &["worktree", "list", "--porcelain", "-z"]).await?;
+    let reference = format!("branch refs/heads/{branch}");
+    Ok(listing
+        .split("\0\0")
+        .filter_map(|entry| {
+            let mut fields = entry.split('\0');
+            let path = fields.next()?.strip_prefix("worktree ")?;
+            fields
+                .any(|field| field == reference)
+                .then(|| path.to_owned())
+        })
+        .collect())
+}
+
 fn stopped(cancel: &Cancel) -> Result<(), String> {
     if cancel.is_cancelled() {
         Err("Worktree operation stopped.".into())
@@ -605,6 +620,115 @@ pub(crate) async fn cleanup(store: &Store, entry: &Checkout) -> Result<bool, Str
     Ok(true)
 }
 
+/// The task worktree has uncommitted or untracked changes.
+pub(crate) const TASK_WORKTREE_DIRTY: &str = "TASK_WORKTREE_DIRTY";
+
+/// Abort when deleting the task branch would take it out of another checkout.
+async fn ensure_branch_free(
+    source: &Path,
+    branch: &str,
+    target: Option<&Path>,
+) -> Result<(), String> {
+    if head(source).await?.branch.as_deref() == Some(branch) {
+        return Err(format!(
+            "The local branch {branch} is checked out in the project. Switch branches before removing this task."
+        ));
+    }
+    for path in worktrees_on_branch(source, branch).await? {
+        if target
+            .is_none_or(|target| !crate::shared::paths::same_workspace(Path::new(&path), target))
+        {
+            return Err(format!(
+                "The local branch {branch} is checked out by another worktree at {path}."
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Remove the checkout and local branch owned by one task.
+///
+/// The task and its card sessions still exist when this runs, so they are
+/// explicitly excepted from the ownership check. Missing worktrees and
+/// branches are treated as already deleted so a failed deletion can be
+/// retried. The remote branch is never touched.
+pub(crate) async fn remove_task_worktree(
+    store: &Store,
+    project: &Path,
+    path: Option<&Path>,
+    branch: Option<&str>,
+    task_id: &str,
+    card_sessions: &[String],
+    force: bool,
+) -> Result<(), String> {
+    let source = root(project).await?;
+    if let Some(path) = path
+        && store.worktree_referenced_except(path, Some(task_id), card_sessions)?
+    {
+        return Err(
+            "The task worktree is also used by another task or chat, so it was kept.".into(),
+        );
+    }
+
+    let branch = branch.filter(|branch| !branch.trim().is_empty());
+    let branch_present = match branch {
+        Some(branch) => {
+            let exists = branch_exists(&source, branch).await?;
+            if exists {
+                git(
+                    &source,
+                    &["check-ref-format", &format!("refs/heads/{branch}")],
+                )
+                .await
+                .map_err(|_| format!("Invalid task branch name: {branch}"))?;
+                ensure_branch_free(&source, branch, path).await?;
+            }
+            exists
+        }
+        None => false,
+    };
+
+    if let Some(path) = path
+        && registered(&source, path).await?.is_some()
+    {
+        if path.is_dir() {
+            let status = git(
+                path,
+                &[
+                    "status",
+                    "--porcelain=v1",
+                    "-z",
+                    "--untracked-files=all",
+                    "--ignore-submodules=none",
+                ],
+            )
+            .await?;
+            if !status.is_empty() && !force {
+                return Err(format!(
+                    "{TASK_WORKTREE_DIRTY}: The task worktree has uncommitted changes."
+                ));
+            }
+            let argument = crate::shared::paths::display_path(path);
+            let mut args = vec!["worktree", "remove"];
+            if force {
+                args.push("--force");
+            }
+            args.extend(["--", argument.as_str()]);
+            git(&source, &args).await?;
+        } else {
+            git(&source, &["worktree", "prune"]).await?;
+        }
+    }
+
+    if branch_present {
+        let branch = branch.expect("checked above");
+        if branch_exists(&source, branch).await? {
+            git(&source, &["branch", "-D", "--", branch]).await?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -813,6 +937,161 @@ mod tests {
             head(target).await.unwrap().branch.as_deref(),
             Some("feature/login")
         );
+        std::fs::remove_dir_all(source).unwrap();
+    }
+
+    #[tokio::test]
+    async fn removes_a_task_worktree_and_branch_but_requires_force_when_dirty() {
+        let source = temp_root("task-remove-worktree");
+        init_repository(&source).await;
+        let store = Store::in_memory().unwrap();
+        let workspace = text(&source).unwrap().to_owned();
+        let (_handle, cancel) = CancelHandle::new();
+        let entry = create(
+            &source,
+            WorktreeRequest {
+                name: Some("feature/task".into()),
+                from: None,
+            },
+            "",
+            &cancel,
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let task = store
+            .create_task(NewTask {
+                id: "task".into(),
+                workspace: workspace.clone(),
+                source_session_id: None,
+                title: "Ship the queue".into(),
+                plan: task_plan(),
+                priority: TaskPriority::Normal,
+                created_at: 1,
+            })
+            .unwrap();
+        store.claim_task(&workspace, &task.id, 2).unwrap();
+        store
+            .attach_task_worktree(&task.id, &entry.path, entry.branch.as_deref(), 3)
+            .unwrap();
+        store
+            .create_task_card_session("card", &workspace, 4)
+            .unwrap();
+        store.claim_step(&task.id, 1, 5).unwrap();
+        store.set_step_session(&task.id, 1, "card").unwrap();
+        let target = Path::new(&entry.path);
+
+        std::fs::write(target.join("untracked"), "keep this").unwrap();
+        let error = remove_task_worktree(
+            &store,
+            &source,
+            Some(target),
+            entry.branch.as_deref(),
+            &task.id,
+            &["card".to_string()],
+            false,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.starts_with(TASK_WORKTREE_DIRTY), "{error}");
+        assert!(target.is_dir());
+        assert!(branch_exists(&source, "feature/task").await.unwrap());
+        assert!(store.task(&workspace, &task.id).unwrap().is_some());
+        assert!(store.session_kind("card").unwrap().is_some());
+
+        remove_task_worktree(
+            &store,
+            &source,
+            Some(target),
+            entry.branch.as_deref(),
+            &task.id,
+            &["card".to_string()],
+            true,
+        )
+        .await
+        .unwrap();
+        assert!(!target.exists());
+        assert!(!branch_exists(&source, "feature/task").await.unwrap());
+
+        remove_task_worktree(
+            &store,
+            &source,
+            Some(target),
+            entry.branch.as_deref(),
+            &task.id,
+            &["card".to_string()],
+            false,
+        )
+        .await
+        .unwrap();
+        std::fs::remove_dir_all(source).unwrap();
+    }
+
+    #[tokio::test]
+    async fn keeps_a_task_worktree_when_its_branch_is_checked_out_elsewhere() {
+        let source = temp_root("task-remove-branch");
+        init_repository(&source).await;
+        let store = Store::in_memory().unwrap();
+        let workspace = text(&source).unwrap().to_owned();
+        let (_handle, cancel) = CancelHandle::new();
+        let entry = create(
+            &source,
+            WorktreeRequest {
+                name: Some("feature/occupied".into()),
+                from: None,
+            },
+            "",
+            &cancel,
+            |_| {},
+        )
+        .await
+        .unwrap();
+
+        let task = store
+            .create_task(NewTask {
+                id: "task".into(),
+                workspace: workspace.clone(),
+                source_session_id: None,
+                title: "Ship the queue".into(),
+                plan: task_plan(),
+                priority: TaskPriority::Normal,
+                created_at: 1,
+            })
+            .unwrap();
+        store.claim_task(&workspace, &task.id, 2).unwrap();
+        let other = source.join(".agents/worktrees/other");
+        store
+            .attach_task_worktree(
+                &task.id,
+                &other.to_string_lossy(),
+                Some("feature/occupied"),
+                3,
+            )
+            .unwrap();
+        store
+            .restore_task(&task.id, TaskStatus::Paused, None, 4)
+            .unwrap();
+
+        let error = remove_task_worktree(
+            &store,
+            &source,
+            Some(&other),
+            Some("feature/occupied"),
+            &task.id,
+            &[],
+            false,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("another worktree"), "{error}");
+        assert!(Path::new(&entry.path).is_dir());
+        assert!(store.task(&workspace, &task.id).unwrap().is_some());
+
+        let error = remove_task_worktree(&store, &source, None, Some("main"), &task.id, &[], false)
+            .await
+            .unwrap_err();
+        assert!(error.contains("project"), "{error}");
+        assert!(branch_exists(&source, "main").await.unwrap());
         std::fs::remove_dir_all(source).unwrap();
     }
 }

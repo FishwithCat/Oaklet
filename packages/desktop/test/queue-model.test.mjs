@@ -9,6 +9,7 @@ import {
   initialStepNumber,
   priorityLabel,
   relativeTime,
+  removeTaskMessage,
   shortSha,
   sortTasks,
   stepColumn,
@@ -222,8 +223,18 @@ test("taskProgress counts only completed steps", () => {
 test("taskActions follows the task status", () => {
   assert.deepEqual(taskActions(makeTask({ status: "ready" })), ["execute", "remove"]);
   assert.deepEqual(taskActions(makeTask({ status: "running" })), ["stop"]);
-  assert.deepEqual(taskActions(makeTask({ status: "paused" })), ["continue"]);
-  assert.deepEqual(taskActions(makeTask({ status: "done" })), []);
+  assert.deepEqual(taskActions(makeTask({ status: "paused" })), ["continue", "remove"]);
+  assert.deepEqual(taskActions(makeTask({ status: "done" })), ["remove"]);
+});
+
+test("removeTaskMessage names the branch and the remote branches it keeps", () => {
+  assert.match(removeTaskMessage(makeTask()), /plan and steps/);
+  const done = makeTask({ status: "done", branch: "oaklet/queue" });
+  const message = removeTaskMessage(done);
+  assert.match(message, /card sessions/);
+  assert.match(message, /oaklet\/queue/);
+  assert.match(message, /remote branches are kept/i);
+  assert.doesNotMatch(removeTaskMessage(makeTask({ status: "paused" })), /local branch/);
 });
 
 test("sortTasks prioritizes running work then urgency, and newest by update time", () => {
