@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   BulbRegular,
   Delete2Regular,
@@ -30,7 +30,7 @@ import {
   type TaskView,
 } from "./queue-model";
 import { StepBoard } from "./StepBoard";
-import { TaskCardChat, TaskCardDetail } from "./TaskCard";
+import { TaskCardDialog } from "./TaskCard";
 import { useQueue } from "./useQueue";
 import type { ApprovalChoice, ToolItem } from "../chat/process-model";
 import type { SendMode, SessionView } from "../chat/session-model";
@@ -39,11 +39,26 @@ const PRIORITIES: TaskPriority[] = ["low", "normal", "high", "urgent"];
 
 const TASK_TABS = [
   { id: "tasks", label: "Tasks" },
-  { id: "chat", label: "Chat" },
-  { id: "detail", label: "Detail" },
+  { id: "overview", label: "Overview" },
 ] as const;
 
 type TaskTab = (typeof TASK_TABS)[number]["id"];
+
+function moveTab(event: KeyboardEvent<HTMLDivElement>) {
+  const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  const index = tabs.findIndex((tab) => tab === event.target);
+  if (index === -1) return;
+  const { key } = event;
+  let next: number;
+  if (key === "ArrowRight") next = (index + 1) % tabs.length;
+  else if (key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
+  else if (key === "Home") next = 0;
+  else if (key === "End") next = tabs.length - 1;
+  else return;
+  event.preventDefault();
+  tabs[next]?.focus();
+  tabs[next]?.click();
+}
 
 export function Queue({
   active,
@@ -287,6 +302,7 @@ export function Queue({
           {selectedTask ? (
             <TaskDetail
               key={selectedTask.id}
+              active={active}
               task={selectedTask}
               savingPriority={savingPriority}
               busyAction={busy?.id === selectedTask.id ? busy.action : null}
@@ -325,6 +341,7 @@ export function Queue({
 }
 
 function TaskDetail({
+  active,
   task,
   savingPriority,
   busyAction,
@@ -340,6 +357,7 @@ function TaskDetail({
   drafts,
   onDraftChange,
 }: {
+  active: boolean;
   task: TaskView;
   savingPriority: boolean;
   busyAction: "execute" | "stop" | null;
@@ -363,34 +381,43 @@ function TaskDetail({
     initialStepNumber(task),
   );
   const [tab, setTab] = useState<TaskTab>("tasks");
-  const followCurrent = useRef(true);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [followCurrent, setFollowCurrent] = useState(true);
+  const board = useRef<HTMLDivElement>(null);
+  const openedFrom = useRef<number | null>(null);
   const current = currentStepNumber(task);
 
-  // Auto-advance moves the current card without any queue action, so follow it
-  // until the user opens another card.
   useEffect(() => {
     setSelectedStep((selected) =>
-      followedStepNumber(task, selected, followCurrent.current),
+      followedStepNumber(task, selected, followCurrent),
     );
-  }, [task]);
+  }, [task, followCurrent]);
+
+  useEffect(() => {
+    if (!active) setDialogOpen(false);
+  }, [active]);
+
+  useLayoutEffect(() => {
+    if (dialogOpen || openedFrom.current === null) return;
+    if (active) {
+      board.current
+        ?.querySelector<HTMLButtonElement>(
+          `[data-step="${openedFrom.current}"] .queue-step-main`,
+        )
+        ?.focus({ preventScroll: true });
+    }
+    openedFrom.current = null;
+  }, [active, dialogOpen]);
 
   function selectStep(number: number) {
-    followCurrent.current = number === current;
+    setFollowCurrent(false);
     setSelectedStep(number);
   }
 
   function openCard(number: number) {
+    openedFrom.current = number;
     selectStep(number);
-    setTab("chat");
-  }
-
-  function selectTab(next: TaskTab) {
-    const hasCard = task.steps.some((step) => step.number === selectedStep);
-    if (next !== "tasks" && !hasCard) {
-      const first = task.steps[0];
-      if (first) selectStep(first.number);
-    }
-    setTab(next);
+    setDialogOpen(true);
   }
 
   const actions = taskActions(task);
@@ -506,7 +533,7 @@ function TaskDetail({
         )}
       </header>
 
-      <div className="queue-tabs" role="tablist" aria-label="Task view">
+      <div className="queue-tabs" role="tablist" aria-label="Task view" onKeyDown={moveTab}>
         {TASK_TABS.map((option) => (
           <button
             key={option.id}
@@ -516,7 +543,8 @@ function TaskDetail({
             className={`queue-tab${tab === option.id ? " active" : ""}`}
             aria-selected={tab === option.id}
             aria-controls={`queue-panel-${option.id}`}
-            onClick={() => selectTab(option.id)}
+            tabIndex={tab === option.id ? 0 : -1}
+            onClick={() => setTab(option.id)}
           >
             {option.label}
           </button>
@@ -525,6 +553,7 @@ function TaskDetail({
 
       <div
         className="queue-tab-panel"
+        ref={board}
         id="queue-panel-tasks"
         role="tabpanel"
         aria-labelledby="queue-tab-tasks"
@@ -537,45 +566,31 @@ function TaskDetail({
         />
       </div>
 
-      <div
-        className="queue-tab-panel"
-        id="queue-panel-chat"
-        role="tabpanel"
-        aria-labelledby="queue-tab-chat"
-        hidden={tab !== "chat"}
-      >
-        {selectedCard ? (
-          <TaskCardChat
-            key={`${task.id}:${selectedCard.number}:chat`}
-            task={task}
-            step={selectedCard}
-            session={
-              selectedCard.sessionId
-                ? sessions[selectedCard.sessionId]
-                : undefined
-            }
-            active={tab === "chat"}
-            loadSession={loadSession}
-            sendToSession={sendToSession}
-            onApproval={onCardApproval}
-            draft={drafts[selectedCard.sessionId ?? ""] ?? ""}
-            onDraftChange={onDraftChange}
-          />
-        ) : (
-          <p className="queue-tab-empty">
-            {task.steps.length === 0
-              ? "This task has no cards yet."
-              : "Select a card in Tasks to view its chat."}
-          </p>
-        )}
-      </div>
+      {active && dialogOpen && selectedCard && (
+        <TaskCardDialog
+          task={task}
+          step={selectedCard}
+          session={selectedCard.sessionId ? sessions[selectedCard.sessionId] : undefined}
+          loadSession={loadSession}
+          sendToSession={sendToSession}
+          onApproval={onCardApproval}
+          draft={drafts[selectedCard.sessionId ?? ""] ?? ""}
+          onDraftChange={onDraftChange}
+          onSelectStep={selectStep}
+          onViewCurrent={current !== null && current !== selectedStep ? () => {
+            setFollowCurrent(true);
+            setSelectedStep(current);
+          } : undefined}
+          onClose={() => setDialogOpen(false)}
+        />
+      )}
 
       <div
         className="queue-tab-panel"
-        id="queue-panel-detail"
+        id="queue-panel-overview"
         role="tabpanel"
-        aria-labelledby="queue-tab-detail"
-        hidden={tab !== "detail"}
+        aria-labelledby="queue-tab-overview"
+        hidden={tab !== "overview"}
       >
         <div className="queue-detail-pane">
           <div className="queue-detail-sections">
@@ -588,19 +603,6 @@ function TaskDetail({
               <p>{task.changes || "No implementation notes."}</p>
             </section>
           </div>
-          {selectedCard ? (
-            <TaskCardDetail
-              key={`${task.id}:${selectedCard.number}:detail`}
-              task={task}
-              step={selectedCard}
-            />
-          ) : (
-            <p className="queue-tab-empty">
-              {task.steps.length === 0
-                ? "This task has no cards yet."
-                : "Select a card in Tasks to view its details."}
-            </p>
-          )}
         </div>
       </div>
     </div>
