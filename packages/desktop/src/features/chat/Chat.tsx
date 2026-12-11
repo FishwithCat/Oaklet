@@ -195,7 +195,7 @@ export function Chat({
     if (stickToBottomRef.current) {
       pinToBottom();
     }
-  }, [items, pending.length, compacting]);
+  }, [items, pending.length, compacting, pushing]);
 
   // A prepend keeps the row the user was reading under the same viewport
   // position; only a window that actually grew older consumes the anchor.
