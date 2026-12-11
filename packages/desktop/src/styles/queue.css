@@ -407,6 +407,10 @@ button.queue-link:hover:not(:disabled) {
   line-height: 16px;
 }
 
+.queue-stop-icon {
+  transform: translateY(1px);
+}
+
 .queue-actions button.primary {
   --accent: var(--brand-green);
   --accent-hover: var(--brand-green-hover);

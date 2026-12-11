@@ -5,10 +5,10 @@ import {
   GitBranch2Regular,
   GitMergeRegular,
   LoadingRegular,
-  PlayCircleRegular,
+  PlayRegular,
   Refresh3Regular,
   RocketRegular,
-  StopCircleRegular,
+  StopRegular,
 } from "@mingcute/react/core-regular";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import {
@@ -443,10 +443,11 @@ function TaskDetail({
             {(actions.includes("execute") || actions.includes("continue")) && (
               <button
                 type="button"
+                className="primary"
                 onClick={onExecute}
                 disabled={busyAction !== null}
               >
-                <PlayCircleRegular size={13} aria-hidden="true" />
+                <PlayRegular size={13} aria-hidden="true" />
                 {busyAction === "execute"
                   ? "Starting…"
                   : actions.includes("execute")
@@ -460,7 +461,7 @@ function TaskDetail({
                 onClick={onStop}
                 disabled={busyAction !== null}
               >
-                <StopCircleRegular size={13} aria-hidden="true" />
+                <StopRegular className="queue-stop-icon" size={13} aria-hidden="true" />
                 {busyAction === "stop" ? "Stopping…" : "Stop"}
               </button>
             )}
