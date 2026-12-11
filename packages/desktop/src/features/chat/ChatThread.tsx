@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
+  ArrowRightRegular,
   CloseRegular,
   FileRegular,
   LoadingRegular,
@@ -114,6 +115,7 @@ export function ChatThread({
   onLoadPlanCompare,
   onCancelPush,
   onOpenFile,
+  onOpenTask,
   readOnly = false,
 }: {
   sessionId: string;
@@ -133,6 +135,7 @@ export function ChatThread({
   ) => Promise<PlanCompareData>;
   onCancelPush: () => void;
   onOpenFile: (target: FileTarget) => void;
+  onOpenTask?: (taskId: string) => void;
   /** Embedded card records hide edits, retries, and plan actions. */
   readOnly?: boolean;
 }) {
@@ -351,6 +354,7 @@ export function ChatThread({
           );
         }
         if (item.kind !== "notice") return null;
+        const taskId = item.taskId;
         return (
           <div
             className={`notice ${item.tone}`}
@@ -361,7 +365,19 @@ export function ChatThread({
             }
             data-seq={item.seq}
           >
-            {item.text}
+            {taskId && onOpenTask ? (
+              <button
+                type="button"
+                className="notice-link"
+                title="Open task in Queue"
+                onClick={() => onOpenTask(taskId)}
+              >
+                {item.text}
+                <ArrowRightRegular size={11} aria-hidden="true" />
+              </button>
+            ) : (
+              item.text
+            )}
           </div>
         );
       })}

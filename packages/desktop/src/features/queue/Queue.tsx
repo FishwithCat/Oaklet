@@ -60,6 +60,7 @@ function moveTab(event: KeyboardEvent<HTMLDivElement>) {
 export function Queue({
   active,
   workspace,
+  focusTask,
   onOpenSession,
   sessions,
   loadSession,
@@ -70,6 +71,7 @@ export function Queue({
 }: {
   active: boolean;
   workspace: string;
+  focusTask: { taskId: string; request: number } | null;
   onOpenSession: (id: string) => void;
   sessions: Record<string, SessionView>;
   loadSession: (id: string) => Promise<boolean>;
@@ -106,6 +108,17 @@ export function Queue({
     if (visible.some((task) => task.id === selectedId)) return;
     selectTask(visible[0]!.id);
   }, [visible, selectedId, selectTask]);
+
+  // A "Pushed to Queue" notice in chat jumps here with the task to open.
+  const appliedFocus = useRef(-1);
+  useEffect(() => {
+    if (!focusTask || loading) return;
+    if (appliedFocus.current === focusTask.request) return;
+    if (!tasks.some((task) => task.id === focusTask.taskId)) return;
+    appliedFocus.current = focusTask.request;
+    setFilter("all");
+    selectTask(focusTask.taskId);
+  }, [focusTask, loading, tasks, selectTask]);
 
   async function remove(task: TaskView) {
     const index = visible.findIndex((entry) => entry.id === task.id);

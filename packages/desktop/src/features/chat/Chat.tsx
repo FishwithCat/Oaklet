@@ -82,6 +82,7 @@ export function Chat({
   onLoadPlanCompare,
   onSendToTerminal,
   onOpenFile,
+  onOpenTask,
   canPush,
   checkoutControl,
   worktrees,
@@ -133,6 +134,7 @@ export function Chat({
   ) => Promise<PlanCompareData>;
   onSendToTerminal: (text: string) => void;
   onOpenFile: (target: FileTarget) => void;
+  onOpenTask: (taskId: string) => void;
   canPush: boolean;
   checkoutControl?: ((retry: (keepRequest: boolean, text: string) => void) => ReactNode) | null;
   worktrees?: Record<string, WorktreeInfo>;
@@ -545,6 +547,7 @@ export function Chat({
                 onLoadPlanCompare={(version, viewId) => onLoadPlanCompare(activeTabId, version, viewId)}
                 onCancelPush={onCancelPush}
                 onOpenFile={onOpenFile}
+                onOpenTask={onOpenTask}
               />
             )}
           </div>

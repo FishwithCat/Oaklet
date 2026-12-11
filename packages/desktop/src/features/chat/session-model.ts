@@ -547,8 +547,12 @@ export function appendNotice(
   tab: SessionView,
   tone: "error" | "muted",
   text: string,
+  taskId?: string,
 ): SessionView {
-  return withItems(tab, [...tab.items, { kind: "notice", tone, text }]);
+  return withItems(tab, [
+    ...tab.items,
+    { kind: "notice", tone, text, ...(taskId ? { taskId } : {}) },
+  ]);
 }
 
 /** Settle a run whose terminal event could not include a persisted session. */

@@ -24,7 +24,7 @@ import {
 import { pushCommand } from "./mentions.ts";
 
 type SendResult = { session: SessionView; queued: boolean };
-type PushedTask = { title: string; steps: readonly unknown[] };
+type PushedTask = { id: string; title: string };
 type PushFinished = {
   sessionId: string;
   task: PushedTask | null;
@@ -174,7 +174,7 @@ export function useAgentSession({
         putSession(appendNotice(tab, "error", `Push failed: ${payload.error}`));
       } else if (payload.task) {
         putSession(
-          appendNotice(tab, "muted", "Pushed to Queue"),
+          appendNotice(tab, "muted", "Pushed to Queue", payload.task.id),
         );
       }
     })

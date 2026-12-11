@@ -660,6 +660,17 @@ test("settleRun settles streaming and unfinished tools when the session is lost"
   assert.equal(appendNotice(settled, "muted", "later").items.length, 4);
 });
 
+test("appendNotice can point at the queued task", () => {
+  const tab = appendNotice(session(), "muted", "Pushed to Queue", "task-1");
+
+  assert.deepEqual(tab.items.at(-1), {
+    kind: "notice",
+    tone: "muted",
+    text: "Pushed to Queue",
+    taskId: "task-1",
+  });
+});
+
 test("mergeWindow replaces the suffix and keeps older loaded pages", () => {
   const current = session({
     firstSeq: 1,

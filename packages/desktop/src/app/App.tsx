@@ -42,6 +42,10 @@ function App() {
   const [home, setHome] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [view, setView] = useState<AppView>("chat");
+  const [queueFocus, setQueueFocus] = useState<{
+    taskId: string;
+    request: number;
+  } | null>(null);
   const [projectTab, setProjectTab] = useState<ProjectTab>("files");
   const [commitRevision, setCommitRevision] = useState(0);
   const [filesOpened, setFilesOpened] = useState(false);
@@ -232,6 +236,14 @@ function App() {
   function newChat() {
     setView("chat");
     session.newTab();
+  }
+
+  function openQueueTask(taskId: string) {
+    setQueueFocus((current) => ({
+      taskId,
+      request: (current?.request ?? 0) + 1,
+    }));
+    setView("queue");
   }
 
   function selectView(next: AppView) {
@@ -480,6 +492,7 @@ function App() {
           onCheckPlanBaseline={session.checkPlanBaseline}
           onLoadPlanCompare={session.loadPlanCompare}
           onOpenFile={openFileLink}
+          onOpenTask={openQueueTask}
           canPush={!worktreeInfo?.checkout}
           onSendToTerminal={(text) => {
             if (!viewWorkspace || worktreeInfo?.missing) return;
@@ -502,6 +515,7 @@ function App() {
         <Queue
           active={view === "queue"}
           workspace={workspace}
+          focusTask={queueFocus}
           sessions={session.sessions}
           loadSession={session.loadSession}
           sendToSession={session.sendToSession}
