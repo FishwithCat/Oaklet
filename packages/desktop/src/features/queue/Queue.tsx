@@ -377,39 +377,48 @@ function TaskDetail({
   return (
     <div className="queue-detail-scroll">
       <header className="queue-head">
-        <div className="queue-head-top">
-          <div className="queue-title-group">
-            <h2 className="queue-title">{task.title}</h2>
-            <div className="queue-sub">
-              <span className="queue-id" title={task.id}>{task.id}</span>
-              {task.branch && (
-                <code className="queue-branch" title={task.worktreePath ?? undefined}>
-                  <GitBranch2Regular size={11} aria-hidden="true" />
-                  {task.branch}
-                </code>
-              )}
-              {task.sourceSessionId ? (
-                <button
-                  type="button"
-                  className="queue-link"
-                  onClick={() => onOpenSession(task.sourceSessionId!)}
-                >
-                  From {task.sourceSessionTitle || "chat"}
-                </button>
-              ) : (
-                task.sourceSessionTitle && (
-                  <span>From {task.sourceSessionTitle}</span>
-                )
-              )}
-            </div>
+        <div>
+          <h2 className="queue-title">{task.title}</h2>
+          <div className="queue-sub">
+            <span className="queue-id" title={task.id}>{task.id}</span>
+            {task.branch && (
+              <code className="queue-branch" title={task.worktreePath ?? undefined}>
+                <GitBranch2Regular size={11} aria-hidden="true" />
+                {task.branch}
+              </code>
+            )}
+            {task.sourceSessionId ? (
+              <button
+                type="button"
+                className="queue-link"
+                onClick={() => onOpenSession(task.sourceSessionId!)}
+              >
+                From {task.sourceSessionTitle || "chat"}
+              </button>
+            ) : (
+              task.sourceSessionTitle && (
+                <span>From {task.sourceSessionTitle}</span>
+              )
+            )}
           </div>
-          <div className="queue-badges">
+        </div>
+
+        <div className="queue-toolbar">
+          <div className="queue-progress">
             <span className={`queue-status ${task.status}`}>
               {task.status === "running" && (
                 <LoadingRegular size={10} className="spin" aria-hidden="true" />
               )}
               {taskStatusLabel(task.status)}
             </span>
+            <span className="queue-progress-count">
+              {progress.done}/{progress.total}
+            </span>
+            <span className="queue-progress-bar" aria-hidden="true">
+              <span style={{ width: `${percent}%` }} />
+            </span>
+          </div>
+          <div className="queue-actions">
             <select
               className="queue-priority"
               value={task.priority}
@@ -423,60 +432,48 @@ function TaskDetail({
                 </option>
               ))}
             </select>
+            {(actions.includes("execute") || actions.includes("continue")) && (
+              <button
+                type="button"
+                className="primary"
+                onClick={onExecute}
+                disabled={busyAction !== null}
+              >
+                <PlayCircleRegular size={13} aria-hidden="true" />
+                {busyAction === "execute"
+                  ? "Starting…"
+                  : actions.includes("execute")
+                    ? "Execute"
+                    : "Continue"}
+              </button>
+            )}
+            {actions.includes("stop") && (
+              <button
+                type="button"
+                className="ghost"
+                onClick={onStop}
+                disabled={busyAction !== null}
+              >
+                <StopCircleRegular size={13} aria-hidden="true" />
+                {busyAction === "stop" ? "Stopping…" : "Stop"}
+              </button>
+            )}
+            {actions.includes("remove") && (
+              <button
+                type="button"
+                className="ghost queue-remove"
+                onClick={onRemove}
+                disabled={busyAction !== null}
+              >
+                <Delete2Regular size={13} aria-hidden="true" />
+                Remove
+              </button>
+            )}
           </div>
-        </div>
-
-        <div className="queue-progress">
-          <span className="queue-progress-count">
-            {progress.done}/{progress.total}
-          </span>
-          <span className="queue-progress-bar" aria-hidden="true">
-            <span style={{ width: `${percent}%` }} />
-          </span>
         </div>
         <p className="sr-only" aria-live="polite">
           {taskStatusLabel(task.status)}, {progress.done} of {progress.total} steps complete.
         </p>
-
-        <div className="queue-actions">
-          {(actions.includes("execute") || actions.includes("continue")) && (
-            <button
-              type="button"
-              className="primary"
-              onClick={onExecute}
-              disabled={busyAction !== null}
-            >
-              <PlayCircleRegular size={13} aria-hidden="true" />
-              {busyAction === "execute"
-                ? "Starting…"
-                : actions.includes("execute")
-                  ? "Execute"
-                  : "Continue"}
-            </button>
-          )}
-          {actions.includes("stop") && (
-            <button
-              type="button"
-              className="ghost"
-              onClick={onStop}
-              disabled={busyAction !== null}
-            >
-              <StopCircleRegular size={13} aria-hidden="true" />
-              {busyAction === "stop" ? "Stopping…" : "Stop"}
-            </button>
-          )}
-          {actions.includes("remove") && (
-            <button
-              type="button"
-              className="ghost queue-remove"
-              onClick={onRemove}
-              disabled={busyAction !== null}
-            >
-              <Delete2Regular size={13} aria-hidden="true" />
-              Remove
-            </button>
-          )}
-        </div>
 
         {note && (
           <p className={`queue-note${note.tone ? ` ${note.tone}` : ""}`}>

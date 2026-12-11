@@ -292,18 +292,6 @@
   gap: 7px;
 }
 
-.queue-head-top {
-  display: flex;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.queue-title-group {
-  flex: 1;
-  min-width: 0;
-}
-
 .queue-title {
   margin: 0;
   font-size: 17px;
@@ -355,14 +343,6 @@ button.queue-link:hover:not(:disabled) {
   text-decoration: underline;
 }
 
-.queue-badges {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-}
-
 .queue-status {
   display: inline-flex;
   align-items: center;
@@ -403,7 +383,15 @@ button.queue-link:hover:not(:disabled) {
   color: var(--green);
 }
 
+.queue-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
 .queue-progress {
+  flex: 1 1 140px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -436,8 +424,11 @@ button.queue-link:hover:not(:disabled) {
 
 .queue-actions {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
+  margin-left: auto;
 }
 
 .queue-actions button {
