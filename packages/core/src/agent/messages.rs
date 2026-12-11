@@ -177,7 +177,7 @@ pub(crate) fn system_prompt(
     }
     if tools.access().mode() == ToolAccess::Execute {
         rules.extend([
-            "Bug fixes: reproduce before editing, preferably with an existing check that fails for the expected reason. Fix the root cause and rerun it. If blocked, explain why and run available checks.".into(),
+            "Bug fixes: first reproduce the issue, preferably with an existing check. Add a regression test and confirm it fails for the expected reason. Fix the root cause, then rerun the regression test and relevant checks. If blocked, explain why and run available checks.".into(),
             "Verification-only requests: inspect changes and conventions, run relevant checks, and leave source and Git staging unchanged.".into(),
             "Make the smallest complete change. After edits, follow the user's verification instructions and run existing checks for affected projects. Run targeted checks during work and broader checks once inputs are final. Reuse prior output unless inputs changed or diagnosing a failure.".into(),
             "Report actual checks, outcomes, and coverage, including before and after a fix when available. Identify pending checks and gaps. Compilation alone verifies only compilation.".into(),
@@ -247,7 +247,11 @@ mod tests {
     #[test]
     fn execution_turns_get_bug_fix_and_verification_rules() {
         let prompt = prompt_text(&AppConfig::default(), &ToolRegistry::new(), &[], None);
-        assert!(prompt.contains("reproduce before editing"));
+        assert!(prompt.contains(
+            "Bug fixes: first reproduce the issue, preferably with an existing check. \
+             Add a regression test and confirm it fails for the expected reason. \
+             Fix the root cause, then rerun the regression test and relevant checks."
+        ));
         assert!(prompt.contains("Verification-only requests"));
         assert!(prompt.contains("leave source and Git staging unchanged"));
         assert!(prompt.contains("broader checks once inputs are final"));
@@ -258,7 +262,7 @@ mod tests {
         let mut tools = ToolRegistry::new();
         tools.set_access(crate::tools::Access::planning());
         let planning = prompt_text(&AppConfig::default(), &tools, &[], None);
-        assert!(!planning.contains("reproduce before editing"));
+        assert!(!planning.contains("Bug fixes:"));
         assert!(!planning.contains("Report actual checks, outcomes, and coverage"));
     }
 
