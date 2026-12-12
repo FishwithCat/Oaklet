@@ -469,3 +469,14 @@ fn moving_a_script_preserves_its_executable_and_private_mode() {
     assert_eq!(mode & 0o777, 0o750);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn repeated_edits_report_only_the_net_change() {
+    let (ctx, root, _handle) = context("patch-net");
+    std::fs::write(root.join("a"), "one\n").unwrap();
+    let output = apply_patch(&ctx, json!({"input": "*** Begin Patch\n*** Update File: a\n@@\n-one\n+two\n*** Update File: a\n@@\n-two\n+three\n*** Add File: tmp\n+temp\n*** Delete File: tmp\n*** End Patch"})).unwrap();
+    assert_eq!(output.diffs.len(), 1);
+    assert_eq!(output.diffs[0].old_text.as_deref(), Some("one"));
+    assert_eq!(output.diffs[0].new_text, "three");
+    std::fs::remove_dir_all(root).unwrap();
+}

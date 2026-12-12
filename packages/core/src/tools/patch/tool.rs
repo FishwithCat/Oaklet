@@ -1,5 +1,8 @@
 //! The `apply_patch` tool adapter: arguments, previews, and the entry point.
 
+use std::collections::HashSet;
+use std::path::Path;
+
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -45,47 +48,24 @@ fn preview_diffs(operations: &[PatchOperation]) -> Vec<FileDiff> {
     diffs
 }
 
-/// Applied diffs for every file the completed patch touched.
-fn applied_diffs(plan: &[ResolvedPatch], before: &[Option<String>]) -> Vec<FileDiff> {
-    let mut diffs = Vec::new();
-    for (operation, before) in plan.iter().zip(before) {
-        match &operation.operation {
-            PatchOperation::Add { content, .. } => {
-                let after =
-                    std::fs::read_to_string(&operation.source).unwrap_or_else(|_| content.clone());
-                diffs.extend(compute_diffs(&operation.source_display, None, &after));
-            }
-            PatchOperation::Delete { .. } => {
-                if let Some(before) = before {
-                    diffs.extend(compute_diffs(&operation.source_display, Some(before), ""));
-                }
-            }
-            PatchOperation::Update { move_to: None, .. } => {
-                if let Some(before) = before
-                    && let Ok(after) = std::fs::read_to_string(&operation.source)
-                {
-                    diffs.extend(compute_diffs(
-                        &operation.source_display,
-                        Some(before),
-                        &after,
-                    ));
-                }
-            }
-            PatchOperation::Update {
-                move_to: Some(_), ..
-            } => {
-                if let Some(before) = before {
-                    if let Some((destination, display)) = &operation.destination
-                        && let Ok(after) = std::fs::read_to_string(destination)
-                    {
-                        diffs.extend(compute_diffs(display, Some(before), &after));
-                    }
-                    diffs.extend(compute_diffs(&operation.source_display, Some(before), ""));
-                }
+/// Capture each path once, in first-touch order, including both move endpoints.
+fn snapshots(plan: &[ResolvedPatch]) -> Vec<(&Path, &str, Option<String>)> {
+    let mut seen = HashSet::new();
+    let mut files = Vec::new();
+    for op in plan {
+        for (path, label) in std::iter::once((&op.source, &op.source_display))
+            .chain(op.destination.iter().map(|(path, label)| (path, label)))
+        {
+            if seen.insert(path) {
+                files.push((
+                    path.as_path(),
+                    label.as_str(),
+                    std::fs::read_to_string(path).ok(),
+                ));
             }
         }
     }
-    diffs
+    files
 }
 
 impl Tool for ApplyPatch {
@@ -174,13 +154,17 @@ pub(super) fn apply_patch(ctx: &ToolContext, args: Value) -> Result<ToolOutput, 
             .chain(op.destination.iter().map(|(path, _)| path.as_path()))
     }));
     preflight(&plan, &ctx.cancel)?;
-    let before = plan
-        .iter()
-        .map(|operation| std::fs::read_to_string(&operation.source).ok())
-        .collect::<Vec<_>>();
+    let before = snapshots(&plan);
     let output = commit(&plan, &ctx.cancel)?;
-    Ok(ToolOutput::with_diffs(
-        output,
-        applied_diffs(&plan, &before),
-    ))
+    let mut diffs = Vec::new();
+    for (path, label, original) in before {
+        match std::fs::read_to_string(path) {
+            Ok(after) => diffs.extend(compute_diffs(label, original.as_deref(), &after)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && original.is_some() => {
+                diffs.extend(compute_diffs(label, original.as_deref(), ""));
+            }
+            Err(_) => {}
+        }
+    }
+    Ok(ToolOutput::with_diffs(output, diffs))
 }
