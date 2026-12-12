@@ -257,6 +257,19 @@ impl Tool for TaskStepTool {
                         args.step,
                         task.steps.len()
                     );
+                    let project = self
+                        .store
+                        .task_workspace(&task.id)
+                        .map_err(ToolError::Failed)?
+                        .ok_or_else(|| ToolError::Failed("Task not found.".into()))?;
+                    let _mutation = crate::workspace::worktrees::MUTATION.lock().await;
+                    crate::workspace::worktrees::validate_task_checkout(
+                        Path::new(&project),
+                        Path::new(&path),
+                        task.branch.as_deref(),
+                    )
+                    .await
+                    .map_err(ToolError::Failed)?;
                     let sha = tauri::async_runtime::spawn_blocking(move || {
                         git::commit_all(Path::new(&path), &message)
                     })
@@ -520,12 +533,7 @@ mod tests {
             .claim_task(&workspace.to_string_lossy(), &task.id, 2)
             .unwrap();
         store
-            .attach_task_worktree(
-                &task.id,
-                &workspace.to_string_lossy(),
-                Some("oaklet-test"),
-                4,
-            )
+            .attach_task_worktree(&task.id, &workspace.to_string_lossy(), Some("main"), 4)
             .unwrap();
         task.id
     }
@@ -544,6 +552,20 @@ mod tests {
             window: "main".into(),
             spill_root: std::env::temp_dir().join("oaklet-task-step-spill"),
         }
+    }
+
+    #[tokio::test]
+    async fn refuses_a_switched_or_detached_task_branch() {
+        let root = temp_root("task-branch-check");
+        initialized_repository(&root);
+        let check =
+            || crate::workspace::worktrees::validate_task_checkout(&root, &root, Some("main"));
+        check().await.unwrap();
+        git(&root, &["switch", "-c", "other"]);
+        assert!(check().await.is_err());
+        git(&root, &["switch", "--detach"]);
+        assert!(check().await.is_err());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]

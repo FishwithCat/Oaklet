@@ -712,6 +712,27 @@ pub(crate) async fn validate(entry: &Checkout) -> Result<(), String> {
     Ok(())
 }
 
+/// Task runs must stay on the named branch in the original repository.
+pub(crate) async fn validate_task_checkout(
+    project: &Path,
+    path: &Path,
+    branch: Option<&str>,
+) -> Result<(), String> {
+    let branch = branch.ok_or("The task has no recorded branch.")?;
+    if root(path).await? != path.canonicalize().map_err(|e| e.to_string())?
+        || common(project).await? != common(path).await?
+    {
+        return Err("The task checkout no longer belongs to this repository.".into());
+    }
+    let current = head(path).await?;
+    if current.branch.as_deref() != Some(branch) || current.commit.is_none() {
+        return Err(format!(
+            "Restore task branch {branch} in the task worktree before continuing."
+        ));
+    }
+    Ok(())
+}
+
 /// Reconstruct the checkout record tasks keep only as path and branch.
 pub(crate) async fn checkout_at(
     source: &Path,

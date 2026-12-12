@@ -269,6 +269,12 @@ async fn ensure_task_worktree(
         worktrees::validate(&entry)
             .await
             .map_err(|error| format!("The task worktree is unavailable: {error}"))?;
+        worktrees::validate_task_checkout(
+            Path::new(workspace),
+            Path::new(path),
+            task.branch.as_deref(),
+        )
+        .await?;
         return Ok((entry, false));
     }
 

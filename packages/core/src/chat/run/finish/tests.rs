@@ -52,7 +52,7 @@ fn queued_task(
         .unwrap();
     store.claim_task(workspace, &task.id, 2).unwrap();
     store
-        .attach_task_worktree(&task.id, workspace, Some("oaklet-task"), 4)
+        .attach_task_worktree(&task.id, workspace, Some("main"), 4)
         .unwrap();
     task.id
 }
