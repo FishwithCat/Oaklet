@@ -22,7 +22,7 @@ use brief::card_brief;
 #[serde(rename_all = "camelCase")]
 pub struct TaskExecution {
     task: TaskView,
-    session_id: String,
+    session_id: Option<String>,
 }
 
 /// Start or continue a queued task in an isolated worktree.
@@ -77,6 +77,28 @@ async fn claim_task_for_execution(
     {
         return Err("The previous card run is still finishing. Try Continue again shortly.".into());
     }
+    // A retry can keep the failed card's own edits. Never carry completed
+    // work into a new card, or finalize a dirty last card.
+    if task.status == TaskStatus::Paused
+        && first_unfinished(&task).is_none_or(|step| step.status == TaskStepStatus::Pending)
+        && task
+            .steps
+            .iter()
+            .any(|step| step.status == TaskStepStatus::Done)
+    {
+        let path = task
+            .worktree_path
+            .ok_or("The task worktree is unavailable.")?;
+        worktrees::validate_task_checkout(
+            Path::new(workspace),
+            Path::new(&path),
+            task.branch.as_deref(),
+        )
+        .await?;
+        tauri::async_runtime::spawn_blocking(move || super::check_card_boundary(Some(&path)))
+            .await
+            .map_err(|error| error.to_string())??;
+    }
     store.claim_task(workspace, task_id, crate::store::now_ms())?;
     Ok((task.status, operation))
 }
@@ -128,8 +150,11 @@ async fn start_next_card(
     }
     let Some(number) = next.map(|step| step.number) else {
         store.settle_task(task_id, TaskStatus::Done, None, crate::store::now_ms())?;
-        emit_changed(app, window, task_id);
-        return Err("Every card in this task is already done.".into());
+        let task = store.task_by_id(task_id)?.ok_or("Task not found.")?;
+        return Ok(Some(TaskExecution {
+            task,
+            session_id: None,
+        }));
     };
     match store.claim_step(task_id, number, crate::store::now_ms())? {
         crate::store::StepClaim::Started(_) => {}
@@ -143,7 +168,10 @@ async fn start_next_card(
                 .find(|step| step.number == running)
                 .and_then(|step| step.session_id.clone());
             return match session_id {
-                Some(session_id) => Ok(Some(TaskExecution { task, session_id })),
+                Some(session_id) => Ok(Some(TaskExecution {
+                    task,
+                    session_id: Some(session_id),
+                })),
                 None => {
                     Err("Another card is already starting. Wait for it to attach a session.".into())
                 }
@@ -235,7 +263,10 @@ async fn start_card(
         cancel,
         cancel_handle,
     )?;
-    Ok(TaskExecution { task, session_id })
+    Ok(TaskExecution {
+        task,
+        session_id: Some(session_id),
+    })
 }
 
 /// Reuse the task's one worktree, or create and attach it on first execution.
@@ -659,6 +690,53 @@ mod tests {
         drop(store);
         drop(state);
         std::fs::remove_dir_all(workspace).ok();
+        std::fs::remove_dir_all(state_root).ok();
+    }
+
+    #[tokio::test]
+    async fn continue_checks_leftovers_even_after_the_final_card() {
+        let (state, store, state_root) = crate::chat::test_support::state(AppConfig::default());
+        let root = temp_root("task-resume-dirty");
+        initialized_repository(&root);
+        let workspace = root.to_str().unwrap();
+        let mut plan = two_card_plan();
+        plan.steps.truncate(1);
+        store
+            .create_task(NewTask {
+                id: "t".into(),
+                workspace: workspace.into(),
+                source_session_id: None,
+                title: "Task".into(),
+                plan,
+                created_at: 1,
+            })
+            .unwrap();
+        store.claim_task(workspace, "t", 2).unwrap();
+        store
+            .attach_task_worktree("t", workspace, Some("main"), 3)
+            .unwrap();
+        store.claim_step("t", 1, 4).unwrap();
+        store
+            .finish_task_step("t", 1, None, None, "done", 5)
+            .unwrap();
+        store.settle_task("t", TaskStatus::Paused, None, 6).unwrap();
+        let leftover = root.join("extra");
+        std::fs::write(&leftover, "changed").unwrap();
+        assert!(
+            claim_task_for_execution(&state, workspace, "t")
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            store.task_by_id("t").unwrap().unwrap().status,
+            TaskStatus::Paused
+        );
+        std::fs::remove_file(leftover).unwrap();
+        claim_task_for_execution(&state, workspace, "t")
+            .await
+            .unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(super::super::check_card_boundary(Some(workspace)).is_err());
         std::fs::remove_dir_all(state_root).ok();
     }
 

@@ -1,6 +1,5 @@
 //! Settle interrupted work, save the turn and publish its terminal state.
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -625,16 +624,8 @@ fn settle_card_run(
         "The run ended before the current task card was completed.".into()
     };
     if save_error.is_none() && run_status == "done" && card.status == store::TaskStepStatus::Done {
-        let dirty = task.worktree_path.as_deref().is_some_and(|path| {
-            crate::workspace::git::changes(Path::new(path)).is_ok_and(|changes| !changes.is_empty())
-        });
-        if dirty {
-            store.settle_task(
-                task_id,
-                store::TaskStatus::Paused,
-                Some("Uncommitted changes remain after the card commit."),
-                now,
-            )?;
+        if let Err(error) = crate::tasks::check_card_boundary(task.worktree_path.as_deref()) {
+            store.settle_task(task_id, store::TaskStatus::Paused, Some(&error), now)?;
             return Ok(CardSettlement {
                 changed: true,
                 next: None,

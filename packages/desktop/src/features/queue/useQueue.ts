@@ -8,7 +8,7 @@ type TaskAction = "execute" | "stop";
 
 interface TaskExecution {
   task: TaskView;
-  sessionId: string;
+  sessionId: string | null;
 }
 
 const TASK_WORKTREE_DIRTY = "TASK_WORKTREE_DIRTY";

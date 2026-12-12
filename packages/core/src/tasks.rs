@@ -88,6 +88,17 @@ pub async fn task_list(
     .map_err(|error| format!("Could not list tasks: {error}"))?
 }
 
+/// Crossing a card boundary requires a verified clean checkout.
+pub(crate) fn check_card_boundary(path: Option<&str>) -> Result<(), String> {
+    let path = path.ok_or("The task worktree is unavailable.")?;
+    let status = git::status_porcelain(std::path::Path::new(path))
+        .map_err(|error| format!("Cannot verify the task worktree: {error}"))?;
+    if !status.is_empty() {
+        return Err("Uncommitted changes remain after the card commit.".into());
+    }
+    Ok(())
+}
+
 pub(crate) fn first_unfinished(task: &TaskView) -> Option<&TaskStepView> {
     task.steps
         .iter()
