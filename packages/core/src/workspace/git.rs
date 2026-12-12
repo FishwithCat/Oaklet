@@ -123,50 +123,11 @@ pub struct CommitDiff {
 }
 
 fn run_patch(workspace: &Path, args: &[&str], allow_one: bool) -> Result<String, String> {
-    let mut command = crate::shared::launcher::command("git");
-    command
-        .arg("--literal-pathspecs")
-        .arg("-C")
-        .arg(crate::shared::paths::display_path(workspace))
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    command.apply_environment();
-    command.env("GIT_OPTIONAL_LOCKS", "0");
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("Could not run git: {error}"))?;
-    let stdout = child.stdout.take().unwrap();
-    let stderr = child.stderr.take().unwrap();
-    let errors = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stderr.take(64 * 1024).read_to_end(&mut bytes);
-        bytes
-    });
-    let mut bytes = Vec::new();
-    let read = stdout
-        .take((MAX_PATCH_BYTES + 1) as u64)
-        .read_to_end(&mut bytes);
-    let oversized = bytes.len() > MAX_PATCH_BYTES;
-    if oversized || read.is_err() {
-        let _ = child.kill();
-    }
-    let status = child.wait();
-    let errors = errors.join().unwrap_or_default();
-    read.map_err(|error| format!("Could not read git diff: {error}"))?;
-    if oversized {
+    let (patch, truncated) = run_patch_capped(workspace, args, MAX_PATCH_BYTES, allow_one)?;
+    if truncated {
         return Err("Diff exceeds the 1 MiB preview limit. Inspect it in your terminal with git diff or git show.".into());
     }
-    let status = status.map_err(|error| format!("Could not wait for git: {error}"))?;
-    if !status.success() && !(allow_one && status.code() == Some(1)) {
-        let message = String::from_utf8_lossy(&errors).trim().to_string();
-        return Err(if message.is_empty() {
-            "git exited with an error.".into()
-        } else {
-            message
-        });
-    }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(patch)
 }
 
 fn is_repository(workspace: &Path) -> bool {
@@ -518,7 +479,7 @@ pub fn diff_commit(workspace: &Path, sha: &str) -> Result<CommitDiff, String> {
             sha,
         ]
     };
-    let (patch, truncated) = run_patch_capped(workspace, &args, MAX_COMMIT_PATCH_BYTES)?;
+    let (patch, truncated) = run_patch_capped(workspace, &args, MAX_COMMIT_PATCH_BYTES, false)?;
     Ok(CommitDiff { patch, truncated })
 }
 
@@ -526,6 +487,7 @@ fn run_patch_capped(
     workspace: &Path,
     args: &[&str],
     limit: usize,
+    allow_one: bool,
 ) -> Result<(String, bool), String> {
     let mut command = crate::shared::launcher::command("git");
     command
@@ -561,7 +523,7 @@ fn run_patch_capped(
         return Ok((String::from_utf8_lossy(&bytes).into_owned(), true));
     }
     let status = status.map_err(|error| format!("Could not wait for git: {error}"))?;
-    if !status.success() {
+    if !status.success() && !(allow_one && status.code() == Some(1)) {
         let message = String::from_utf8_lossy(&errors).trim().to_string();
         return Err(if message.is_empty() {
             "git exited with an error.".into()

@@ -20,11 +20,9 @@ fn preview_diffs(operations: &[PatchOperation]) -> Vec<FileDiff> {
     let mut diffs = Vec::new();
     for operation in operations {
         match operation {
-            PatchOperation::Add { path, content, .. } => diffs.push(FileDiff {
-                path: path.clone(),
-                old_text: None,
-                new_text: content.clone(),
-            }),
+            PatchOperation::Add { path, content, .. } => {
+                diffs.extend(compute_diffs(path, None, content))
+            }
             PatchOperation::Delete { .. } => {}
             PatchOperation::Update { path, hunks, .. } => {
                 let old = hunks
@@ -36,11 +34,7 @@ fn preview_diffs(operations: &[PatchOperation]) -> Vec<FileDiff> {
                     .flat_map(|hunk| hunk.new.iter().cloned())
                     .collect::<Vec<_>>();
                 if !old.is_empty() || !new.is_empty() {
-                    diffs.push(FileDiff {
-                        path: path.clone(),
-                        old_text: (!old.is_empty()).then(|| old.join("\n")),
-                        new_text: new.join("\n"),
-                    });
+                    diffs.extend(compute_diffs(path, Some(&old.join("\n")), &new.join("\n")));
                 }
             }
         }

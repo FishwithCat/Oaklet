@@ -11,7 +11,7 @@ export type DiffRow =
 export type DiffTotals = { added: number; removed: number };
 
 /** Guard the quadratic line diff so a large rewrite cannot freeze the UI. */
-const MAX_LCS_CELLS = 500_000;
+const MAX_LCS_CELLS = 1_000_000;
 
 /**
  * Split a side's text into content lines. One trailing newline terminates the
@@ -24,7 +24,7 @@ function contentLines(text: string): string[] {
   return body.split("\n").map((line) => line.replace(/\r$/, ""));
 }
 
-/** Line-level edits from an LCS walk, or a whole-fragment replacement. */
+/** Compatibility for earlier transcripts that stored only the two fragments. */
 function lineDiff(
   oldLines: readonly string[],
   newLines: readonly string[],
@@ -83,6 +83,27 @@ function lineDiff(
   return rows;
 }
 
+function fragmentRows(diff: FileDiff): DiffRow[] {
+  if (diff.ops === undefined) {
+    return lineDiff(contentLines(diff.oldText ?? ""), contentLines(diff.newText));
+  }
+  // Joined fragments have no terminator. A final empty line is significant.
+  const before = diff.oldText?.split("\n") ?? [];
+  const after = diff.newText.split("\n");
+  let i = 0;
+  let j = 0;
+  const lines: DiffRow[] = [];
+  for (const op of diff.ops) {
+    if (op === "+") lines.push({ kind: "add", text: after[j++]! });
+    else if (op === "-") lines.push({ kind: "del", text: before[i++]! });
+    else {
+      i++;
+      lines.push({ kind: "context", text: after[j++]! });
+    }
+  }
+  return lines;
+}
+
 /**
  * Flatten backend fragments into card rows. A path header opens each file; a
  * gap separates consecutive hunks from the same file.
@@ -92,10 +113,7 @@ export function buildDiffRows(diffs: readonly FileDiff[]): DiffRow[] {
   let lastPath: string | undefined;
   let lastPathRow: Extract<DiffRow, { kind: "path" }> | undefined;
   for (const diff of diffs) {
-    const lines = lineDiff(
-      contentLines(diff.oldText ?? ""),
-      contentLines(diff.newText),
-    );
+    const lines = fragmentRows(diff);
     let added = 0;
     let removed = 0;
     for (const line of lines) {
@@ -127,6 +145,11 @@ export function diffTotals(diffs: readonly FileDiff[]): DiffTotals {
   let added = 0;
   let removed = 0;
   for (const diff of diffs) {
+    if (diff.added !== undefined && diff.removed !== undefined) {
+      added += diff.added;
+      removed += diff.removed;
+      continue;
+    }
     const before = contentLines(diff.oldText ?? "");
     const after = contentLines(diff.newText);
     if (!before.length || !after.length || before.length * after.length > MAX_LCS_CELLS) {

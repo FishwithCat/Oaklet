@@ -68,21 +68,9 @@ export const STEP_COLUMNS: readonly {
   { id: "done", title: "Done", empty: "Nothing done yet" },
 ];
 
-/**
- * The step a running task is working on.
- *
- * The run reports steps through `task_step`, but there is a gap between
- * claiming the task and the first report. A running task always works on its
- * first unfinished step, so the board can show that card as in progress
- * instead of leaving it pending.
- */
+/** The backend resolves focus while a task is between cards. */
 export function currentStepNumber(task: TaskView): number | null {
-  if (task.currentStep != null) return task.currentStep;
-  const running = task.steps.find((step) => step.status === "running");
-  if (running) return running.number;
-  if (task.status !== "running") return null;
-  if (task.steps.some((step) => step.status === "failed")) return null;
-  return task.steps.find((step) => step.status === "pending")?.number ?? null;
+  return task.currentStep;
 }
 
 /** The card a task opens with; refreshes use `followedStepNumber`. */

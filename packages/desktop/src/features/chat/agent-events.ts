@@ -9,7 +9,7 @@ import type { Item } from "./chat-model.ts";
 import type { FileDiff, ProcessOutcome } from "./process-model.ts";
 
 export type DeltaEvent = { sessionId: string; runId: string; text: string };
-export type ReasoningEvent = { sessionId: string; runId: string; text: string };
+export type ReasoningEvent = DeltaEvent;
 export type StreamResetEvent = { sessionId: string; runId: string };
 export type ToolStartEvent = {
   sessionId: string;

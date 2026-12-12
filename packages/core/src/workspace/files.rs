@@ -1,5 +1,5 @@
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -406,39 +406,7 @@ fn save(root: &Workspace, input: &str, original: &str, content: &str) -> Result<
             "File changed on disk. Reload it before saving; your edits have been kept.".into(),
         );
     }
-    let permissions = fs::metadata(&path)
-        .map_err(|e| e.to_string())?
-        .permissions();
-    if permissions.readonly() {
-        return Err("This file is read-only.".into());
-    }
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_nanos();
-    let temporary = path.with_file_name(format!(".oaklet-save-{}-{stamp}", std::process::id()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-        .map_err(|e| e.to_string())?;
-    let result = (|| {
-        file.set_permissions(permissions)
-            .map_err(|e| e.to_string())?;
-        file.write_all(content.as_bytes())
-            .map_err(|e| e.to_string())?;
-        file.sync_all().map_err(|e| e.to_string())?;
-        // shortcut: external writers can race the final check, use shared locking if coordinated editing is added.
-        if read(&path)? != original {
-            return Err("File changed on disk. Your edits have been kept.".into());
-        }
-        drop(file);
-        fs::rename(&temporary, &path).map_err(|e| format!("Cannot save file: {e}"))
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    result
+    crate::shared::file_write::write_checked(&path, content, false, Some(original.as_bytes()))
 }
 
 #[cfg(test)]
@@ -727,18 +695,7 @@ mod windows_tests {
         save(&root, "notes.txt", "one\r\ntwo\r\n", "你好\r\ntwo\r\n").unwrap();
 
         assert_eq!(fs::read_to_string(&path).unwrap(), "你好\r\ntwo\r\n");
-        let staging = fs::read_dir(&dir)
-            .unwrap()
-            .filter(|entry| {
-                entry.as_ref().is_ok_and(|entry| {
-                    entry
-                        .file_name()
-                        .to_string_lossy()
-                        .starts_with(".oaklet-save-")
-                })
-            })
-            .count();
-        assert_eq!(staging, 0);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         assert!(save(&root, "notes.txt", "stale", "changed").is_err());
         fs::remove_dir_all(&dir).ok();
     }

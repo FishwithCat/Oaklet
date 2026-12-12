@@ -3,7 +3,7 @@
 use super::apply::{apply_hunks, mismatch_message, normalize_lf, restore_line_endings, uses_crlf};
 use super::parse::{PatchHunk, PatchOperation};
 use super::plan::{Kind, ResolvedPatch};
-use crate::tools::fs::{write_atomic, write_checked, write_staged};
+use crate::shared::file_write::{write_atomic, write_checked, write_staged};
 use crate::tools::{Cancel, ToolError};
 
 fn updated_text(

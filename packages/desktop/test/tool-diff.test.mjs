@@ -93,3 +93,13 @@ test("large deletions and rewrites do not exceed the call argument limit", () =>
     assert.equal(buildDiffRows(diffs).length, 200_001 + added);
   }
 });
+
+test("backend line operations preserve a trailing blank line and exact totals", () => {
+  const diffs = [{ path: "a", oldText: "a\nb", newText: "a\n", ops: " -+", added: 1, removed: 1 }];
+  assert.deepEqual(diffTotals(diffs), { added: 1, removed: 1 });
+  assert.deepEqual(buildDiffRows(diffs).slice(1), [
+    { kind: "context", text: "a" },
+    { kind: "del", text: "b" },
+    { kind: "add", text: "" },
+  ]);
+});

@@ -20,6 +20,10 @@ pub struct FileDiff {
     /// `None` when there was no prior text (a new file or a pure insertion).
     pub old_text: Option<String>,
     pub new_text: String,
+    /// One marker per rendered line. Text remains in the two joined fragments.
+    pub ops: String,
+    pub added: usize,
+    pub removed: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +49,9 @@ pub fn compute_diffs(path: &str, before: Option<&str>, after: &str) -> Vec<FileD
             path: path.to_string(),
             old_text: None,
             new_text: String::new(),
+            ops: String::new(),
+            added: 0,
+            removed: 0,
         }];
     }
 
@@ -54,20 +61,34 @@ pub fn compute_diffs(path: &str, before: Option<&str>, after: &str) -> Vec<FileD
         .map(|(start, end)| {
             let mut old: Vec<&str> = Vec::new();
             let mut new: Vec<&str> = Vec::new();
+            let mut ops = String::with_capacity(end - start);
+            let (mut added, mut removed) = (0, 0);
             for step in &steps[start..end] {
                 match *step {
                     Step::Equal(old_index, new_index) => {
+                        ops.push(' ');
                         old.push(old_lines[old_index]);
                         new.push(new_lines[new_index]);
                     }
-                    Step::Delete(old_index) => old.push(old_lines[old_index]),
-                    Step::Insert(new_index) => new.push(new_lines[new_index]),
+                    Step::Delete(old_index) => {
+                        ops.push('-');
+                        removed += 1;
+                        old.push(old_lines[old_index]);
+                    }
+                    Step::Insert(new_index) => {
+                        ops.push('+');
+                        added += 1;
+                        new.push(new_lines[new_index]);
+                    }
                 }
             }
             FileDiff {
                 path: path.to_string(),
                 old_text: (!old.is_empty()).then(|| old.join("\n")),
                 new_text: new.join("\n"),
+                ops,
+                added,
+                removed,
             }
         })
         .collect()
@@ -213,6 +234,9 @@ mod tests {
                 path: "a.txt".into(),
                 old_text: None,
                 new_text: "one\ntwo".into(),
+                ops: "++".into(),
+                added: 2,
+                removed: 0,
             }]
         );
     }

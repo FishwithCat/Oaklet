@@ -20,14 +20,6 @@ struct DeltaEvent {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ReasoningEvent {
-    session_id: String,
-    run_id: String,
-    text: String,
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 struct StreamResetEvent {
     session_id: String,
     run_id: String,
@@ -132,7 +124,7 @@ impl RunContext {
         });
         self.emit(
             "agent:reasoning",
-            ReasoningEvent {
+            DeltaEvent {
                 session_id: self.session_id.clone(),
                 run_id: self.run_id.clone(),
                 text: text.to_string(),

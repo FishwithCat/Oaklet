@@ -7,6 +7,10 @@ export type FileDiff = {
   path: string;
   oldText: string | null;
   newText: string;
+  /** Absent on transcripts saved before the backend supplied line operations. */
+  ops?: string;
+  added?: number;
+  removed?: number;
 };
 
 /** Real process outcome carried by a command tool result. */
