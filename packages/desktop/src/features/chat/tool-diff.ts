@@ -118,7 +118,7 @@ export function buildDiffRows(diffs: readonly FileDiff[]): DiffRow[] {
       lastPath = diff.path;
       lastPathRow = row;
     }
-    rows.push(...lines);
+    for (const line of lines) rows.push(line);
   }
   return rows;
 }
@@ -126,10 +126,17 @@ export function buildDiffRows(diffs: readonly FileDiff[]): DiffRow[] {
 export function diffTotals(diffs: readonly FileDiff[]): DiffTotals {
   let added = 0;
   let removed = 0;
-  for (const row of buildDiffRows(diffs)) {
-    if (row.kind === "path") {
-      added += row.added;
-      removed += row.removed;
+  for (const diff of diffs) {
+    const before = contentLines(diff.oldText ?? "");
+    const after = contentLines(diff.newText);
+    if (!before.length || !after.length || before.length * after.length > MAX_LCS_CELLS) {
+      added += after.length;
+      removed += before.length;
+      continue;
+    }
+    for (const row of lineDiff(before, after)) {
+      if (row.kind === "add") added++;
+      if (row.kind === "del") removed++;
     }
   }
   return { added, removed };

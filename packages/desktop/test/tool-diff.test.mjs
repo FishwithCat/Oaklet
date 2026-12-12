@@ -83,3 +83,13 @@ test("an empty diff list renders nothing", () => {
   assert.deepEqual(buildDiffRows([]), []);
   assert.deepEqual(diffTotals([]), { added: 0, removed: 0 });
 });
+
+test("large deletions and rewrites do not exceed the call argument limit", () => {
+  const oldText = "x\n".repeat(200_000);
+  for (const newText of ["", "y\n".repeat(200_000)]) {
+    const diffs = [{ path: "large", oldText, newText }];
+    const added = newText ? 200_000 : 0;
+    assert.deepEqual(diffTotals(diffs), { removed: 200_000, added });
+    assert.equal(buildDiffRows(diffs).length, 200_001 + added);
+  }
+});

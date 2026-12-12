@@ -3,21 +3,23 @@ import type { FileDiff } from "./process-model";
 import { DiffLineView } from "../../shared/DiffLineView";
 import { buildDiffRows } from "./tool-diff";
 
-/** Body rows shown before a long diff folds into a "show more" control. */
+/** Bound the DOM even for whole-file deletions. */
 const MAX_VISIBLE_ROWS = 60;
 
 /** Inline diff card for one file-mutation tool call. */
 export function DiffCard({ diffs }: { diffs: readonly FileDiff[] }) {
   const rows = useMemo(() => buildDiffRows(diffs), [diffs]);
-  const [expanded, setExpanded] = useState(false);
+  const [page, setPage] = useState(0);
 
   if (rows.length === 0) return null;
-  const hidden = rows.length - MAX_VISIBLE_ROWS;
-  const visible = hidden > 0 && !expanded ? rows.slice(0, MAX_VISIBLE_ROWS) : rows;
+  const pages = Math.ceil(rows.length / MAX_VISIBLE_ROWS);
+  const current = Math.min(page, pages - 1);
+  const start = current * MAX_VISIBLE_ROWS;
+  const visible = rows.slice(start, start + MAX_VISIBLE_ROWS);
 
   return (
     <div className="tool-diff">
-      <div className="tool-diff-scroll">
+      <div key={current} className="tool-diff-scroll">
         {visible.map((row, index) => {
           if (row.kind === "path") {
             return (
@@ -40,14 +42,14 @@ export function DiffCard({ diffs }: { diffs: readonly FileDiff[] }) {
           return <DiffLineView key={index} line={row} wrap />;
         })}
       </div>
-      {hidden > 0 && (
-        <button
-          type="button"
-          className="tool-diff-more"
-          onClick={() => setExpanded((value) => !value)}
-        >
-          {expanded ? "Show less" : `Show ${hidden} more lines`}
-        </button>
+      {pages > 1 && (
+        <nav aria-label="Diff pages">
+          <button type="button" className="ghost" disabled={!current}
+            onClick={() => setPage(current - 1)}>Previous</button>
+          <span aria-live="polite">{current + 1} / {pages}</span>
+          <button type="button" className="ghost" disabled={current + 1 === pages}
+            onClick={() => setPage(current + 1)}>Next</button>
+        </nav>
       )}
     </div>
   );
