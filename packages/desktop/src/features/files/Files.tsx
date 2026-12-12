@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type Ref } from "react";
+import { Fragment, lazy, Suspense, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type Ref } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import {
@@ -70,7 +70,9 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
   const [revealToken, setRevealToken] = useState(0);
   const [reveal, setReveal] = useState<LineReveal | null>(null);
   const busyRef = useRef(false);
-  const dirty = document !== null && document.content !== editorText(document.original);
+  const original = document?.original;
+  const baseline = useMemo(() => editorText(original ?? ""), [original]);
+  const dirty = document !== null && document.content !== baseline;
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   const openPath = document?.path ?? image?.path;
@@ -322,7 +324,7 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
                     onQuote={active ? onQuote : undefined}
                     marks={lineMarks?.path === document.path ? lineMarks.marks : NO_CHANGES}
                     onChange={(content) => {
-                      dirtyRef.current = content !== editorText(document.original);
+                      dirtyRef.current = content !== baseline;
                       setDocument({ ...document, content });
                     }} />
                 </Suspense>)}
