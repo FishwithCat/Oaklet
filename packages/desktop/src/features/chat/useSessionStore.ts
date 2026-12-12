@@ -20,7 +20,7 @@ export type OpenTab = { id: string; number: number };
  * transcript; this store only merges command responses and events into views.
  * Open tabs are UI state and are never written back to storage.
  */
-export function useSessionStore(workspace: string) {
+export function useSessionStore(workspace: string, enabled: boolean) {
   const [sessions, setSessions] = useState<Record<string, SessionView>>({});
   const [openTabs, setOpenTabs] = useState<OpenTab[]>([]);
   const [activeTabId, setActiveTabId] = useState("");
@@ -147,6 +147,52 @@ export function useSessionStore(workspace: string) {
     }
   }
 
+  async function restore(id: string) {
+    if (openTabsRef.current.some((tab) => tab.id === id)) {
+      activate(id);
+      return;
+    }
+
+    const workspaceAtStart = workspaceRef.current;
+    try {
+      const view = await invoke<SessionView>("session_get", { id });
+      if (workspaceRef.current !== workspaceAtStart) return;
+      if (openTabsRef.current.some((tab) => tab.id === id)) {
+        activate(id);
+        return;
+      }
+
+      // Replacing the welcome tab keeps Cmd+R from leaving an empty chat beside
+      // the restored session.
+      const activeId = activeTabIdRef.current;
+      const active = sessionsRef.current[activeId];
+      if (activeId && active && isBlankTab(active)) {
+        const remaining = openTabsRef.current.filter((tab) => tab.id !== activeId);
+        commitTabs(remaining);
+        const next = { ...sessionsRef.current };
+        delete next[activeId];
+        commitSessions(next);
+      }
+      addTab(view);
+    } catch (error) {
+      if (workspaceRef.current === workspaceAtStart) showError(errorText(error));
+    }
+  }
+
+  /** Hydrate a session for an embedded view without opening a chat tab. */
+  async function loadSession(id: string): Promise<boolean> {
+    if (!enabled) return false;
+    const workspaceAtStart = workspaceRef.current;
+    try {
+      const view = await invoke<SessionView>("session_get", { id });
+      if (workspaceRef.current !== workspaceAtStart) return false;
+      putSession(view);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function selectTab(id: string) {
     if (openTabsRef.current.some((tab) => tab.id === id)) activate(id);
   }
@@ -211,12 +257,11 @@ export function useSessionStore(workspace: string) {
     workspaceRef,
     pendingRemovalsRef,
     setHistory,
-    commitSessions,
-    commitTabs,
+    restore,
+    loadSession,
     putSession,
     updateSession,
     recordUsage,
-    activate,
     reset,
     addTab,
     createTab,

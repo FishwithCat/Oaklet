@@ -30,10 +30,7 @@ pub use economizer::{EconomizerStats, NewFact, PrunedTool, RepoFact, SessionPref
 pub(crate) use events::tool_trims;
 pub(crate) use events::{checkpoint, is_checkpoint};
 pub use maintenance::WorkspaceUsage;
-#[allow(unused_imports)] // Consumed by the queue commands in later phases.
-pub use tasks::{
-    NewTask, StepClaim, TaskRecovery, TaskStatus, TaskStepStatus, TaskStepView, TaskView,
-};
+pub use tasks::{NewTask, StepClaim, TaskStatus, TaskStepStatus, TaskStepView, TaskView};
 #[cfg(test)]
 pub use types::CompactionRecord;
 pub use types::{

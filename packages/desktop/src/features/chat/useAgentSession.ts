@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { errorText } from "../../shared/error-text";
 import type { ApprovalChoice, ToolItem } from "./process-model";
-import { isBlankTab, type Item } from "./chat-model";
+import type { Item } from "./chat-model";
 import { sentAttachments, type Attachment } from "./attachments";
 import type { PlanBaseline, PlanCompareData } from "./plan-model";
 import { useSessionStore } from "./useSessionStore.ts";
@@ -65,11 +65,10 @@ export function useAgentSession({
     workspaceRef,
     pendingRemovalsRef,
     setHistory,
-    commitSessions,
-    commitTabs,
+    restore,
+    loadSession,
     putSession,
     updateSession,
-    activate,
     addTab,
     reset,
     showError,
@@ -81,7 +80,7 @@ export function useAgentSession({
     moveTab,
     closeTab,
     closeTabsToRight,
-  } = useSessionStore(workspace);
+  } = useSessionStore(workspace, enabled);
 
   const [allowAll, setAllowAll] = useState(false);
   const [compactingIds, setCompactingIds] = useState<ReadonlySet<string>>(
@@ -593,52 +592,6 @@ export function useAgentSession({
         compactingIdsRef.current.delete(tab.id);
         setCompactingIds(new Set(compactingIdsRef.current));
       });
-  }
-
-  async function restore(id: string) {
-    if (openTabsRef.current.some((tab) => tab.id === id)) {
-      activate(id);
-      return;
-    }
-
-    const workspaceAtStart = workspaceRef.current;
-    try {
-      const view = await invoke<SessionView>("session_get", { id });
-      if (workspaceRef.current !== workspaceAtStart) return;
-      if (openTabsRef.current.some((tab) => tab.id === id)) {
-        activate(id);
-        return;
-      }
-
-      // Replacing the welcome tab keeps Cmd+R from leaving an empty chat beside
-      // the restored session.
-      const activeId = activeTabIdRef.current;
-      const active = sessionsRef.current[activeId];
-      if (activeId && active && isBlankTab(active)) {
-        const remaining = openTabsRef.current.filter((tab) => tab.id !== activeId);
-        commitTabs(remaining);
-        const next = { ...sessionsRef.current };
-        delete next[activeId];
-        commitSessions(next);
-      }
-      addTab(view);
-    } catch (error) {
-      if (workspaceRef.current === workspaceAtStart) showError(errorText(error));
-    }
-  }
-
-  /** Hydrate a session for an embedded view without opening a chat tab. */
-  async function loadSession(id: string): Promise<boolean> {
-    if (!enabled) return false;
-    const workspaceAtStart = workspaceRef.current;
-    try {
-      const view = await invoke<SessionView>("session_get", { id });
-      if (workspaceRef.current !== workspaceAtStart) return false;
-      putSession(view);
-      return true;
-    } catch {
-      return false;
-    }
   }
 
   /** Prepend one older page, or enough pages to reach a user message. */
