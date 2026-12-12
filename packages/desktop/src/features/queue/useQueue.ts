@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { errorText } from "../../shared/error-text";
@@ -16,8 +16,8 @@ const TASK_WORKTREE_DIRTY = "TASK_WORKTREE_DIRTY";
 /**
  * Queue data for one project workspace.
  *
- * The database is authoritative: `queue://changed` and window focus trigger a
- * full reload, and the selected task survives a refresh unless it was removed.
+ * Only the visible board reads the database. Changes to one known task can
+ * refresh that row alone. Focus and membership changes refresh the list.
  */
 export function useQueue({
   workspace,
@@ -31,70 +31,92 @@ export function useQueue({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<{ id: string; action: TaskAction } | null>(null);
-  const requestRef = useRef(0);
-
-  const load = useCallback(
-    async (preferredId?: string | null) => {
-      if (!workspace) return;
-      const request = ++requestRef.current;
-      setLoading(true);
-      try {
-        const list = await invoke<TaskView[]>("task_list");
-        if (request !== requestRef.current) return;
-        setTasks(list);
-        setSelectedId((current) => {
-          const wanted = preferredId === undefined ? current : preferredId;
-          if (wanted && list.some((task) => task.id === wanted)) return wanted;
-          return list[0]?.id ?? null;
-        });
-        setError("");
-      } catch (error) {
-        if (request === requestRef.current) setError(errorText(error));
-      } finally {
-        if (request === requestRef.current) setLoading(false);
-      }
-    },
-    [workspace],
-  );
+  const refresh = useRef<() => void>(() => {});
 
   useEffect(() => {
-    requestRef.current += 1;
     setTasks([]);
     setSelectedId(null);
     setError("");
     setLoading(true);
-    void load();
-  }, [load]);
+  }, [workspace]);
 
   useEffect(() => {
-    if (active) void load();
-  }, [active, load]);
-
-  useEffect(() => {
+    if (!active || !workspace) return;
     let disposed = false;
-    let release: (() => void) | null = null;
-    listen<{ taskId: string }>("queue://changed", () => {
+    let release: (() => void) | undefined;
+    let known = new Set<string>();
+    let running = false;
+    let pending: string | null | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    async function load() {
+      timer = undefined;
+      if (disposed || running || pending === undefined) return;
+      running = true;
+      setLoading(true);
+      try {
+        while (!disposed && pending !== undefined) {
+          const id: string | null = pending;
+          pending = undefined;
+          const list = await invoke<TaskView[]>("task_list", { taskId: id });
+          if (disposed) return;
+          if (id && list.length === 0) {
+            pending = null;
+            continue;
+          }
+          if (id) {
+            setTasks((current) => current.map((task) => task.id === id ? list[0]! : task));
+          } else {
+            known = new Set(list.map((task) => task.id));
+            setTasks(list);
+            setSelectedId((current) => current && list.some((task) => task.id === current)
+              ? current : list[0]?.id ?? null);
+          }
+          setError("");
+        }
+      } catch (error) {
+        if (!disposed) setError(errorText(error));
+      } finally {
+        running = false;
+        if (!disposed) {
+          setLoading(false);
+          if (pending !== undefined) schedule();
+        }
+      }
+    }
+
+    function schedule(id?: string) {
+      if (disposed) return;
+      const next = id && known.has(id) ? id : null;
+      pending = pending === undefined || pending === next ? next : null;
+      if (!running && timer === undefined) timer = setTimeout(load, 32);
+    }
+
+    const reload = () => schedule();
+    refresh.current = () => {
+      clearTimeout(timer);
+      pending = null;
       void load();
-    })
+    };
+    listen<{ taskId: string }>("queue://changed", ({ payload }) => schedule(payload.taskId))
       .then((unlisten) => {
         if (disposed) unlisten();
         else release = unlisten;
       })
       .catch((error) => {
-        if (!disposed) {
-          console.error(`Could not watch queue changes: ${errorText(error)}`);
-        }
+        if (!disposed) console.error(errorText(error));
       });
-    const onFocus = () => {
-      void load();
-    };
-    window.addEventListener("focus", onFocus);
+    window.addEventListener("focus", reload);
+    pending = null;
+    void load();
     return () => {
       disposed = true;
+      clearTimeout(timer);
       release?.();
-      window.removeEventListener("focus", onFocus);
+      refresh.current = () => {};
+      window.removeEventListener("focus", reload);
     };
-  }, [load]);
+  }, [active, workspace]);
 
   async function removeTask(
     taskId: string,
@@ -175,9 +197,7 @@ export function useQueue({
     error,
     busy,
     selectTask: setSelectedId,
-    refresh: () => {
-      void load();
-    },
+    refresh: () => refresh.current(),
     removeTask,
     executeTask,
     stopTask,

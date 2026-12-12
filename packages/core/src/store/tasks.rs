@@ -559,7 +559,7 @@ impl Store {
         Ok(())
     }
 
-    /// All tasks in one workspace, newest update first.
+    /// All tasks in one workspace, newest creation first.
     pub fn list_tasks(&self, workspace: &str) -> Result<Vec<TaskView>, String> {
         let conn = self.connection()?;
         let stored = {
@@ -576,9 +576,17 @@ impl Store {
             rows.collect::<Result<Vec<_>, _>>()
                 .map_err(|error| format!("Could not read tasks: {error}"))?
         };
+        let mut progress = Self::step_rows(
+            &conn,
+            "task_id IN (SELECT id FROM tasks WHERE workspace = ?1)",
+            workspace,
+        )?;
         stored
             .into_iter()
-            .map(|task| Self::hydrate(&conn, task))
+            .map(|task| {
+                let steps = progress.remove(&task.id).unwrap_or_default();
+                Self::assemble(task, steps)
+            })
             .collect()
     }
 
@@ -790,37 +798,56 @@ impl Store {
         stored.map(|task| Self::hydrate(conn, task)).transpose()
     }
 
+    fn step_rows(
+        conn: &Connection,
+        predicate: &str,
+        value: &str,
+    ) -> Result<HashMap<String, HashMap<i64, StoredStep>>, String> {
+        let mut statement = conn
+            .prepare(&format!(
+                "SELECT task_id, step, status, note, commit_sha, session_id, attempt, summary \
+             FROM task_steps WHERE {predicate}"
+            ))
+            .map_err(|e| format!("Could not read task steps: {e}"))?;
+        let rows = statement
+            .query_map([value], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    StoredStep {
+                        status: row.get(2)?,
+                        note: row.get(3)?,
+                        commit_sha: row.get(4)?,
+                        session_id: row.get(5)?,
+                        attempt: row.get::<_, i64>(6)?.max(0) as u32,
+                        summary: row.get(7)?,
+                    },
+                ))
+            })
+            .map_err(|e| format!("Could not read task steps: {e}"))?;
+        let mut result = HashMap::new();
+        for row in rows {
+            let (id, number, step) = row.map_err(|e| format!("Could not read task steps: {e}"))?;
+            result
+                .entry(id)
+                .or_insert_with(HashMap::new)
+                .insert(number, step);
+        }
+        Ok(result)
+    }
+
     fn hydrate(conn: &Connection, task: StoredTask) -> Result<TaskView, String> {
+        let progress = Self::step_rows(conn, "task_id = ?1", &task.id)?
+            .remove(&task.id)
+            .unwrap_or_default();
+        Self::assemble(task, progress)
+    }
+
+    fn assemble(task: StoredTask, progress: HashMap<i64, StoredStep>) -> Result<TaskView, String> {
         let status = TaskStatus::parse(&task.status)
             .map_err(|error| format!("Invalid task row: {error}"))?;
         let plan: PlanDetails = serde_json::from_str(&task.plan)
             .map_err(|error| format!("Invalid task plan: {error}"))?;
-        let progress = {
-            let mut statement = conn
-                .prepare(
-                    "SELECT step, status, note, commit_sha, session_id, attempt, summary \
-                     FROM task_steps \
-                     WHERE task_id = ?1 ORDER BY step",
-                )
-                .map_err(|error| format!("Could not read task steps: {error}"))?;
-            let rows = statement
-                .query_map([&task.id], |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        StoredStep {
-                            status: row.get(1)?,
-                            note: row.get(2)?,
-                            commit_sha: row.get(3)?,
-                            session_id: row.get(4)?,
-                            attempt: row.get::<_, i64>(5)?.max(0) as u32,
-                            summary: row.get(6)?,
-                        },
-                    ))
-                })
-                .map_err(|error| format!("Could not read task steps: {error}"))?;
-            rows.collect::<Result<HashMap<_, _>, _>>()
-                .map_err(|error| format!("Could not read task steps: {error}"))?
-        };
         let steps = plan
             .steps
             .into_iter()

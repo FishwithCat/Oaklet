@@ -63,11 +63,18 @@ fn truncate_chars(text: &str, limit: usize) -> String {
 pub async fn task_list(
     window: WebviewWindow,
     state: State<'_, SharedState>,
+    task_id: Option<String>,
 ) -> Result<Vec<TaskView>, String> {
     let workspace = workspace_for_window(&state, window.label())?;
     let store = state.chat.store().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut tasks = store.list_tasks(&workspace.to_string_lossy())?;
+        let mut tasks = match task_id {
+            Some(id) => store
+                .task(&workspace.to_string_lossy(), &id)?
+                .into_iter()
+                .collect(),
+            None => store.list_tasks(&workspace.to_string_lossy())?,
+        };
         let sources: Vec<String> = tasks
             .iter()
             .filter(|task| task.status == TaskStatus::Done)
