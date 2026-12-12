@@ -32,6 +32,16 @@ pub(super) fn write_checked(
     create: bool,
     expected: Option<&[u8]>,
 ) -> Result<(), String> {
+    write_staged(path, content, create, expected, None)
+}
+
+pub(super) fn write_staged(
+    path: &Path,
+    content: &str,
+    create: bool,
+    expected: Option<&[u8]>,
+    permissions: Option<std::fs::Permissions>,
+) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("cannot create parent directory: {error}"))?;
@@ -45,11 +55,11 @@ pub(super) fn write_checked(
     {
         return Err("file is read-only".into());
     }
-    let (temp, mut file) = create_staging_file(path, existing.is_some())?;
+    let (temp, mut file) = create_staging_file(path, existing.is_some() || permissions.is_some())?;
     let staged = (|| {
         file.write_all(content.as_bytes())?;
-        if let Some(metadata) = &existing {
-            file.set_permissions(metadata.permissions())?;
+        if let Some(mode) = permissions.or_else(|| existing.map(|m| m.permissions())) {
+            file.set_permissions(mode)?;
         }
         file.sync_all()?;
         Ok::<(), std::io::Error>(())

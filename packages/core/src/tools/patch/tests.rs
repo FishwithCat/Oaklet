@@ -452,3 +452,20 @@ fn refuses_to_delete_a_symlink_source() {
     assert_eq!(text(root.join("target.txt")), "keep\n");
     std::fs::remove_dir_all(&root).ok();
 }
+
+#[cfg(unix)]
+#[test]
+fn moving_a_script_preserves_its_executable_and_private_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let (ctx, root, _handle) = context("move-script");
+    let src = root.join("a.sh");
+    std::fs::write(&src, "echo a\n").unwrap();
+    std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o750)).unwrap();
+    run(&ctx, "*** Begin Patch\n*** Update File: a.sh\n*** Move to: b.sh\n@@\n-echo a\n+echo b\n*** End Patch").unwrap();
+    let mode = std::fs::metadata(root.join("b.sh"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o750);
+    std::fs::remove_dir_all(root).unwrap();
+}

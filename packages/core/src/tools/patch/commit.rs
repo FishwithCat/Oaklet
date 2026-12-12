@@ -3,7 +3,7 @@
 use super::apply::{apply_hunks, mismatch_message, normalize_lf, restore_line_endings, uses_crlf};
 use super::parse::{PatchHunk, PatchOperation};
 use super::plan::{Kind, ResolvedPatch};
-use crate::tools::fs::{write_atomic, write_checked};
+use crate::tools::fs::{write_atomic, write_checked, write_staged};
 use crate::tools::{Cancel, ToolError};
 
 fn updated_text(
@@ -38,7 +38,15 @@ pub(super) fn execute_one(operation: &ResolvedPatch) -> Result<(), String> {
             let Some((destination, destination_display)) = &operation.destination else {
                 return Err("Move destination is missing.".into());
             };
-            write_atomic(destination, &after, true)
+            let permissions = std::fs::metadata(&operation.source)
+                .map_err(|e| e.to_string())?
+                .permissions();
+            #[cfg(unix)]
+            let permissions = {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::Permissions::from_mode(permissions.mode() & 0o777)
+            };
+            write_staged(destination, &after, true, None, Some(permissions))
                 .map_err(|error| format!("cannot write \"{destination_display}\": {error}"))?;
             if std::fs::read_to_string(&operation.source).ok().as_ref() != Some(&original) {
                 return Err(format!(
