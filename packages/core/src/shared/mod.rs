@@ -5,6 +5,7 @@
 //! accounting.
 
 pub(crate) mod context;
+pub(crate) mod file_locks;
 pub(crate) mod http;
 pub(crate) mod launcher;
 pub(crate) mod log;

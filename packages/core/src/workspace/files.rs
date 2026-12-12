@@ -1,7 +1,6 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::{State, WebviewWindow};
@@ -12,7 +11,6 @@ pub(super) const MAX_BYTES: u64 = 2_000_000;
 /// Matches the composer's text attachment cap; larger drops keep their path.
 const MAX_DROP_TEXT_BYTES: u64 = 200_000;
 const MAX_FIND_RESULTS: usize = 20_000;
-static FILE_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -190,7 +188,7 @@ fn rename(root: &Workspace, input: &str, name: &str) -> Result<String, String> {
     if !entry_name(name) || name.trim() != name || (cfg!(windows) && name.ends_with('.')) {
         return Err("Enter a valid file or folder name.".into());
     }
-    let _lock = FILE_WRITE_LOCK.lock().map_err(|e| e.to_string())?;
+    let _lock = crate::shared::file_locks::lock_tree();
     let (path, _) = mutation_target(root, input)?;
     let destination = path.with_file_name(name);
     root.ensure_writable(&destination)?;
@@ -260,7 +258,7 @@ fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 fn delete(root: &Workspace, input: &str) -> Result<(), String> {
-    let _lock = FILE_WRITE_LOCK.lock().map_err(|e| e.to_string())?;
+    let _lock = crate::shared::file_locks::lock_tree();
     let (path, kind) = mutation_target(root, input)?;
     if kind.is_dir() {
         fs::remove_dir_all(path)
@@ -397,8 +395,8 @@ fn looks_like_image(path: &Path) -> bool {
 }
 
 fn save(root: &Workspace, input: &str, original: &str, content: &str) -> Result<(), String> {
-    let _lock = FILE_WRITE_LOCK.lock().map_err(|e| e.to_string())?;
     let path = resolve(root, input)?;
+    let _lock = crate::shared::file_locks::lock_paths([path.as_path()]);
     root.ensure_writable(&path)?;
     if content.len() as u64 > MAX_BYTES || content.contains('\0') {
         return Err("Only UTF-8 text files up to 2 MB are supported.".into());

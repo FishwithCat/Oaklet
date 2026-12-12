@@ -23,6 +23,15 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// a failed write cannot truncate the previous contents. POSIX rename supplies
 /// the replacement; Windows support would need `ReplaceFileW`.
 pub(crate) fn write_atomic(path: &Path, content: &str, create: bool) -> Result<(), String> {
+    write_checked(path, content, create, None)
+}
+
+pub(super) fn write_checked(
+    path: &Path,
+    content: &str,
+    create: bool,
+    expected: Option<&[u8]>,
+) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("cannot create parent directory: {error}"))?;
@@ -49,6 +58,12 @@ pub(crate) fn write_atomic(path: &Path, content: &str, create: bool) -> Result<(
     if let Err(error) = staged {
         let _ = std::fs::remove_file(&temp);
         return Err(format!("cannot write temporary file: {error}"));
+    }
+    if let Some(original) = expected
+        && std::fs::read(path).as_deref().ok() != Some(original)
+    {
+        let _ = std::fs::remove_file(&temp);
+        return Err("File changed on disk. Read it again before editing.".into());
     }
     let published = if create {
         std::fs::hard_link(&temp, path).map(|()| {
@@ -327,23 +342,26 @@ fn write_file(ctx: &ToolContext, args: Value) -> Result<ToolOutput, ToolError> {
     let args: WriteFileArgs = parse_args(args)?;
     let path = ctx.workspace.resolve(&args.path)?;
     ctx.workspace.ensure_writable(&path)?;
+    let _lock = crate::shared::file_locks::lock_paths([path.as_path()]);
 
     if path.is_dir() {
         return Err(ToolError::Failed("That path is a directory.".into()));
     }
     let existed = path.is_file();
     let display = ctx.workspace.relative(&path).display().to_string();
-    let before = if existed {
-        std::fs::read_to_string(&path).ok()
-    } else {
-        None
-    };
-    write_atomic(&path, &args.content, false)
+    let original = existed
+        .then(|| std::fs::read(&path))
+        .transpose()
+        .map_err(|error| format!("Cannot read file: {error}"))?;
+    let before = original
+        .as_deref()
+        .and_then(|bytes| std::str::from_utf8(bytes).ok());
+    write_checked(&path, &args.content, !existed, original.as_deref())
         .map_err(|error| format!("Cannot write file: {error}"))?;
     let diffs = if existed && before.is_none() {
         Vec::new()
     } else {
-        compute_diffs(&display, before.as_deref(), &args.content)
+        compute_diffs(&display, before, &args.content)
     };
     let output = format!("Wrote {} bytes to {}", args.content.len(), display);
     Ok(ToolOutput::with_diffs(output, diffs))
@@ -420,6 +438,7 @@ fn edit_file(ctx: &ToolContext, args: Value) -> Result<ToolOutput, ToolError> {
     }
     let path = ctx.workspace.resolve(&args.path)?;
     ctx.workspace.ensure_writable(&path)?;
+    let _lock = crate::shared::file_locks::lock_paths([path.as_path()]);
 
     let meta = std::fs::metadata(&path).map_err(|error| format!("Cannot read file: {error}"))?;
     if meta.is_dir() {
@@ -453,7 +472,8 @@ fn edit_file(ctx: &ToolContext, args: Value) -> Result<ToolOutput, ToolError> {
         text.replacen(args.old_string.as_str(), &args.new_string, 1)
     };
     let display = ctx.workspace.relative(&path).display().to_string();
-    write_atomic(&path, &updated, false).map_err(|error| format!("Cannot write file: {error}"))?;
+    write_checked(&path, &updated, false, Some(text.as_bytes()))
+        .map_err(|error| format!("Cannot write file: {error}"))?;
     let diffs = compute_diffs(&display, Some(&text), &updated);
     let output = format!(
         "Replaced {} occurrence(s) in {}",
@@ -577,6 +597,17 @@ mod tests {
         assert!(page.contains("two"));
         assert!(page.starts_with("[lines 2-2 of 3]"));
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn changed_original_is_never_published_over() {
+        let (_, root, _) = context("write-conflict");
+        let path = root.join("shared");
+        std::fs::write(&path, "newer").unwrap();
+        assert!(super::write_checked(&path, "stale edit", false, Some(b"old")).is_err());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "newer");
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

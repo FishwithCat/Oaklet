@@ -3,14 +3,17 @@
 use super::apply::{apply_hunks, mismatch_message, normalize_lf, restore_line_endings, uses_crlf};
 use super::parse::{PatchHunk, PatchOperation};
 use super::plan::{Kind, ResolvedPatch};
-use crate::tools::fs::write_atomic;
+use crate::tools::fs::{write_atomic, write_checked};
 use crate::tools::{Cancel, ToolError};
 
-fn updated_text(operation: &ResolvedPatch, hunks: &[PatchHunk]) -> Result<String, String> {
-    let text = std::fs::read_to_string(&operation.source)
+fn updated_text(
+    operation: &ResolvedPatch,
+    hunks: &[PatchHunk],
+) -> Result<(String, String), String> {
+    let original = std::fs::read_to_string(&operation.source)
         .map_err(|error| format!("cannot read \"{}\": {error}", operation.source_display))?;
-    let crlf = uses_crlf(&text);
-    let text = normalize_lf(&text);
+    let crlf = uses_crlf(&original);
+    let text = normalize_lf(&original);
     if text.contains('\0') {
         return Err(format!(
             "cannot patch \"{}\": binary file",
@@ -19,7 +22,7 @@ fn updated_text(operation: &ResolvedPatch, hunks: &[PatchHunk]) -> Result<String
     }
     let patched = apply_hunks(&text, hunks)
         .map_err(|failure| mismatch_message(&operation.source_display, &failure))?;
-    Ok(restore_line_endings(crlf, patched))
+    Ok((original, restore_line_endings(crlf, patched)))
 }
 
 pub(super) fn execute_one(operation: &ResolvedPatch) -> Result<(), String> {
@@ -31,12 +34,18 @@ pub(super) fn execute_one(operation: &ResolvedPatch) -> Result<(), String> {
             move_to: Some(_),
             ..
         } => {
-            let after = updated_text(operation, hunks)?;
+            let (original, after) = updated_text(operation, hunks)?;
             let Some((destination, destination_display)) = &operation.destination else {
                 return Err("Move destination is missing.".into());
             };
             write_atomic(destination, &after, true)
                 .map_err(|error| format!("cannot write \"{destination_display}\": {error}"))?;
+            if std::fs::read_to_string(&operation.source).ok().as_ref() != Some(&original) {
+                return Err(format!(
+                    "Source changed during move. Both files kept at {} and {destination_display}.",
+                    operation.source_display
+                ));
+            }
             std::fs::remove_file(&operation.source).map_err(|error| {
                 format!(
                     "cannot move \"{}\" to \"{destination_display}\": destination was written but the source could not be removed: {error}",
@@ -45,8 +54,8 @@ pub(super) fn execute_one(operation: &ResolvedPatch) -> Result<(), String> {
             })
         }
         PatchOperation::Update { hunks, .. } => {
-            let after = updated_text(operation, hunks)?;
-            write_atomic(&operation.source, &after, false)
+            let (original, after) = updated_text(operation, hunks)?;
+            write_checked(&operation.source, &after, false, Some(original.as_bytes()))
                 .map_err(|error| format!("cannot write \"{}\": {error}", operation.source_display))
         }
         PatchOperation::Delete { .. } => std::fs::remove_file(&operation.source)

@@ -169,6 +169,10 @@ pub(super) fn apply_patch(ctx: &ToolContext, args: Value) -> Result<ToolOutput, 
         ToolError::InvalidArguments(format!("Invalid patch at line {line}: {reason}"))
     })?;
     let plan = plan(ctx, operations)?;
+    let _locks = crate::shared::file_locks::lock_paths(plan.iter().flat_map(|op| {
+        std::iter::once(op.source.as_path())
+            .chain(op.destination.iter().map(|(path, _)| path.as_path()))
+    }));
     preflight(&plan, &ctx.cancel)?;
     let before = plan
         .iter()
