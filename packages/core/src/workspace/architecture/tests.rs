@@ -10,12 +10,12 @@ fn cached_model(workspace: &str, root: &str) -> CachedModel {
         workspace: workspace.into(),
         root: root.into(),
         digest: "digest".into(),
-        model: serde_json::json!({ "_stage": "layouted", "views": {} }),
-        views: vec![ViewInfo {
+        model: Arc::new(serde_json::json!({ "_stage": "layouted", "views": {} })),
+        views: Arc::new(vec![ViewInfo {
             id: "index".into(),
             title: "System context".into(),
             kind: "element".into(),
-        }],
+        }]),
     }
 }
 
@@ -29,7 +29,10 @@ fn cache_only_matches_the_same_workspace_and_model_root() {
         ..Default::default()
     };
 
-    assert!(cached_for(&cache, "/workspace", "architecture").is_some());
+    let first = cached_for(&cache, "/workspace", "architecture").unwrap();
+    let second = cached_for(&cache, "/workspace", "architecture").unwrap();
+    assert!(Arc::ptr_eq(&first.model, &second.model));
+    assert!(Arc::ptr_eq(&first.views, &second.views));
     assert!(cached_for(&cache, "/workspace", "docs").is_none());
     assert!(cached_for(&cache, "/other", "architecture").is_none());
 }
@@ -280,7 +283,7 @@ fn load_results_serialize_null_fields_and_cache_flags() {
         workspace: "/workspace".into(),
         root: ".".into(),
         sources: Vec::new(),
-        views: Vec::new(),
+        views: Arc::default(),
         model: None,
         diagnostics: Vec::new(),
         stale: false,
@@ -297,12 +300,12 @@ fn load_results_serialize_null_fields_and_cache_flags() {
     assert_eq!(value["cached"], false);
 
     let cached = LoadResult {
-        views: vec![ViewInfo {
+        views: Arc::new(vec![ViewInfo {
             id: "index".into(),
             title: "Index".into(),
             kind: "element".into(),
-        }],
-        model: Some(serde_json::json!({ "_stage": "layouted" })),
+        }]),
+        model: Some(Arc::new(serde_json::json!({ "_stage": "layouted" }))),
         cached: true,
         error: None,
         ..empty

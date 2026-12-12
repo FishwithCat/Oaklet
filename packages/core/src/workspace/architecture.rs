@@ -116,8 +116,8 @@ pub struct LoadResult {
     pub workspace: String,
     pub root: String,
     pub sources: Vec<SourceInfo>,
-    pub views: Vec<ViewInfo>,
-    pub model: Option<Value>,
+    pub views: Arc<Vec<ViewInfo>>,
+    pub model: Option<Arc<Value>>,
     pub diagnostics: Vec<Diagnostic>,
     pub stale: bool,
     pub cached: bool,
@@ -307,6 +307,8 @@ pub async fn load(
                 ));
             }
 
+            let model_data = Arc::new(model_data);
+            let views = Arc::new(response.views);
             cache.cached.insert(
                 (base.workspace.clone(), base.root.clone()),
                 CachedModel {
@@ -314,14 +316,14 @@ pub async fn load(
                     root: base.root.clone(),
                     digest: base.digest.clone(),
                     model: model_data.clone(),
-                    views: response.views.clone(),
+                    views: views.clone(),
                 },
             );
             Ok(LoadResult {
                 workspace: base.workspace,
                 root: base.root,
                 sources: base.sources,
-                views: response.views,
+                views,
                 model: Some(model_data),
                 diagnostics: Vec::new(),
                 stale: false,
@@ -498,7 +500,7 @@ fn fallback_result(
 ) -> LoadResult {
     let (model, views) = match cached {
         Some(cached) => (Some(cached.model), cached.views),
-        None => (None, Vec::new()),
+        None => (None, Arc::default()),
     };
     let stale = model.is_some();
     LoadResult {

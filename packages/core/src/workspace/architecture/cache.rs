@@ -17,8 +17,8 @@ pub(crate) struct CachedModel {
     pub(super) workspace: String,
     pub(super) root: String,
     pub(super) digest: String,
-    pub(super) model: Value,
-    pub(super) views: Vec<ViewInfo>,
+    pub(super) model: Arc<Value>,
+    pub(super) views: Arc<Vec<ViewInfo>>,
 }
 
 #[derive(Default)]
