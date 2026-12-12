@@ -44,7 +44,7 @@ impl Store {
             let mut statement = conn
                 .prepare(
                     "SELECT s.workspace, count(DISTINCT s.id), count(e.seq), \
-                     coalesce(sum(length(e.payload)), 0), max(s.updated_at) \
+                     coalesce(sum(length(CAST(e.payload AS BLOB))), 0), max(s.updated_at) \
                      FROM sessions s LEFT JOIN session_events e ON e.session_id = s.id \
                      GROUP BY s.workspace ORDER BY 4 DESC, s.workspace",
                 )

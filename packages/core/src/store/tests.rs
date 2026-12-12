@@ -739,6 +739,27 @@ fn refuses_a_pre_v0_database_without_resetting() {
 }
 
 #[test]
+fn workspace_usage_counts_utf8_bytes() {
+    let store = store();
+    store.create_session("s", "/tmp/a", 1).unwrap();
+    store.begin_run("s", "r", &turn("中文", None), 2).unwrap();
+    let payload: String = store
+        .connection()
+        .unwrap()
+        .query_row(
+            "SELECT payload FROM session_events WHERE session_id = 's'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(payload.contains("中文"));
+    assert_eq!(
+        store.usage().unwrap().workspaces[0].bytes,
+        payload.len() as u64
+    );
+}
+
+#[test]
 fn reports_session_storage_per_workspace() {
     let store = store();
     store.create_session("a1", "/tmp/a", 1).unwrap();
