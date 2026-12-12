@@ -364,12 +364,11 @@ pub(super) fn merge_stream(items: &mut Vec<Value>, run_id: &str, kind: &str, tex
 
     if can_merge {
         let last = items.last_mut().expect("checked above");
-        let combined = format!(
-            "{}{}",
-            last.get("text").and_then(Value::as_str).unwrap_or(""),
-            text
-        );
-        last["text"] = Value::String(combined);
+        if let Value::String(content) = &mut last["text"] {
+            content.push_str(text);
+        } else {
+            last["text"] = Value::String(text.to_owned());
+        }
         return;
     }
 
