@@ -14,6 +14,22 @@ pub enum ExitState {
     Ready,
 }
 
+/// Card chats have no tab. A task can also be between two runs.
+#[tauri::command]
+pub async fn workspace_busy(
+    window: WebviewWindow,
+    state: State<'_, SharedState>,
+) -> Result<bool, String> {
+    if state.chat.window_busy(window.label()) {
+        return Ok(true);
+    }
+    let workspace = workspace_to_close(&state.windows, window.label())?;
+    state
+        .chat
+        .store()
+        .has_running_task(&workspace.to_string_lossy())
+}
+
 #[tauri::command]
 pub async fn close_workspace(
     window: WebviewWindow,

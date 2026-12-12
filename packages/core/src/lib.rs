@@ -44,6 +44,7 @@ pub fn run() {
             app::config::load_config,
             app::windows::window_workspace,
             app::windows::open_workspace,
+            app::shutdown::workspace_busy,
             app::shutdown::close_workspace,
             app::config::save_config,
             app::connection::test_connection,

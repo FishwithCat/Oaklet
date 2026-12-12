@@ -1,6 +1,6 @@
 /** Share the guarded close flow between the window button and application Quit. */
 export function createWindowCloseHandler(actions: {
-  isBusy: () => boolean;
+  isBusy: () => boolean | Promise<boolean>;
   confirmStop: () => Promise<boolean>;
   canLeave: () => Promise<boolean>;
   prepareClose: () => Promise<void>;
@@ -14,7 +14,7 @@ export function createWindowCloseHandler(actions: {
     pending = true;
     actions.onClosing(true);
     try {
-      if (actions.isBusy() && !await actions.confirmStop()) return;
+      if (await actions.isBusy() && !await actions.confirmStop()) return;
       if (!await actions.canLeave()) return;
       await actions.prepareClose();
       await actions.destroy();

@@ -349,9 +349,9 @@ function App() {
     const appWindow = getCurrentWindow();
     let disposed = false;
     const close = createWindowCloseHandler({
-      isBusy: () => sessionBusyRef.current,
+      isBusy: () => sessionBusyRef.current || invoke<boolean>("workspace_busy"),
       confirmStop: () => confirm(
-        "This workspace still has a running chat. Close it and stop that work?",
+        "A chat or queue task is still running. Close it and stop that work?",
         {
           title: "Close workspace",
           kind: "warning",

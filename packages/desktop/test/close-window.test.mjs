@@ -59,3 +59,12 @@ test("a failed confirmation keeps the window open", async () => {
   await close();
   assert.deepEqual(seen, ["locked", "dialog unavailable", "unlocked"]);
 });
+
+test("checks hidden work before stopping the workspace", async () => {
+  for (const busy of [true, false]) {
+    const { close, seen } = setup({ isBusy: async () => busy });
+    await close();
+    assert.equal(seen.includes("confirm"), busy);
+    assert.ok(seen.includes("destroy"));
+  }
+});

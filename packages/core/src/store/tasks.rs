@@ -582,6 +582,16 @@ impl Store {
             .collect()
     }
 
+    pub(crate) fn has_running_task(&self, workspace: &str) -> Result<bool, String> {
+        self.connection()?
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE workspace = ?1 AND status = 'running')",
+                [workspace],
+                |row| row.get(0),
+            )
+            .map_err(|error| format!("Could not check for active tasks: {error}"))
+    }
+
     /// Atomically claim a ready or paused task for execution.
     pub fn claim_task(&self, workspace: &str, id: &str, now: i64) -> Result<TaskView, String> {
         let conn = self.connection()?;
@@ -952,6 +962,8 @@ mod tests {
         store.create_task(new_task("other", "/tmp/b", 30)).unwrap();
         let started = store.claim_task("/tmp/a", "t1", 40).unwrap();
         assert_eq!(started.updated_at, 40);
+        assert!(store.has_running_task("/tmp/a").unwrap());
+        assert!(!store.has_running_task("/tmp/b").unwrap());
 
         let tasks = store.list_tasks("/tmp/a").unwrap();
         assert_eq!(
