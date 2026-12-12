@@ -12,18 +12,50 @@ const MAX_SUMMARY_CHARS: usize = 400;
 
 /// The self-contained brief for one card: the plan, prior handoffs, and the
 /// current worktree state. It deliberately carries no earlier transcript.
-pub(super) fn card_brief(
+fn git_summary(worktree: &Checkout) -> String {
+    let mut brief = String::new();
+    let path = Path::new(&worktree.path);
+    match crate::workspace::git::log_oneline(path, worktree.base_commit.as_deref(), 20) {
+        Ok(commits) if !commits.is_empty() => {
+            brief.push_str("Recent commits:\n");
+            for commit in commits {
+                brief.push_str(&format!("  {commit}\n"));
+            }
+        }
+        Ok(_) => {}
+        Err(error) => brief.push_str(&format!("Recent commits: unavailable ({error})\n")),
+    }
+    match crate::workspace::git::status_porcelain(path) {
+        Ok(status) if status.is_empty() => brief.push_str("Worktree status: clean\n"),
+        Ok(status) => {
+            brief.push_str("Worktree status:\n");
+            for line in status.lines().take(30) {
+                brief.push_str(&format!("  {line}\n"));
+            }
+        }
+        Err(error) => brief.push_str(&format!("Worktree status: unavailable ({error})\n")),
+    }
+
+    brief
+}
+
+pub(super) async fn card_brief(
     task: &TaskView,
     current: &TaskStepView,
     resume: bool,
     worktree: &Checkout,
 ) -> String {
-    let mut brief = render_card_brief(task, current, resume, worktree, MAX_SUMMARY_CHARS);
+    let checkout = worktree.clone();
+    let summary = tauri::async_runtime::spawn_blocking(move || git_summary(&checkout))
+        .await
+        .unwrap_or_else(|error| format!("Worktree status: unavailable ({error})\n"));
+    let render = |limit| render_card_brief(task, current, resume, worktree, &summary, limit);
+    let mut brief = render(MAX_SUMMARY_CHARS);
     if brief.chars().count() > MAX_BRIEF_CHARS {
-        brief = render_card_brief(task, current, resume, worktree, 200);
+        brief = render(200);
     }
     if brief.chars().count() > MAX_BRIEF_CHARS {
-        brief = render_card_brief(task, current, resume, worktree, 80);
+        brief = render(80);
     }
     truncate_chars(&brief, MAX_BRIEF_CHARS)
 }
@@ -33,6 +65,7 @@ fn render_card_brief(
     current: &TaskStepView,
     resume: bool,
     worktree: &Checkout,
+    git_summary: &str,
     summary_limit: usize,
 ) -> String {
     let mut brief = String::new();
@@ -78,27 +111,7 @@ fn render_card_brief(
     }
     brief.push('\n');
 
-    let path = Path::new(&worktree.path);
-    match crate::workspace::git::log_oneline(path, worktree.base_commit.as_deref(), 20) {
-        Ok(commits) if !commits.is_empty() => {
-            brief.push_str("Recent commits:\n");
-            for commit in commits {
-                brief.push_str(&format!("  {commit}\n"));
-            }
-        }
-        Ok(_) => {}
-        Err(error) => brief.push_str(&format!("Recent commits: unavailable ({error})\n")),
-    }
-    match crate::workspace::git::status_porcelain(path) {
-        Ok(status) if status.is_empty() => brief.push_str("Worktree status: clean\n"),
-        Ok(status) => {
-            brief.push_str("Worktree status:\n");
-            for line in status.lines().take(30) {
-                brief.push_str(&format!("  {line}\n"));
-            }
-        }
-        Err(error) => brief.push_str(&format!("Worktree status: unavailable ({error})\n")),
-    }
+    brief.push_str(git_summary);
 
     brief.push_str(
         "\nRules:\n\
@@ -154,8 +167,8 @@ mod tests {
     use crate::tasks::test_support::{head_sha, initialized_repository, two_card_plan};
     use crate::tools::test_support::temp_root;
 
-    #[test]
-    fn card_brief_describes_only_the_current_card_and_prior_handoffs() {
+    #[tokio::test]
+    async fn card_brief_describes_only_the_current_card_and_prior_handoffs() {
         let root = temp_root("task-card-brief");
         initialized_repository(&root);
         let base = head_sha(&root);
@@ -200,7 +213,7 @@ mod tests {
             branch: Some("main".into()),
             base_commit: Some(base),
         };
-        let brief = card_brief(&task, &task.steps[1], true, &checkout);
+        let brief = card_brief(&task, &task.steps[1], true, &checkout).await;
 
         assert!(brief.contains("02 [current] Second"), "{brief}");
         assert!(brief.contains("Outcome: Second works"), "{brief}");
@@ -229,7 +242,7 @@ mod tests {
             title: format!("{title}{number}"),
             ..template.clone()
         }));
-        let brief = card_brief(&task, &task.steps[1], true, &checkout);
+        let brief = card_brief(&task, &task.steps[1], true, &checkout).await;
         assert!(brief.ends_with('…'));
         assert!(brief.contains("Verification: pnpm test"));
         assert!(brief.contains("commit_subject=..."));
@@ -237,8 +250,8 @@ mod tests {
         std::fs::remove_dir_all(root).ok();
     }
 
-    #[test]
-    fn card_brief_falls_back_to_the_title_for_a_done_card_without_a_summary() {
+    #[tokio::test]
+    async fn card_brief_falls_back_to_the_title_for_a_done_card_without_a_summary() {
         let root = temp_root("task-card-brief-legacy");
         initialized_repository(&root);
         let store = crate::store::Store::in_memory().unwrap();
@@ -268,7 +281,7 @@ mod tests {
             branch: Some("main".into()),
             base_commit: None,
         };
-        let brief = card_brief(&task, &task.steps[1], false, &checkout);
+        let brief = card_brief(&task, &task.steps[1], false, &checkout).await;
         assert!(brief.contains("01 [done] First"), "{brief}");
         assert!(brief.contains("— First (commit abcdef0)"), "{brief}");
         std::fs::remove_dir_all(root).ok();

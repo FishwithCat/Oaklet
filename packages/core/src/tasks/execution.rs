@@ -242,7 +242,7 @@ async fn start_card(
     let turn = NewUserTurn {
         message: json!({
             "role": "user",
-            "content": card_brief(&task, &step, resume, &entry),
+            "content": card_brief(&task, &step, resume, &entry).await,
         }),
         display: Some(json!({
             "text": format!("Execute card {:02}: {}", step.number, step.title),
