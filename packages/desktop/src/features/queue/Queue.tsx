@@ -77,11 +77,7 @@ export function Queue({
   sessions: Record<string, SessionView>;
   loadSession: (id: string) => Promise<boolean>;
   sendToSession: (id: string, text: string, mode?: SendMode) => Promise<boolean>;
-  onCardApproval: (
-    sessionId: string,
-    item: ToolItem,
-    choice: ApprovalChoice,
-  ) => void;
+  onCardApproval: (sessionId: string, item: ToolItem, choice: ApprovalChoice) => void;
   onMergeTask: (taskId: string, target: string) => Promise<TaskMergeResult>;
   onMergeByAgent: (prompt: string) => Promise<void>;
 }) {
@@ -125,15 +121,12 @@ export function Queue({
   async function remove(task: TaskView) {
     const index = visible.findIndex((entry) => entry.id === task.id);
     const next = visible[index + 1] ?? visible[index - 1];
-    const confirmed = await confirm(
-      removeTaskMessage(task),
-      {
-        title: "Remove task",
-        kind: "warning",
-        okLabel: "Remove",
-        cancelLabel: "Cancel",
-      },
-    ).catch(() => false);
+    const confirmed = await confirm(removeTaskMessage(task), {
+      title: "Remove task",
+      kind: "warning",
+      okLabel: "Remove",
+      cancelLabel: "Cancel",
+    }).catch(() => false);
     if (!confirmed) return;
     const result = await removeTask(task.id, next?.id ?? null);
     if (result !== "dirty") return;
@@ -172,19 +165,15 @@ export function Queue({
       default:
         return;
     }
-    if (
-      destination < 0 ||
-      destination >= visible.length ||
-      destination === index
-    ) {
+    if (destination < 0 || destination >= visible.length || destination === index) {
       return;
     }
     event.preventDefault();
     selectTask(visible[destination]!.id);
     const button =
-      event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
-        ".queue-task",
-      )[destination];
+      event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(".queue-task")[
+        destination
+      ];
     button?.focus({ preventScroll: true });
     button?.scrollIntoView({ block: "nearest" });
   }
@@ -231,7 +220,10 @@ export function Queue({
 
       {error && (
         <p className="queue-error" role="status">
-          {error} <button type="button" onClick={refresh}>Try again</button>
+          {error}{" "}
+          <button type="button" onClick={refresh}>
+            Try again
+          </button>
         </p>
       )}
 
@@ -264,20 +256,14 @@ export function Queue({
                     )}
                     <span
                       className="queue-task-state"
-                      title={
-                        task.mergedInto.length > 1
-                          ? task.mergedInto.join(", ")
-                          : undefined
-                      }
+                      title={task.mergedInto.length > 1 ? task.mergedInto.join(", ") : undefined}
                     >
                       {mergedLabel(task.mergedInto) || taskStatusLabel(task.status)}
                     </span>
                     <span className="queue-task-progress">
                       {progress.done}/{progress.total}
                     </span>
-                    <span className="queue-task-time">
-                      {relativeTime(task.createdAt)}
-                    </span>
+                    <span className="queue-task-time">{relativeTime(task.createdAt)}</span>
                   </span>
                   <span className="queue-task-source">
                     {task.sourceSessionTitle || "No source chat"}
@@ -285,12 +271,8 @@ export function Queue({
                 </button>
               );
             })}
-            {!loading && visible.length === 0 && (
-              <p className="queue-list-note">{emptyList}</p>
-            )}
-            {loading && tasks.length === 0 && (
-              <p className="queue-list-note">Loading tasks…</p>
-            )}
+            {!loading && visible.length === 0 && <p className="queue-list-note">{emptyList}</p>}
+            {loading && tasks.length === 0 && <p className="queue-list-note">Loading tasks…</p>}
           </div>
         </aside>
 
@@ -318,13 +300,15 @@ export function Queue({
               sendToSession={sendToSession}
               onCardApproval={onCardApproval}
               drafts={cardDrafts}
-              onDraftChange={(id, text, sent) => setCardDrafts((current) => {
-                if (sent !== undefined && current[id] !== sent) return current;
-                const next = { ...current };
-                if (text) next[id] = text;
-                else delete next[id];
-                return next;
-              })}
+              onDraftChange={(id, text, sent) =>
+                setCardDrafts((current) => {
+                  if (sent !== undefined && current[id] !== sent) return current;
+                  const next = { ...current };
+                  if (text) next[id] = text;
+                  else delete next[id];
+                  return next;
+                })
+              }
             />
           ) : (
             <div className="queue-detail-empty">
@@ -369,15 +353,9 @@ function TaskDetail({
   sendToSession: (id: string, text: string, mode?: SendMode) => Promise<boolean>;
   drafts: Record<string, string>;
   onDraftChange: (id: string, text: string, sent?: string) => void;
-  onCardApproval: (
-    sessionId: string,
-    item: ToolItem,
-    choice: ApprovalChoice,
-  ) => void;
+  onCardApproval: (sessionId: string, item: ToolItem, choice: ApprovalChoice) => void;
 }) {
-  const [selectedStep, setSelectedStep] = useState<number | null>(() =>
-    initialStepNumber(task),
-  );
+  const [selectedStep, setSelectedStep] = useState<number | null>(() => initialStepNumber(task));
   const [tab, setTab] = useState<TaskTab>("tasks");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
@@ -389,9 +367,7 @@ function TaskDetail({
   const current = currentStepNumber(task);
 
   useEffect(() => {
-    setSelectedStep((selected) =>
-      followedStepNumber(task, selected, followCurrent),
-    );
+    setSelectedStep((selected) => followedStepNumber(task, selected, followCurrent));
   }, [task, followCurrent]);
 
   useEffect(() => {
@@ -405,9 +381,7 @@ function TaskDetail({
     if (dialogOpen || openedFrom.current === null) return;
     if (active) {
       board.current
-        ?.querySelector<HTMLButtonElement>(
-          `[data-step="${openedFrom.current}"] .queue-step-main`,
-        )
+        ?.querySelector<HTMLButtonElement>(`[data-step="${openedFrom.current}"] .queue-step-main`)
         ?.focus({ preventScroll: true });
     }
     openedFrom.current = null;
@@ -435,7 +409,9 @@ function TaskDetail({
         <div>
           <h2 className="queue-title">{task.title}</h2>
           <div className="queue-sub">
-            <span className="queue-id" title={task.id}>{task.id}</span>
+            <span className="queue-id" title={task.id}>
+              {task.id}
+            </span>
             {task.branch && (
               <code className="queue-branch" title={task.worktreePath ?? undefined}>
                 <GitBranch2Regular size={11} aria-hidden="true" />
@@ -451,9 +427,7 @@ function TaskDetail({
                 From {task.sourceSessionTitle || "chat"}
               </button>
             ) : (
-              task.sourceSessionTitle && (
-                <span>From {task.sourceSessionTitle}</span>
-              )
+              task.sourceSessionTitle && <span>From {task.sourceSessionTitle}</span>
             )}
           </div>
         </div>
@@ -490,11 +464,7 @@ function TaskDetail({
               </button>
             )}
             {actions.includes("stop") && (
-              <button
-                type="button"
-                onClick={onStop}
-                disabled={busyAction !== null}
-              >
+              <button type="button" onClick={onStop} disabled={busyAction !== null}>
                 <StopRegular className="queue-stop-icon" size={13} aria-hidden="true" />
                 {busyAction === "stop" ? "Stopping…" : "Stop"}
               </button>
@@ -540,11 +510,7 @@ function TaskDetail({
           {taskStatusLabel(task.status)}, {progress.done} of {progress.total} steps complete.
         </p>
 
-        {note && (
-          <p className={`queue-note${note.tone ? ` ${note.tone}` : ""}`}>
-            {note.text}
-          </p>
-        )}
+        {note && <p className={`queue-note${note.tone ? ` ${note.tone}` : ""}`}>{note.text}</p>}
         {mergeNotice && (
           <p className={`queue-note${mergeNotice.warning ? " warning" : ""}`} role="status">
             {mergeNotice.text}
@@ -594,11 +560,7 @@ function TaskDetail({
         aria-labelledby="queue-tab-tasks"
         hidden={tab !== "tasks"}
       >
-        <StepBoard
-          task={task}
-          selected={selectedCard?.number ?? null}
-          onSelect={openCard}
-        />
+        <StepBoard task={task} selected={selectedCard?.number ?? null} onSelect={openCard} />
       </div>
 
       {active && dialogOpen && selectedCard && (
@@ -612,10 +574,14 @@ function TaskDetail({
           draft={drafts[selectedCard.sessionId ?? ""] ?? ""}
           onDraftChange={onDraftChange}
           onSelectStep={selectStep}
-          onViewCurrent={current !== null && current !== selectedStep ? () => {
-            setFollowCurrent(true);
-            setSelectedStep(current);
-          } : undefined}
+          onViewCurrent={
+            current !== null && current !== selectedStep
+              ? () => {
+                  setFollowCurrent(true);
+                  setSelectedStep(current);
+                }
+              : undefined
+          }
           onClose={() => setDialogOpen(false)}
         />
       )}
@@ -644,14 +610,10 @@ function TaskDetail({
   );
 }
 
-function statusNote(
-  task: TaskView,
-): { text: string; tone: "warning" | "error" } | null {
+function statusNote(task: TaskView): { text: string; tone: "warning" | "error" } | null {
   switch (task.status) {
     case "ready":
-      return task.error
-        ? { text: `Could not start: ${task.error}`, tone: "error" }
-        : null;
+      return task.error ? { text: `Could not start: ${task.error}`, tone: "error" } : null;
     case "running":
       return null;
     case "paused":
@@ -662,8 +624,6 @@ function statusNote(
           }
         : null;
     case "done":
-      return task.error
-        ? { text: `All steps completed. ${task.error}`, tone: "warning" }
-        : null;
+      return task.error ? { text: `All steps completed. ${task.error}`, tone: "warning" } : null;
   }
 }

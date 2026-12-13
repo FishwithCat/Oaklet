@@ -47,14 +47,8 @@ test("Command+N opens a new session in chat and a new tab in the terminal", () =
     agentShortcut(press({ key: "n", metaKey: true }), "terminal", false, "mac"),
     "new-terminal",
   );
-  assert.equal(
-    agentShortcut(press({ key: "n", ctrlKey: true }), "terminal", false, "mac"),
-    null,
-  );
-  assert.equal(
-    agentShortcut(press({ key: "n", metaKey: true }), "git", false, "mac"),
-    null,
-  );
+  assert.equal(agentShortcut(press({ key: "n", ctrlKey: true }), "terminal", false, "mac"), null);
+  assert.equal(agentShortcut(press({ key: "n", metaKey: true }), "git", false, "mac"), null);
   assert.equal(agentShortcut(press({ key: "n" }), "chat", false, "mac"), null);
 });
 
@@ -79,14 +73,8 @@ test("Windows uses Control for the same session shortcuts", () => {
     agentShortcut(press({ key: "w", ctrlKey: true }), "terminal", false, "windows"),
     null,
   );
-  assert.equal(
-    agentShortcut(press({ key: "x", ctrlKey: true }), "chat", false, "windows"),
-    null,
-  );
-  assert.equal(
-    agentShortcut(press({ key: "n", metaKey: true }), "chat", false, "windows"),
-    null,
-  );
+  assert.equal(agentShortcut(press({ key: "x", ctrlKey: true }), "chat", false, "windows"), null);
+  assert.equal(agentShortcut(press({ key: "n", metaKey: true }), "chat", false, "windows"), null);
   assert.equal(
     agentShortcut(press({ key: "w", ctrlKey: true, shiftKey: true }), "chat", false, "windows"),
     null,
@@ -103,19 +91,12 @@ test("Windows keeps Control+X and Control+C for editing", () => {
     ),
     null,
   );
-  assert.equal(
-    agentShortcut(press({ key: "c", ctrlKey: true }), "chat", true, "windows"),
-    "stop",
-  );
-  assert.equal(
-    agentShortcut(press({ key: "v", ctrlKey: true }), "chat", false, "windows"),
-    null,
-  );
+  assert.equal(agentShortcut(press({ key: "c", ctrlKey: true }), "chat", true, "windows"), "stop");
+  assert.equal(agentShortcut(press({ key: "v", ctrlKey: true }), "chat", false, "windows"), null);
 });
 
 test("the primary key label follows the platform", () => {
-  const hostPlatform =
-    { darwin: "mac", linux: "linux" }[process.platform] ?? "windows";
+  const hostPlatform = { darwin: "mac", linux: "linux" }[process.platform] ?? "windows";
   assert.equal(primaryKeyLabel("mac"), "⌘");
   assert.equal(primaryKeyLabel("windows"), "Ctrl");
   assert.equal(primaryKeyLabel("linux"), "Ctrl");
@@ -135,21 +116,12 @@ test("Linux reuses the Control shortcuts", () => {
     agentShortcut(press({ key: "n", ctrlKey: true }), "terminal", false, "linux"),
     "new-terminal",
   );
-  assert.equal(
-    agentShortcut(press({ key: "n", metaKey: true }), "chat", false, "linux"),
-    null,
-  );
+  assert.equal(agentShortcut(press({ key: "n", metaKey: true }), "chat", false, "linux"), null);
 });
 
 test("Command+R opens session history only in the chat view", () => {
-  assert.equal(
-    agentShortcut(press({ key: "r", metaKey: true }), "chat", false, "mac"),
-    "history",
-  );
-  assert.equal(
-    agentShortcut(press({ key: "r", metaKey: true }), "terminal", false, "mac"),
-    null,
-  );
+  assert.equal(agentShortcut(press({ key: "r", metaKey: true }), "chat", false, "mac"), "history");
+  assert.equal(agentShortcut(press({ key: "r", metaKey: true }), "terminal", false, "mac"), null);
   assert.equal(
     agentShortcut(press({ key: "r", metaKey: true, shiftKey: true }), "chat", false, "mac"),
     null,
@@ -157,24 +129,11 @@ test("Command+R opens session history only in the chat view", () => {
 });
 
 test("Command+P opens file search only in the files view", () => {
+  assert.equal(agentShortcut(press({ key: "p", metaKey: true }), "files", false), "quick-open");
+  assert.equal(agentShortcut(press({ key: "p", ctrlKey: true }), "files", false), "quick-open");
+  assert.equal(agentShortcut(press({ key: "p", metaKey: true }), "chat", false), null);
   assert.equal(
-    agentShortcut(press({ key: "p", metaKey: true }), "files", false),
-    "quick-open",
-  );
-  assert.equal(
-    agentShortcut(press({ key: "p", ctrlKey: true }), "files", false),
-    "quick-open",
-  );
-  assert.equal(
-    agentShortcut(press({ key: "p", metaKey: true }), "chat", false),
-    null,
-  );
-  assert.equal(
-    agentShortcut(
-      press({ key: "p", metaKey: true, shiftKey: true }),
-      "files",
-      false,
-    ),
+    agentShortcut(press({ key: "p", metaKey: true, shiftKey: true }), "files", false),
     null,
   );
 });
@@ -188,21 +147,10 @@ test("Command+X closes the active chat tab unless text is selected", () => {
     agentShortcut(press({ key: "x", metaKey: true }), "chat", true, "mac"),
     "close-session",
   );
+  assert.equal(agentShortcut(press({ key: "x", metaKey: true }), "terminal", false, "mac"), null);
+  assert.equal(agentShortcut(press({ key: "x", ctrlKey: true }), "chat", false, "mac"), null);
   assert.equal(
-    agentShortcut(press({ key: "x", metaKey: true }), "terminal", false, "mac"),
-    null,
-  );
-  assert.equal(
-    agentShortcut(press({ key: "x", ctrlKey: true }), "chat", false, "mac"),
-    null,
-  );
-  assert.equal(
-    agentShortcut(
-      press({ key: "x", metaKey: true, shiftKey: true }),
-      "chat",
-      false,
-      "mac",
-    ),
+    agentShortcut(press({ key: "x", metaKey: true, shiftKey: true }), "chat", false, "mac"),
     null,
   );
   assert.equal(
@@ -234,48 +182,20 @@ test("Command+X closes the active chat tab unless text is selected", () => {
 });
 
 test("Control+C stops a running session without hijacking the terminal or copy", () => {
-  assert.equal(
-    agentShortcut(press({ key: "c", ctrlKey: true }), "chat", true),
-    "stop",
-  );
-  assert.equal(
-    agentShortcut(press({ key: "c", ctrlKey: true }), "chat", false),
-    null,
-  );
-  assert.equal(
-    agentShortcut(press({ key: "c", ctrlKey: true }), "terminal", true),
-    null,
-  );
-  assert.equal(
-    agentShortcut(press({ key: "c", metaKey: true }), "chat", true),
-    null,
-  );
+  assert.equal(agentShortcut(press({ key: "c", ctrlKey: true }), "chat", true), "stop");
+  assert.equal(agentShortcut(press({ key: "c", ctrlKey: true }), "chat", false), null);
+  assert.equal(agentShortcut(press({ key: "c", ctrlKey: true }), "terminal", true), null);
+  assert.equal(agentShortcut(press({ key: "c", metaKey: true }), "chat", true), null);
 });
 
 test("Escape interrupts a running chat so it can send queued input", () => {
   assert.equal(agentShortcut(press({ key: "Escape" }), "chat", true), "interrupt");
   assert.equal(agentShortcut(press({ key: "Escape" }), "chat", false), null);
   assert.equal(agentShortcut(press({ key: "Escape", repeat: true }), "chat", true), null);
-  assert.equal(
-    agentShortcut(press({ key: "Escape" }), "terminal", true),
-    null,
-  );
-  assert.equal(
-    agentShortcut(press({ key: "Escape", isComposing: true }), "chat", true),
-    null,
-  );
-  assert.equal(
-    agentShortcut(
-      press({ key: "Escape", defaultPrevented: true }),
-      "chat",
-      true,
-    ),
-    null,
-  );
-  assert.equal(
-    agentShortcut(press({ key: "Escape", keyCode: 229 }), "chat", true),
-    null,
-  );
+  assert.equal(agentShortcut(press({ key: "Escape" }), "terminal", true), null);
+  assert.equal(agentShortcut(press({ key: "Escape", isComposing: true }), "chat", true), null);
+  assert.equal(agentShortcut(press({ key: "Escape", defaultPrevented: true }), "chat", true), null);
+  assert.equal(agentShortcut(press({ key: "Escape", keyCode: 229 }), "chat", true), null);
 });
 
 test("Enter sends only when no IME composition is active", () => {

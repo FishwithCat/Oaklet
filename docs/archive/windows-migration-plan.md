@@ -69,9 +69,9 @@ macOS 沿用现有 `v*` 标签发布流程，继续提供 Apple Silicon 和 Inte
 
 ## 发布验收表
 
-| 环境 | 必须通过的检查 |
-| --- | --- |
-| Windows CI | Rust 测试和 Clippy，前端及 helper 测试和构建，NSIS 产物生成，签名验证。 |
-| Windows 11 干净虚拟机 | 普通用户安装、启动、升级、卸载。检查 WebView2、会话恢复、Windows 快捷键、中文输入法和窗口关闭。 |
-| Windows 11 实际开发环境 | Git for Windows、中文和空格路径、CRLF 补丁、`/worktree`、终端以及前后台进程清理。启用 Node.js 后检查 Architecture 和 MCP。 |
-| macOS CI 和回归测试 | Apple Silicon 和 Intel 的安装包均能构建并启动。覆盖原有 `⌘` 快捷键、终端与进程清理、LF 和 CRLF 文件编辑、Git 与 worktree，以及从既有版本升级后恢复设置和会话。 |
+| 环境                    | 必须通过的检查                                                                                                                                                 |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Windows CI              | Rust 测试和 Clippy，前端及 helper 测试和构建，NSIS 产物生成，签名验证。                                                                                        |
+| Windows 11 干净虚拟机   | 普通用户安装、启动、升级、卸载。检查 WebView2、会话恢复、Windows 快捷键、中文输入法和窗口关闭。                                                                |
+| Windows 11 实际开发环境 | Git for Windows、中文和空格路径、CRLF 补丁、`/worktree`、终端以及前后台进程清理。启用 Node.js 后检查 Architecture 和 MCP。                                     |
+| macOS CI 和回归测试     | Apple Silicon 和 Intel 的安装包均能构建并启动。覆盖原有 `⌘` 快捷键、终端与进程清理、LF 和 CRLF 文件编辑、Git 与 worktree，以及从既有版本升级后恢复设置和会话。 |

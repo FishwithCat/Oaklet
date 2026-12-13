@@ -25,10 +25,7 @@ function contentLines(text: string): string[] {
 }
 
 /** Compatibility for earlier transcripts that stored only the two fragments. */
-function lineDiff(
-  oldLines: readonly string[],
-  newLines: readonly string[],
-): DiffRow[] {
+function lineDiff(oldLines: readonly string[], newLines: readonly string[]): DiffRow[] {
   if (oldLines.length === 0) {
     return newLines.map((text) => ({ kind: "add" as const, text }));
   }
@@ -62,9 +59,7 @@ function lineDiff(
       rows.push({ kind: "context", text: oldLines[i]! });
       i += 1;
       j += 1;
-    } else if (
-      table[(i + 1) * width + j]! >= table[i * width + j + 1]!
-    ) {
+    } else if (table[(i + 1) * width + j]! >= table[i * width + j + 1]!) {
       rows.push({ kind: "del", text: oldLines[i]! });
       i += 1;
     } else {

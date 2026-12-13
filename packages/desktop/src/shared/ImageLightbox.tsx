@@ -2,7 +2,15 @@ import { useEffect } from "react";
 import { createPortal } from "react-dom";
 
 /** Full-window preview for an inline image; click or Escape closes it. */
-export function ImageLightbox({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
+export function ImageLightbox({
+  src,
+  alt,
+  onClose,
+}: {
+  src: string;
+  alt: string;
+  onClose: () => void;
+}) {
   const dialog = document.querySelector<HTMLDialogElement>("dialog:modal");
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -23,7 +31,12 @@ export function ImageLightbox({ src, alt, onClose }: { src: string; alt: string;
 
   return createPortal(
     <div className="modal-backdrop image-preview-backdrop" onClick={onClose}>
-      <figure className="image-preview" role="dialog" aria-modal="true" aria-label={`Image preview: ${alt}`}>
+      <figure
+        className="image-preview"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Image preview: ${alt}`}
+      >
         <img src={src} alt={alt} />
         <figcaption>{alt}</figcaption>
       </figure>

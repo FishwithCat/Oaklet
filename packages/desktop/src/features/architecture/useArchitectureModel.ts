@@ -87,9 +87,7 @@ export function useArchitectureModel({
 
     setLoading(true);
     setLoadError("");
-    setLoad((previous) =>
-      previous && previous.root === selectedRoot ? previous : null,
-    );
+    setLoad((previous) => (previous && previous.root === selectedRoot ? previous : null));
     invoke<ArchitectureLoad>("architecture_load", {
       workspace,
       root: selectedRoot,
@@ -98,12 +96,7 @@ export function useArchitectureModel({
       .then((next) => {
         if (
           cancelled ||
-          !isCurrentLoad(
-            sequence,
-            loadSequenceRef.current,
-            next.workspace,
-            workspace,
-          )
+          !isCurrentLoad(sequence, loadSequenceRef.current, next.workspace, workspace)
         ) {
           return;
         }
@@ -146,10 +139,8 @@ export function useArchitectureModel({
     onRefresh();
   }
 
-  const currentLoad =
-    load && selectedRoot !== null && load.root === selectedRoot ? load : null;
-  const selectedModel =
-    discovery?.models.find((model) => model.root === selectedRoot) ?? null;
+  const currentLoad = load && selectedRoot !== null && load.root === selectedRoot ? load : null;
+  const selectedModel = discovery?.models.find((model) => model.root === selectedRoot) ?? null;
   const runtimeReady = discovery?.runtime.ready ?? false;
 
   return {

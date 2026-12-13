@@ -150,10 +150,7 @@ export function latestPlanVersion(items: readonly Item[]): number | null {
 }
 
 /** The card state that history restoration and the plan event share. */
-export function planBadge(
-  plan: PlanItem,
-  latestVersion: number | null,
-): PlanBadge {
+export function planBadge(plan: PlanItem, latestVersion: number | null): PlanBadge {
   if (plan.status === "accepted") {
     return { label: "Approved", tone: "accepted" };
   }
@@ -192,9 +189,7 @@ export function canConfirmPlan(
 
 export function confirmLabel(plan: PlanItem): string {
   if (plan.validation?.status === "required") return "Validation pending";
-  return plan.validation?.status === "verified"
-    ? "Implement plan"
-    : "Implement text plan";
+  return plan.validation?.status === "verified" ? "Implement plan" : "Implement text plan";
 }
 
 function count(value: number, singular: string, plural = `${singular}s`): string {
@@ -291,10 +286,7 @@ const IMPACT_GROUPS: Omit<PlanImpactGroup, "items">[] = [
   { kind: "removed", label: "Removed", symbol: "−" },
 ];
 
-function stepNumber(
-  refs: readonly string[],
-  steps: readonly PlanStep[],
-): number | null {
+function stepNumber(refs: readonly string[], steps: readonly PlanStep[]): number | null {
   const wanted = new Set(refs.filter(Boolean));
   const index = steps.findIndex((step) =>
     (step.components ?? []).some((component) => wanted.has(component)),
@@ -312,9 +304,7 @@ function relationRefs(change: PlanRelationChange): string[] {
 }
 
 function relationDetail(change: PlanRelationChange): string {
-  const route = `${change.sourceTitle || change.source} → ${
-    change.targetTitle || change.target
-  }`;
+  const route = `${change.sourceTitle || change.source} → ${change.targetTitle || change.target}`;
   return change.label ? `${route} · ${change.label}` : route;
 }
 
@@ -348,10 +338,7 @@ export function planImpactGroups(plan: PlanItem): PlanImpactGroup[] {
           id: element.id,
           kind: "modified" as const,
           label: element.title || element.id,
-          detail:
-            element.fields.length > 0
-              ? element.fields.join(", ")
-              : "Element updated",
+          detail: element.fields.length > 0 ? element.fields.join(", ") : "Element updated",
           refs,
           step: stepNumber(refs, steps),
         };
@@ -406,11 +393,7 @@ export function planImpactGroups(plan: PlanItem): PlanImpactGroup[] {
 }
 
 export function planHasReviewDetails(plan: PlanItem): boolean {
-  return Boolean(
-    plan.details?.changes?.trim() ||
-      plan.validation?.dsl ||
-      plan.validation?.diff,
-  );
+  return Boolean(plan.details?.changes?.trim() || plan.validation?.dsl || plan.validation?.diff);
 }
 
 export type CompareMode = "changes" | "as-is" | "to-be";

@@ -66,14 +66,24 @@ test("file search favors unstaged then untracked matches and skips absent files"
     { path: "gone-app.ts", status: "deleted", unstaged: true },
   ];
   assert.deepEqual(fileMentionOptions(files, changes, ""), [
-    "src/changed-app.ts", "docs/app-new.md", "app.ts", "src/staged-app.ts",
+    "src/changed-app.ts",
+    "docs/app-new.md",
+    "app.ts",
+    "src/staged-app.ts",
   ]);
   assert.deepEqual(fileMentionOptions(files, changes, "APP"), [
-    "src/changed-app.ts", "docs/app-new.md", "app.ts", "src/staged-app.ts",
+    "src/changed-app.ts",
+    "docs/app-new.md",
+    "app.ts",
+    "src/staged-app.ts",
   ]);
   assert.deepEqual(fileMentionOptions(files, changes, "src/stg"), ["src/staged-app.ts"]);
   assert.deepEqual(fileMentionOptions(files, changes, "missing"), []);
-  assert.deepEqual(fileMentionOptions(files, [], "app.ts"), ["app.ts", "src/staged-app.ts", "src/changed-app.ts"]);
+  assert.deepEqual(fileMentionOptions(files, [], "app.ts"), [
+    "app.ts",
+    "src/staged-app.ts",
+    "src/changed-app.ts",
+  ]);
 });
 
 test("completion filters by prefix and matches every command at /", () => {
@@ -93,15 +103,27 @@ test("completion filters by prefix and matches every command at /", () => {
 });
 
 test("commit completion is available at the start or after send modifiers", () => {
-  assert.deepEqual(mentionOptions("co").map(({ name }) => name), ["commit"]);
-  assert.deepEqual(mentionOptions("CO", "/QUEUE /worktree ").map(({ name }) => name), ["commit"]);
+  assert.deepEqual(
+    mentionOptions("co").map(({ name }) => name),
+    ["commit"],
+  );
+  assert.deepEqual(
+    mentionOptions("CO", "/QUEUE /worktree ").map(({ name }) => name),
+    ["commit"],
+  );
   assert.deepEqual(mentionOptions("co", "explain "), []);
   assert.deepEqual(mentionOptions("co", "> "), []);
 });
 
 test("task completion is available only at the start of a project chat", () => {
-  assert.deepEqual(mentionOptions("ta").map(({ name }) => name), ["task"]);
-  assert.deepEqual(mentionOptions("ta", "").map(({ name }) => name), ["task"]);
+  assert.deepEqual(
+    mentionOptions("ta").map(({ name }) => name),
+    ["task"],
+  );
+  assert.deepEqual(
+    mentionOptions("ta", "").map(({ name }) => name),
+    ["task"],
+  );
   assert.deepEqual(mentionOptions("ta", "please "), []);
   assert.deepEqual(mentionOptions("ta", "/queue "), []);
   assert.deepEqual(mentionOptions("ta", "", false), []);
@@ -146,15 +168,7 @@ test("inserting a command replaces the typed token and leaves a space", () => {
 });
 
 test("the desktop catalog matches the backend registry", () => {
-  const rust = readFileSync(
-    new URL("../../core/src/chat/mentions.rs", import.meta.url),
-    "utf8",
-  );
-  const names = [...rust.matchAll(/name: "([a-z0-9-]+)"/g)].map(
-    (match) => match[1],
-  );
-  assert.deepEqual(
-    MENTION_COMMANDS.map((command) => command.name).sort(),
-    names.sort(),
-  );
+  const rust = readFileSync(new URL("../../core/src/chat/mentions.rs", import.meta.url), "utf8");
+  const names = [...rust.matchAll(/name: "([a-z0-9-]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(MENTION_COMMANDS.map((command) => command.name).sort(), names.sort());
 });

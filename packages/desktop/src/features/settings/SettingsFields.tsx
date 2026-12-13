@@ -40,7 +40,10 @@ const PROXY_MODES = proxyOptions(detectPlatform());
 
 type SearchFields = Pick<AppConfig, "searchUrl" | "searchApiKey">;
 
-export function WebSearchSettings({ draft, onChange }: {
+export function WebSearchSettings({
+  draft,
+  onChange,
+}: {
   draft: SearchFields;
   onChange: (changes: Partial<SearchFields>) => void;
 }) {
@@ -55,8 +58,8 @@ export function WebSearchSettings({ draft, onChange }: {
           onChange={(event) => onChange({ searchUrl: event.target.value })}
         />
         <p className="field-hint">
-          Used by web_search. Empty defaults to the DeepSeek Search
-          API. The endpoint must speak the DeepSeek search API.
+          Used by web_search. Empty defaults to the DeepSeek Search API. The endpoint must speak the
+          DeepSeek search API.
         </p>
       </div>
 
@@ -70,9 +73,7 @@ export function WebSearchSettings({ draft, onChange }: {
           value={draft.searchApiKey}
           onChange={(event) => onChange({ searchApiKey: event.target.value })}
         />
-        <p className="field-hint">
-          Optional. Empty reuses the model API key.
-        </p>
+        <p className="field-hint">Optional. Empty reuses the model API key.</p>
       </div>
     </>
   );
@@ -80,7 +81,10 @@ export function WebSearchSettings({ draft, onChange }: {
 
 type CommandFields = Pick<AppConfig, "allowAllCommands" | "keepWorktreesOnArchive">;
 
-export function CommandSettings({ draft, onChange }: {
+export function CommandSettings({
+  draft,
+  onChange,
+}: {
   draft: CommandFields;
   onChange: (changes: Partial<CommandFields>) => void;
 }) {
@@ -95,9 +99,8 @@ export function CommandSettings({ draft, onChange }: {
         <span>
           <strong>Run commands without approval</strong>
           <span className="field-hint">
-            The agent runs run_command in this workspace without an
-            approval card. The sidebar toggle grants or revokes it for
-            this session. File tools never ask for approval, so this
+            The agent runs run_command in this workspace without an approval card. The sidebar
+            toggle grants or revokes it for this session. File tools never ask for approval, so this
             setting does not cover them.
           </span>
         </span>
@@ -106,13 +109,13 @@ export function CommandSettings({ draft, onChange }: {
         <input
           type="checkbox"
           checked={draft.keepWorktreesOnArchive}
-          onChange={(event) =>
-            onChange({ keepWorktreesOnArchive: event.target.checked })
-          }
+          onChange={(event) => onChange({ keepWorktreesOnArchive: event.target.checked })}
         />
         <span>
           <strong>Keep worktrees when archiving</strong>
-          <span className="field-hint">Keep the checkout and its files after archiving a chat.</span>
+          <span className="field-hint">
+            Keep the checkout and its files after archiving a chat.
+          </span>
         </span>
       </label>
       {detectPlatform() === "mac" && <ShellCommandSettings />}
@@ -121,9 +124,7 @@ export function CommandSettings({ draft, onChange }: {
 }
 
 function ShellCommandSettings() {
-  const [status, setStatus] = useState<
-    "installing" | "installed" | { error: string } | null
-  >(null);
+  const [status, setStatus] = useState<"installing" | "installed" | { error: string } | null>(null);
 
   async function install() {
     setStatus("installing");
@@ -141,29 +142,35 @@ function ShellCommandSettings() {
         {status === "installing" ? "Installing..." : "Install oak command"}
       </button>
       <p className="field-hint">
-        Installs to <code>~/.local/bin</code>. Add that directory to your shell's PATH
-        if needed, then run <code>oak .</code> from a project folder.
+        Installs to <code>~/.local/bin</code>. Add that directory to your shell's PATH if needed,
+        then run <code>oak .</code> from a project folder.
       </p>
       {status === "installed" && (
-        <p className="field-hint" role="status">Command installed.</p>
+        <p className="field-hint" role="status">
+          Command installed.
+        </p>
       )}
       {status && typeof status === "object" && (
-        <p className="error-text" role="alert">{status.error}</p>
+        <p className="error-text" role="alert">
+          {status.error}
+        </p>
       )}
     </div>
   );
 }
 
-export function NetworkSettings({ value, onChange }: {
+export function NetworkSettings({
+  value,
+  onChange,
+}: {
   value: ProxyMode;
   onChange: (value: ProxyMode) => void;
 }) {
   return (
     <>
       <p className="field-hint network-intro">
-        Model, web search, web fetch, and MCP requests all use this
-        choice. The Test button in the Model tab measures the
-        connection with the choice below before you save.
+        Model, web search, web fetch, and MCP requests all use this choice. The Test button in the
+        Model tab measures the connection with the choice below before you save.
       </p>
       <div role="radiogroup" aria-label="Proxy">
         {PROXY_MODES.map((option) => (
@@ -186,7 +193,10 @@ export function NetworkSettings({ value, onChange }: {
   );
 }
 
-export function AppearanceSettings({ value, onChange }: {
+export function AppearanceSettings({
+  value,
+  onChange,
+}: {
   value: Theme;
   onChange: (value: Theme) => void;
 }) {

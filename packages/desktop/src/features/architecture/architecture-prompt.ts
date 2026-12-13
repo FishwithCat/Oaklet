@@ -36,17 +36,13 @@ function targetSection(input: ArchitecturePromptInput): string {
   return `Target: update the existing model rooted at \`${root}\`.\nFiles to edit, preferring the smallest change that keeps the model coherent:\n${paths}${remainder}`;
 }
 
-function diagnosticsSection(
-  diagnostics: ArchitectureDiagnostic[] | undefined,
-): string {
+function diagnosticsSection(diagnostics: ArchitectureDiagnostic[] | undefined): string {
   if (!diagnostics || diagnostics.length === 0) return "";
   const listed = diagnostics
     .slice(0, MAX_LISTED_DIAGNOSTICS)
     .map(
       (diagnostic) =>
-        `- ${oneLine(diagnosticLocation(diagnostic))}: ${oneLine(
-          diagnostic.message,
-        )}`,
+        `- ${oneLine(diagnosticLocation(diagnostic))}: ${oneLine(diagnostic.message)}`,
     )
     .join("\n");
   return `\nCurrent validation diagnostics (fix these if they are real):\n${listed}\n`;

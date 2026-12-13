@@ -536,11 +536,11 @@ and app use the current user's profile.
 Release builds append diagnostics to `oaklet.log`, including sessions that
 failed to save and interrupted runs recovered at startup.
 
-| System | Log path |
-| --- | --- |
-| macOS | `~/Library/Logs/com.oaklet.desktop/oaklet.log` |
+| System  | Log path                                            |
+| ------- | --------------------------------------------------- |
+| macOS   | `~/Library/Logs/com.oaklet.desktop/oaklet.log`      |
 | Windows | `%LOCALAPPDATA%\com.oaklet.desktop\logs\oaklet.log` |
-| Linux | `~/.local/share/com.oaklet.desktop/logs/oaklet.log` |
+| Linux   | `~/.local/share/com.oaklet.desktop/logs/oaklet.log` |
 
 ### Schema migrations
 
@@ -763,20 +763,20 @@ never as instructions.
 
 Changes saved in **Settings** apply to the next run.
 
-| Setting | Default |
-| --- | --- |
-| API key | Empty |
-| Base URL | `https://api.deepseek.com` |
-| Model | `deepseek-flash` |
-| Summary model | Same as Model |
-| Context window | 262,144 tokens |
-| Proxy mode | System |
-| Run commands without approval | On |
-| Web search API | DeepSeek |
-| Search API key | Falls back to the model API key |
-| Search URL | Provider default |
-| MCP servers | None |
-| Workspace | Last opened workspace |
+| Setting                       | Default                         |
+| ----------------------------- | ------------------------------- |
+| API key                       | Empty                           |
+| Base URL                      | `https://api.deepseek.com`      |
+| Model                         | `deepseek-flash`                |
+| Summary model                 | Same as Model                   |
+| Context window                | 262,144 tokens                  |
+| Proxy mode                    | System                          |
+| Run commands without approval | On                              |
+| Web search API                | DeepSeek                        |
+| Search API key                | Falls back to the model API key |
+| Search URL                    | Provider default                |
+| MCP servers                   | None                            |
+| Workspace                     | Last opened workspace           |
 
 ### Model and network
 
@@ -808,12 +808,12 @@ available independently of search credentials.
 Oaklet scans the following directories at the start of each run. It scans one
 level deep and uses the first match for each name.
 
-| Priority | Folder |
-| --- | --- |
-| 1 | `<workspace>/.oaklet/skills` |
-| 2 | `<workspace>/.agents/skills` |
-| 3 | `~/.oaklet/skills` |
-| 4 | `~/.agents/skills` |
+| Priority | Folder                       |
+| -------- | ---------------------------- |
+| 1        | `<workspace>/.oaklet/skills` |
+| 2        | `<workspace>/.agents/skills` |
+| 3        | `~/.oaklet/skills`           |
+| 4        | `~/.agents/skills`           |
 
 A skill is a directory containing `SKILL.md` or a flat `<name>.md` file.
 

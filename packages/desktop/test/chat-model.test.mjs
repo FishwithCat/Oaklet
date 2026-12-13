@@ -120,10 +120,7 @@ test("isBlankTab only accepts an idle, unused tab", () => {
 test("merging a prompt preserves an existing composer draft", () => {
   assert.equal(mergeDraft("", "generated"), "generated");
   assert.equal(mergeDraft("my notes\n\n", "generated"), "my notes\n\ngenerated");
-  assert.equal(
-    mergeDraft("my notes\n\ngenerated", "generated"),
-    "my notes\n\ngenerated",
-  );
+  assert.equal(mergeDraft("my notes\n\ngenerated", "generated"), "my notes\n\ngenerated");
   assert.equal(mergeDraft("  ", "generated"), "generated");
 });
 
@@ -171,10 +168,7 @@ test("the context label reports the context size against the window", () => {
     formatRequestTitle(step),
     "last request · cache 95% · 38k/40k prompt · 900 completion",
   );
-  assert.equal(
-    formatUsageTitle(usage),
-    "60 steps · cache 87% · 1.2M/1.4M prompt · 48k completion",
-  );
+  assert.equal(formatUsageTitle(usage), "60 steps · cache 87% · 1.2M/1.4M prompt · 48k completion");
   assert.equal(formatCacheHitRate({ ...usage, cacheHitTokens: 0, cacheMissTokens: 0 }), "0%");
   assert.match(formatUsageTitle({ ...usage, steps: 1 }), /^1 step · /);
 });
@@ -194,42 +188,21 @@ test("the workdir shortens under the home directory", () => {
     "~/Workspace/Acorn",
   );
   assert.equal(formatWorkdir("/Users/linear", "/Users/linear"), "~");
-  assert.equal(
-    formatWorkdir("/Volumes/Work/Acorn", "/Users/linear"),
-    "/Volumes/Work/Acorn",
-  );
-  assert.equal(
-    formatWorkdir("/Users/linear2/Acorn", "/Users/linear"),
-    "/Users/linear2/Acorn",
-  );
-  assert.equal(
-    formatWorkdir("C:\\Users\\me\\project", "C:\\Users\\me"),
-    "~/project",
-  );
-  assert.equal(
-    formatWorkdir("/Users/linear/Workspace/Acorn", ""),
-    "/Users/linear/Workspace/Acorn",
-  );
+  assert.equal(formatWorkdir("/Volumes/Work/Acorn", "/Users/linear"), "/Volumes/Work/Acorn");
+  assert.equal(formatWorkdir("/Users/linear2/Acorn", "/Users/linear"), "/Users/linear2/Acorn");
+  assert.equal(formatWorkdir("C:\\Users\\me\\project", "C:\\Users\\me"), "~/project");
+  assert.equal(formatWorkdir("/Users/linear/Workspace/Acorn", ""), "/Users/linear/Workspace/Acorn");
 });
 
 test("the verbatim Windows prefix never reaches the title", () => {
-  assert.equal(
-    formatWorkdir("\\\\?\\C:\\Users\\me\\project", "C:\\Users\\me"),
-    "~/project",
-  );
+  assert.equal(formatWorkdir("\\\\?\\C:\\Users\\me\\project", "C:\\Users\\me"), "~/project");
   assert.equal(formatWorkdir("\\\\?\\C:\\Users\\me", "C:\\Users\\me"), "~");
-  assert.equal(
-    formatWorkdir("\\\\?\\C:\\Users\\me\\project", ""),
-    "C:\\Users\\me\\project",
-  );
+  assert.equal(formatWorkdir("\\\\?\\C:\\Users\\me\\project", ""), "C:\\Users\\me\\project");
   assert.equal(
     formatWorkdir("\\\\?\\UNC\\server\\share\\project", ""),
     "\\\\server\\share\\project",
   );
-  assert.equal(
-    formatWorkdir("c:/Users/me/project", "c:/Users/me"),
-    "~/project",
-  );
+  assert.equal(formatWorkdir("c:/Users/me/project", "c:/Users/me"), "~/project");
 });
 
 test("a displayed path reads the way Explorer shows it", () => {
@@ -255,10 +228,7 @@ test("context segments fill their share of the window and stop at the edge", () 
     contextSegmentWidths(segments, 8000).map((width) => Math.round(width)),
     [38, 13],
   );
-  const crowded = contextSegmentWidths(
-    [{ tokens: 6000 }, { tokens: 4000 }],
-    5000,
-  );
+  const crowded = contextSegmentWidths([{ tokens: 6000 }, { tokens: 4000 }], 5000);
   assert.equal(
     crowded.reduce((sum, width) => sum + width, 0),
     100,
@@ -270,10 +240,7 @@ test("context segments fill their share of the window and stop at the edge", () 
 test("the context plant stays visible for restored sessions without usage", () => {
   assert.equal(shouldShowContextGauge(null, true), true);
   assert.equal(shouldShowContextGauge(null, false), false);
-  assert.equal(
-    shouldShowContextGauge({ used: 1600, window: 262144 }, false),
-    true,
-  );
+  assert.equal(shouldShowContextGauge({ used: 1600, window: 262144 }, false), true);
 });
 
 test("the composer model label keeps only the last provider segment", () => {

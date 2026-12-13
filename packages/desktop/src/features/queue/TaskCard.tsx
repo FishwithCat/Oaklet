@@ -24,16 +24,8 @@ type CardChatProps = {
   session: SessionView | undefined;
   active: boolean;
   loadSession: (id: string) => Promise<boolean>;
-  sendToSession: (
-    id: string,
-    text: string,
-    mode?: SendMode,
-  ) => Promise<boolean>;
-  onApproval: (
-    sessionId: string,
-    item: ToolItem,
-    choice: ApprovalChoice,
-  ) => void;
+  sendToSession: (id: string, text: string, mode?: SendMode) => Promise<boolean>;
+  onApproval: (sessionId: string, item: ToolItem, choice: ApprovalChoice) => void;
   draft: string;
   onDraftChange: (sessionId: string, text: string, sent?: string) => void;
 };
@@ -109,11 +101,15 @@ export function TaskCardDialog({
               <ArrowRightRegular size={13} aria-hidden="true" />
             </button>
             {onViewCurrent && (
-              <button type="button" className="ghost" onClick={() => {
-                setShowChat(false);
-                onViewCurrent();
-                titleRef.current?.focus({ preventScroll: true });
-              }}>
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => {
+                  setShowChat(false);
+                  onViewCurrent();
+                  titleRef.current?.focus({ preventScroll: true });
+                }}
+              >
                 View current step
               </button>
             )}
@@ -129,16 +125,14 @@ export function TaskCardDialog({
         </div>
         <div className="queue-step-modal-title">
           <div className="queue-card-heading">
-            <span className="queue-card-number">
-              {String(step.number).padStart(2, "0")}
-            </span>
-            <h2 ref={titleRef} id={titleId} tabIndex={-1} aria-live="polite">{step.title}</h2>
+            <span className="queue-card-number">{String(step.number).padStart(2, "0")}</span>
+            <h2 ref={titleRef} id={titleId} tabIndex={-1} aria-live="polite">
+              {step.title}
+            </h2>
             <span className="queue-step-state" data-status={stepColumn(step, current)}>
               {stepStatusLabel(step, current)}
             </span>
-            {step.attempt > 0 && (
-              <span className="queue-card-attempt">Attempt {step.attempt}</span>
-            )}
+            {step.attempt > 0 && <span className="queue-card-attempt">Attempt {step.attempt}</span>}
           </div>
           {sessionId && (
             <button
@@ -195,15 +189,13 @@ function TaskCardChat({
   const threadRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
   const current = step.number === currentStepNumber(task);
-  const live =
-    task.status === "running" && step.status === "running" && current;
+  const live = task.status === "running" && step.status === "running" && current;
 
   // The transcript stays mounted while details are open, so only follow new
   // messages once it is visible and the user has not scrolled up.
   useLayoutEffect(() => {
     const thread = threadRef.current;
-    if (thread && active && stickToBottom.current)
-      thread.scrollTop = thread.scrollHeight;
+    if (thread && active && stickToBottom.current) thread.scrollTop = thread.scrollHeight;
   }, [active, session?.items, session?.pending.length]);
 
   useEffect(() => {
@@ -218,10 +210,7 @@ function TaskCardChat({
   }, [active, sessionId, session, loadAttempt, failedAttempt]);
 
   return (
-    <section
-      className="queue-card-chat"
-      aria-label={`Card ${step.number} chat`}
-    >
+    <section className="queue-card-chat" aria-label={`Card ${step.number} chat`}>
       <div
         className="queue-card-thread"
         role="region"
@@ -230,8 +219,7 @@ function TaskCardChat({
         ref={threadRef}
         onScroll={(event) => {
           const thread = event.currentTarget;
-          stickToBottom.current =
-            thread.scrollHeight - thread.scrollTop - thread.clientHeight < 40;
+          stickToBottom.current = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 40;
         }}
       >
         {session ? (
@@ -310,10 +298,7 @@ export function TaskCardDetail({ task, step }: { task: TaskView; step: TaskStepV
   const sha = step.commitSha;
 
   return (
-    <section
-      className="queue-card-detail"
-      aria-label={`Card ${step.number} details`}
-    >
+    <section className="queue-card-detail" aria-label={`Card ${step.number} details`}>
       <header className="queue-card-head">
         {step.summary && (
           <div className="queue-card-summary">
@@ -377,18 +362,8 @@ export function TaskCardDetail({ task, step }: { task: TaskView; step: TaskStepV
   );
 }
 
-function TaskCardDiff({
-  taskId,
-  step,
-  sha,
-}: {
-  taskId: string;
-  step: number;
-  sha: string;
-}) {
-  const [diff, setDiff] = useState<
-    CardDiff | { error: string } | "loading" | null
-  >(null);
+function TaskCardDiff({ taskId, step, sha }: { taskId: string; step: number; sha: string }) {
+  const [diff, setDiff] = useState<CardDiff | { error: string } | "loading" | null>(null);
   const requested = useRef(false);
 
   return (
@@ -398,12 +373,9 @@ function TaskCardDiff({
         if (!event.currentTarget.open || requested.current) return;
         requested.current = true;
         setDiff("loading");
-        void invoke<CardDiff>("task_step_diff", { taskId, step }).then(
-          setDiff,
-          (error) => {
-            setDiff({ error: errorText(error) });
-          },
-        );
+        void invoke<CardDiff>("task_step_diff", { taskId, step }).then(setDiff, (error) => {
+          setDiff({ error: errorText(error) });
+        });
       }}
     >
       <summary>

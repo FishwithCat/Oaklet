@@ -1,4 +1,15 @@
-import { Fragment, lazy, Suspense, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type Ref } from "react";
+import {
+  Fragment,
+  lazy,
+  Suspense,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type Ref,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import {
@@ -20,7 +31,17 @@ import { HtmlPreview } from "./HtmlPreview";
 import { fileLanguage } from "./file-language";
 import { previewFontShortcut } from "../../app/shortcuts";
 import { changedLines, isImagePath, parseDiff, type ChangedLine } from "../source-control/git-diff";
-import { absolutePath, breadcrumbParts, editorText, isHtmlPath, isMarkdownPath, pathWithin, savedText, type FileChange, type FileEntry } from "./file-model";
+import {
+  absolutePath,
+  breadcrumbParts,
+  editorText,
+  isHtmlPath,
+  isMarkdownPath,
+  pathWithin,
+  savedText,
+  type FileChange,
+  type FileEntry,
+} from "./file-model";
 
 import { FileTree } from "./FileTree";
 import { FileSearch } from "./FileSearch";
@@ -44,7 +65,16 @@ type Document = { path: string; original: string; content: string };
 type ImageDocument = { path: string; src: string };
 type LineReveal = { path: string; line: number; endLine: number };
 
-export default function Files({ ref, active, workspace, refreshToken, changes, onRefresh, onSaved, onQuote }: {
+export default function Files({
+  ref,
+  active,
+  workspace,
+  refreshToken,
+  changes,
+  onRefresh,
+  onSaved,
+  onQuote,
+}: {
   ref?: Ref<FilesHandle>;
   active: boolean;
   workspace: string;
@@ -64,7 +94,10 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
   const [previewRevision, setPreviewRevision] = useState(0);
   const [previewFontSize, setPreviewFontSize] = useState(PREVIEW_FONT_SIZE_DEFAULT);
   const [syntax, setSyntax] = useState<Extension>([]);
-  const [lineMarks, setLineMarks] = useState<{ path: string; marks: readonly ChangedLine[] } | null>(null);
+  const [lineMarks, setLineMarks] = useState<{
+    path: string;
+    marks: readonly ChangedLine[];
+  } | null>(null);
   const [browserWidth, setBrowserWidth] = useState(300);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [revealToken, setRevealToken] = useState(0);
@@ -93,7 +126,12 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
     busyRef.current = true;
     setBusy(true);
     try {
-      return await confirm("Discard unsaved file changes?", { title: "Unsaved changes", kind: "warning", okLabel: "Discard", cancelLabel: "Keep editing" });
+      return await confirm("Discard unsaved file changes?", {
+        title: "Unsaved changes",
+        kind: "warning",
+        okLabel: "Discard",
+        cancelLabel: "Keep editing",
+      });
     } catch (err) {
       setError(errorText(err));
       return false;
@@ -106,7 +144,9 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
   useImperativeHandle(ref, () => ({
     canLeave,
     hasUnsaved: () => dirtyRef.current || busyRef.current,
-    open: (path, line, endLine) => { void openFile(path, isMarkdownPath(path), line, endLine); },
+    open: (path, line, endLine) => {
+      void openFile(path, isMarkdownPath(path), line, endLine);
+    },
     closeDocument,
     quickOpen: () => setSearchOpen(true),
   }));
@@ -114,10 +154,15 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
   useEffect(() => {
     let cancelled = false;
     setSyntax([]);
-    if (document) void fileLanguage(document.path)
-      .then((value) => { if (!cancelled && value) setSyntax(value); })
-      .catch(() => {}); // Plain text remains usable if a language chunk cannot load.
-    return () => { cancelled = true; };
+    if (document)
+      void fileLanguage(document.path)
+        .then((value) => {
+          if (!cancelled && value) setSyntax(value);
+        })
+        .catch(() => {}); // Plain text remains usable if a language chunk cannot load.
+    return () => {
+      cancelled = true;
+    };
   }, [document?.path]);
 
   useEffect(() => {
@@ -162,11 +207,13 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
       .catch(() => {
         if (!cancelled) setLineMarks({ path, marks: NO_CHANGES });
       });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [document?.path, dirty, changes]);
 
   async function openFile(path: string, previewMarkdown = false, line?: number, endLine?: number) {
-    if (!await canLeave()) return;
+    if (!(await canLeave())) return;
     busyRef.current = true;
     setBusy(true);
     setError("");
@@ -188,8 +235,12 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
         setPreview(previewMarkdown && line === undefined);
         setReveal(line === undefined ? null : { path, line, endLine: endLine ?? line });
       }
-    } catch (err) { setError(errorText(err)); }
-    finally { busyRef.current = false; setBusy(false); }
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
   }
 
   async function save() {
@@ -199,12 +250,21 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
     setError("");
     try {
       const content = savedText(document.content, document.original);
-      await invoke("files_save", { workspace, path: document.path, original: document.original, content });
+      await invoke("files_save", {
+        workspace,
+        path: document.path,
+        original: document.original,
+        content,
+      });
       setDocument({ ...document, original: content });
       dirtyRef.current = false;
       onSaved();
-    } catch (err) { setError(errorText(err)); }
-    finally { busyRef.current = false; setBusy(false); }
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
   }
 
   async function copyPath(path: string) {
@@ -226,13 +286,17 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
     try {
       if (name === undefined) {
         const target = entry.directory ? `the folder “${path}” and all its contents` : `“${path}”`;
-        const unsaved = affected && dirtyRef.current ? " Unsaved changes to the open file will be lost." : "";
-        if (!await confirm(`Permanently delete ${target}?${unsaved}`, {
-          title: entry.directory ? "Delete folder" : "Delete file",
-          kind: "warning",
-          okLabel: "Delete",
-          cancelLabel: "Cancel",
-        })) return;
+        const unsaved =
+          affected && dirtyRef.current ? " Unsaved changes to the open file will be lost." : "";
+        if (
+          !(await confirm(`Permanently delete ${target}?${unsaved}`, {
+            title: entry.directory ? "Delete folder" : "Delete file",
+            kind: "warning",
+            okLabel: "Delete",
+            cancelLabel: "Cancel",
+          }))
+        )
+          return;
         await invoke("files_delete", { workspace, path });
         if (affected) closeDocument();
         return { path: null };
@@ -253,13 +317,21 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
   }
 
   return (
-    <section className="files-panel" hidden={!active} aria-label="Files" onKeyDown={(event) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        void save();
-      }
-    }}>
-      <div className="files-body" style={{ "--files-browser-width": `${browserWidth}px` } as CSSProperties}>
+    <section
+      className="files-panel"
+      hidden={!active}
+      aria-label="Files"
+      onKeyDown={(event) => {
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+          event.preventDefault();
+          void save();
+        }
+      }}
+    >
+      <div
+        className="files-body"
+        style={{ "--files-browser-width": `${browserWidth}px` } as CSSProperties}
+      >
         <FileTree
           workspace={workspace}
           active={active}
@@ -268,70 +340,178 @@ export default function Files({ ref, active, workspace, refreshToken, changes, o
           selected={openPath}
           revealToken={revealToken}
           busy={busy}
-          onOpen={(path) => { if (path !== openPath) void openFile(path); }}
+          onOpen={(path) => {
+            if (path !== openPath) void openFile(path);
+          }}
           onCopyPath={copyPath}
           onMutate={mutateEntry}
           onRefresh={onRefresh}
           onError={setError}
         />
-        <span className="sr-only" role="status">{copiedPath !== null ? "Path copied." : ""}</span>
+        <span className="sr-only" role="status">
+          {copiedPath !== null ? "Path copied." : ""}
+        </span>
         <PaneResizer width={browserWidth} label="Resize file browser" onChange={setBrowserWidth} />
         <div className="files-document">
-          {error && <p role="alert" className="files-error">{error}</p>}
-          {openPath ? <>
-            <div className="files-toolbar">
-              <nav className="files-breadcrumbs" aria-label="File path" title={openPath}>
-                {breadcrumbParts(workspace, openPath).map((part, index, parts) => {
-                  const last = index === parts.length - 1;
-                  return (
-                    <Fragment key={`${index}:${part}`}>
-                      {index > 0 && <RightSmallRegular className="files-crumb-sep" size={10} aria-hidden="true" />}
-                      <span className={`files-crumb${last ? " files-crumb-file" : ""}`} aria-current={last ? "page" : undefined}>
-                        {last && <Document2Regular size={12} aria-hidden="true" />}
-                        <span className="files-crumb-label">{part}</span>
-                        {last && document && dirty && <><span className="files-dirty" aria-hidden="true">●</span><span className="sr-only">Unsaved changes</span></>}
-                      </span>
-                    </Fragment>
-                  );
-                })}
-              </nav>
-              <button
-                type="button"
-                className="ghost icon-button"
-                aria-label="Copy file path"
-                title={copiedPath === openPath ? "File path copied" : "Copy file path"}
-                onClick={() => void copyPath(openPath)}
-              >
-                {copiedPath === openPath
-                  ? <CheckRegular size={14} aria-hidden="true" />
-                  : <CopyRegular size={14} aria-hidden="true" />}
-              </button>
-              <div className="files-actions">
-                {html && preview
-                  ? <button className="ghost icon-button" aria-label="Reload preview" title="Reload preview" onClick={() => setPreviewRevision((revision) => revision + 1)}><Refresh3Regular size={14} /></button>
-                  : <button className="ghost icon-button" disabled={busy} aria-label="Reload file" title="Reload file" onClick={() => void openFile(openPath)}><Refresh3Regular size={14} /></button>}
-                {document && (html || isMarkdownPath(document.path)) && <button className="ghost icon-button" aria-label="Preview" title={preview ? "Show source" : "Preview"} aria-pressed={preview} onClick={() => setPreview(!preview)}>{preview ? <CodeRegular size={14} /> : <EyeRegular size={14} />}</button>}
-                <button className="ghost icon-button" disabled={busy} aria-label="Close file" title="Close file" onClick={async () => { if (await canLeave()) closeDocument(); }}><CloseRegular size={14} /></button>
+          {error && (
+            <p role="alert" className="files-error">
+              {error}
+            </p>
+          )}
+          {openPath ? (
+            <>
+              <div className="files-toolbar">
+                <nav className="files-breadcrumbs" aria-label="File path" title={openPath}>
+                  {breadcrumbParts(workspace, openPath).map((part, index, parts) => {
+                    const last = index === parts.length - 1;
+                    return (
+                      <Fragment key={`${index}:${part}`}>
+                        {index > 0 && (
+                          <RightSmallRegular
+                            className="files-crumb-sep"
+                            size={10}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span
+                          className={`files-crumb${last ? " files-crumb-file" : ""}`}
+                          aria-current={last ? "page" : undefined}
+                        >
+                          {last && <Document2Regular size={12} aria-hidden="true" />}
+                          <span className="files-crumb-label">{part}</span>
+                          {last && document && dirty && (
+                            <>
+                              <span className="files-dirty" aria-hidden="true">
+                                ●
+                              </span>
+                              <span className="sr-only">Unsaved changes</span>
+                            </>
+                          )}
+                        </span>
+                      </Fragment>
+                    );
+                  })}
+                </nav>
+                <button
+                  type="button"
+                  className="ghost icon-button"
+                  aria-label="Copy file path"
+                  title={copiedPath === openPath ? "File path copied" : "Copy file path"}
+                  onClick={() => void copyPath(openPath)}
+                >
+                  {copiedPath === openPath ? (
+                    <CheckRegular size={14} aria-hidden="true" />
+                  ) : (
+                    <CopyRegular size={14} aria-hidden="true" />
+                  )}
+                </button>
+                <div className="files-actions">
+                  {html && preview ? (
+                    <button
+                      className="ghost icon-button"
+                      aria-label="Reload preview"
+                      title="Reload preview"
+                      onClick={() => setPreviewRevision((revision) => revision + 1)}
+                    >
+                      <Refresh3Regular size={14} />
+                    </button>
+                  ) : (
+                    <button
+                      className="ghost icon-button"
+                      disabled={busy}
+                      aria-label="Reload file"
+                      title="Reload file"
+                      onClick={() => void openFile(openPath)}
+                    >
+                      <Refresh3Regular size={14} />
+                    </button>
+                  )}
+                  {document && (html || isMarkdownPath(document.path)) && (
+                    <button
+                      className="ghost icon-button"
+                      aria-label="Preview"
+                      title={preview ? "Show source" : "Preview"}
+                      aria-pressed={preview}
+                      onClick={() => setPreview(!preview)}
+                    >
+                      {preview ? <CodeRegular size={14} /> : <EyeRegular size={14} />}
+                    </button>
+                  )}
+                  <button
+                    className="ghost icon-button"
+                    disabled={busy}
+                    aria-label="Close file"
+                    title="Close file"
+                    onClick={async () => {
+                      if (await canLeave()) closeDocument();
+                    }}
+                  >
+                    <CloseRegular size={14} />
+                  </button>
+                </div>
               </div>
-            </div>
-            {image ? <div className="files-image"><button type="button" className="files-image-button" title="Enlarge image" aria-label={`Enlarge ${image.path}`} onClick={() => setEnlarged(true)}><img src={image.src} alt={image.path} /></button></div> :
-              document && (preview ? (html
-                ? active && <HtmlPreview key={`${document.path}:${previewRevision}`} workspace={workspace} path={document.path} content={document.content} />
-                : <div className="files-preview" style={{ "--files-preview-font-size": `${previewFontSize}px` } as CSSProperties}><MarkdownText text={document.content} /></div>) :
-                <Suspense fallback={<div className="files-editor" />}>
-                  <FileEditor key={document.path} path={document.path} value={document.content} syntax={syntax} readOnly={busy}
-                    reveal={reveal?.path === document.path ? reveal : null}
-                    onQuote={active ? onQuote : undefined}
-                    marks={lineMarks?.path === document.path ? lineMarks.marks : NO_CHANGES}
-                    onChange={(content) => {
-                      dirtyRef.current = content !== baseline;
-                      setDocument({ ...document, content });
-                    }} />
-                </Suspense>)}
-          </> : <div className="files-empty files-placeholder">Select a file to view or edit.</div>}
+              {image ? (
+                <div className="files-image">
+                  <button
+                    type="button"
+                    className="files-image-button"
+                    title="Enlarge image"
+                    aria-label={`Enlarge ${image.path}`}
+                    onClick={() => setEnlarged(true)}
+                  >
+                    <img src={image.src} alt={image.path} />
+                  </button>
+                </div>
+              ) : (
+                document &&
+                (preview ? (
+                  html ? (
+                    active && (
+                      <HtmlPreview
+                        key={`${document.path}:${previewRevision}`}
+                        workspace={workspace}
+                        path={document.path}
+                        content={document.content}
+                      />
+                    )
+                  ) : (
+                    <div
+                      className="files-preview"
+                      style={
+                        { "--files-preview-font-size": `${previewFontSize}px` } as CSSProperties
+                      }
+                    >
+                      <MarkdownText text={document.content} />
+                    </div>
+                  )
+                ) : (
+                  <Suspense fallback={<div className="files-editor" />}>
+                    <FileEditor
+                      key={document.path}
+                      path={document.path}
+                      value={document.content}
+                      syntax={syntax}
+                      readOnly={busy}
+                      reveal={reveal?.path === document.path ? reveal : null}
+                      onQuote={active ? onQuote : undefined}
+                      marks={lineMarks?.path === document.path ? lineMarks.marks : NO_CHANGES}
+                      onChange={(content) => {
+                        dirtyRef.current = content !== baseline;
+                        setDocument({ ...document, content });
+                      }}
+                    />
+                  </Suspense>
+                ))
+              )}
+            </>
+          ) : (
+            <div className="files-empty files-placeholder">Select a file to view or edit.</div>
+          )}
         </div>
       </div>
-      {active && image && enlarged && <ImageLightbox src={image.src} alt={image.path} onClose={() => setEnlarged(false)} />}
+      {active && image && enlarged && (
+        <ImageLightbox src={image.src} alt={image.path} onClose={() => setEnlarged(false)} />
+      )}
       {searchOpen && (
         <FileSearch
           workspace={workspace}

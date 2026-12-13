@@ -41,11 +41,7 @@
     ],
     "linux": {
       "deb": {
-        "depends": [
-          "libwebkit2gtk-4.1-0",
-          "libgtk-3-0",
-          "libssl3t64"
-        ]
+        "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libssl3t64"]
       }
     },
     "macOS": {
@@ -67,9 +63,7 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENCMzM2MjVGOUEwMjdGNTUKUldSVmZ3S2FYMkl6eTF3dWF3VUhYMTFZZDNLeVVjdlhCOUpsdGk1b3NpK2VlRHptUlBJdmVwU3gK",
-      "endpoints": [
-        "https://github.com/FishwithCat/Oaklet/releases/latest/download/latest.json"
-      ],
+      "endpoints": ["https://github.com/FishwithCat/Oaklet/releases/latest/download/latest.json"],
       "requireSignedVersion": true,
       "windows": {
         "installMode": "passive"

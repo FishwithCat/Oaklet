@@ -1,22 +1,10 @@
-import {
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type MouseEvent,
-  type PointerEvent,
-} from "react";
+import { useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 
 const DRAG_THRESHOLD = 4;
 
 /** Move one item, returning the same array when the index does not change. */
 export function moveItem<T>(items: T[], from: number, to: number): T[] {
-  if (
-    from === to ||
-    from < 0 ||
-    to < 0 ||
-    from >= items.length ||
-    to >= items.length
-  ) {
+  if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length) {
     return items;
   }
   const next = [...items];
@@ -33,9 +21,7 @@ export function moveItem<T>(items: T[], from: number, to: number): T[] {
  */
 export function useTabDrag(onMove: (from: number, to: number) => void) {
   const [draggingId, setDraggingId] = useState<string | null>(null);
-  const drag = useRef<{ id: string; startX: number; tab: HTMLElement } | null>(
-    null,
-  );
+  const drag = useRef<{ id: string; startX: number; tab: HTMLElement } | null>(null);
   const moved = useRef(false);
   const suppressClick = useRef(false);
 
@@ -73,10 +59,7 @@ export function useTabDrag(onMove: (from: number, to: number) => void) {
 
   function start(id: string, event: PointerEvent<HTMLElement>) {
     suppressClick.current = false;
-    if (
-      event.button !== 0 ||
-      (event.target as HTMLElement).closest(".view-tab-close")
-    ) {
+    if (event.button !== 0 || (event.target as HTMLElement).closest(".view-tab-close")) {
       return;
     }
     drag.current = { id, startX: event.clientX, tab: event.currentTarget };
@@ -99,9 +82,7 @@ export function useTabDrag(onMove: (from: number, to: number) => void) {
     const strip = tab.parentElement;
     if (!strip) return;
     const from = [...strip.children].indexOf(tab);
-    const to =
-      from +
-      (event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0);
+    const to = from + (event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0);
     if (to === from || to < 0 || to >= strip.children.length) return;
     event.preventDefault();
     onMove(from, to);

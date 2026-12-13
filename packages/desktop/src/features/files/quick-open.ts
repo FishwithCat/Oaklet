@@ -24,11 +24,7 @@ function fuzzy(text: string, query: string): number | null {
  * Rank workspace files for a quick-open query. Filename matches beat path
  * matches, and contiguous or earlier matches beat scattered ones.
  */
-export function matchFiles(
-  files: readonly string[],
-  query: string,
-  limit = 100,
-): string[] {
+export function matchFiles(files: readonly string[], query: string, limit = 100): string[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return files.slice(0, limit);
 

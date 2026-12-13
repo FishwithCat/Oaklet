@@ -1,6 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { absolutePath, ancestorDirectories, breadcrumbParts, changeMarkers, fileTreeRows, isMarkdownPath, isWindowsPath, lineSeparator, editorText, pathWithin, savedText, treeKey } from "../src/features/files/file-model.ts";
+import {
+  absolutePath,
+  ancestorDirectories,
+  breadcrumbParts,
+  changeMarkers,
+  fileTreeRows,
+  isMarkdownPath,
+  isWindowsPath,
+  lineSeparator,
+  editorText,
+  pathWithin,
+  savedText,
+  treeKey,
+} from "../src/features/files/file-model.ts";
 
 test("breadcrumbs start at the workspace root and split workspace-relative paths on slashes", () => {
   assert.deepEqual(breadcrumbParts("/Users/me/acorn", "src/styles/theme.css"), [
@@ -14,10 +27,7 @@ test("breadcrumbs start at the workspace root and split workspace-relative paths
     "src",
     "main.ts",
   ]);
-  assert.deepEqual(breadcrumbParts("/Users/me/a\\b", "c\\d.txt"), [
-    "a\\b",
-    "c\\d.txt",
-  ]);
+  assert.deepEqual(breadcrumbParts("/Users/me/a\\b", "c\\d.txt"), ["a\\b", "c\\d.txt"]);
 });
 
 test("copied paths join the workspace root with the platform separator", () => {
@@ -82,10 +92,20 @@ test("tree reveals only expanded branches and preserves nested expansion", () =>
     "src/features": [file("src/features/chat.ts")],
   };
   const expanded = new Set([".", "src", "src/features"]);
-  assert.deepEqual(fileTreeRows(directories, expanded).map(({ entry, depth, parent }) => [entry.path, depth, parent]), [
-    ["src", 0, "."], ["src/features", 1, "src"],
-    ["src/features/chat.ts", 2, "src/features"], ["src/main.ts", 1, "src"], ["README.md", 0, "."],
-  ]);
+  assert.deepEqual(
+    fileTreeRows(directories, expanded).map(({ entry, depth, parent }) => [
+      entry.path,
+      depth,
+      parent,
+    ]),
+    [
+      ["src", 0, "."],
+      ["src/features", 1, "src"],
+      ["src/features/chat.ts", 2, "src/features"],
+      ["src/main.ts", 1, "src"],
+      ["README.md", 0, "."],
+    ],
+  );
   assert.equal(fileTreeRows(directories, expanded)[3].position, 2);
   assert.equal(fileTreeRows(directories, expanded)[3].siblings, 2);
   expanded.delete(".");
@@ -93,7 +113,10 @@ test("tree reveals only expanded branches and preserves nested expansion", () =>
   expanded.add(".");
   assert.equal(fileTreeRows(directories, expanded).length, 5);
   expanded.delete("src");
-  assert.deepEqual(fileTreeRows(directories, expanded).map(({ entry }) => entry.path), ["src", "README.md"]);
+  assert.deepEqual(
+    fileTreeRows(directories, expanded).map(({ entry }) => entry.path),
+    ["src", "README.md"],
+  );
   expanded.add("src");
   assert.equal(fileTreeRows(directories, expanded)[2].entry.path, "src/features/chat.ts");
   assert.equal(fileTreeRows({ ...directories, ".": [] }, expanded).length, 0);
@@ -120,11 +143,10 @@ test("revealing a file expands every folder from the root to its parent", () => 
     "src/features": [file("src/features/chat.ts")],
   };
   const expanded = new Set(ancestorDirectories("src/features/chat.ts"));
-  assert.deepEqual(fileTreeRows(directories, expanded).map(({ entry }) => entry.path), [
-    "src",
-    "src/features",
-    "src/features/chat.ts",
-  ]);
+  assert.deepEqual(
+    fileTreeRows(directories, expanded).map(({ entry }) => entry.path),
+    ["src", "src/features", "src/features/chat.ts"],
+  );
 });
 
 test("markdown preview applies to md and mdx paths only", () => {
@@ -147,7 +169,10 @@ test("preserves CRLF and keeps mixed endings literal", () => {
 test("editing preserves existing line endings and Unicode", async () => {
   const { EditorState } = await import("@codemirror/state");
   for (const original of ["one\r\ntwo\r\n", "one\ntwo\n", "one\r\ntwo\n", "one\rtwo", ""]) {
-    const state = EditorState.create({ doc: editorText(original), extensions: EditorState.lineSeparator.of("\n") });
+    const state = EditorState.create({
+      doc: editorText(original),
+      extensions: EditorState.lineSeparator.of("\n"),
+    });
     assert.equal(savedText(state.doc.toString(), original), original);
     const edited = state.update({ changes: { from: 0, to: 0, insert: "你好" } }).state;
     assert.equal(savedText(edited.doc.toString(), original), "你好" + original);

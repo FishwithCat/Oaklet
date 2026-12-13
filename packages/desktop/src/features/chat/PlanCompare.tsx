@@ -4,10 +4,7 @@ import { filterCompareView } from "@likec4/core/compute-view";
 import { LikeC4Model } from "@likec4/core/model";
 import type { LayoutedView } from "@likec4/core/types";
 import { LikeC4ModelProvider, LikeC4View } from "@likec4/diagram";
-import {
-  FullscreenExitRegular,
-  FullscreenRegular,
-} from "@mingcute/react/core-regular";
+import { FullscreenExitRegular, FullscreenRegular } from "@mingcute/react/core-regular";
 import { errorText } from "../../shared/error-text";
 import { HIDDEN_DIAGRAM_CHROME } from "../../shared/likec4-chrome";
 import { useResolvedTheme } from "../settings/theme";
@@ -99,7 +96,8 @@ export function PlanCompare({
     requested.current.add(key);
     let cancelled = false;
     setLoads((current) => ({ ...current, [key]: { status: "loading" } }));
-    loadRef.current(version, selected)
+    loadRef
+      .current(version, selected)
       .then((data) => {
         if (cancelled) return;
         if (
@@ -107,9 +105,7 @@ export function PlanCompare({
           data.viewId !== selected ||
           data.sourceDigest !== plan.validation?.sourceDigest
         ) {
-          throw new Error(
-            "The architecture preview belongs to a different plan version.",
-          );
+          throw new Error("The architecture preview belongs to a different plan version.");
         }
         setLoads((current) => ({
           ...current,
@@ -134,10 +130,7 @@ export function PlanCompare({
   const prepared = useMemo<Prepared | null>(() => {
     if (load?.status !== "ready") return null;
     try {
-      const view = filterCompareView(
-        load.data.view as LayoutedView,
-        mode,
-      );
+      const view = filterCompareView(load.data.view as LayoutedView, mode);
       const model = LikeC4Model.create({
         ...(load.data.model as LayoutedLikeC4ModelData),
         views: { [load.data.viewId]: view },
@@ -155,9 +148,7 @@ export function PlanCompare({
 
   if (views.length === 0) {
     return (
-      <p className="plan-compare-empty">
-        LikeC4 did not report an affected view for this diff.
-      </p>
+      <p className="plan-compare-empty">LikeC4 did not report an affected view for this diff.</p>
     );
   }
 
@@ -205,17 +196,10 @@ export function PlanCompare({
           </button>
         </div>
       )}
-      {prepared?.kind === "error" && (
-        <p className="plan-compare-error">{prepared.error}</p>
-      )}
+      {prepared?.kind === "error" && <p className="plan-compare-error">{prepared.error}</p>}
       {prepared?.kind === "ready" && (
         <>
-          {expanded && (
-            <div
-              className="plan-compare-backdrop"
-              onClick={() => setExpanded(false)}
-            />
-          )}
+          {expanded && <div className="plan-compare-backdrop" onClick={() => setExpanded(false)} />}
           <div
             className={`plan-compare-canvas${expanded ? " expanded" : ""}`}
             role={expanded ? "dialog" : undefined}
@@ -233,16 +217,10 @@ export function PlanCompare({
               type="button"
               className="plan-compare-expand"
               onClick={() => setExpanded((value) => !value)}
-              aria-label={
-                expanded ? "Collapse comparison" : "Expand comparison"
-              }
+              aria-label={expanded ? "Collapse comparison" : "Expand comparison"}
               title={expanded ? "Collapse comparison" : "Expand comparison"}
             >
-              {expanded ? (
-                <FullscreenExitRegular size={12} />
-              ) : (
-                <FullscreenRegular size={12} />
-              )}
+              {expanded ? <FullscreenExitRegular size={12} /> : <FullscreenRegular size={12} />}
               {expanded ? "Collapse" : "Expand"}
             </button>
             <LikeC4ModelProvider likec4model={prepared.model}>
@@ -297,7 +275,6 @@ export function PlanCompare({
           </div>
         </>
       )}
-
     </section>
   );
 }

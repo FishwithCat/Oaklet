@@ -1,14 +1,5 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-} from "react";
-import {
-  AddRegular,
-  CloseRegular,
-  Message4Regular,
-} from "@mingcute/react/core-regular";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { AddRegular, CloseRegular, Message4Regular } from "@mingcute/react/core-regular";
 import { FolderGit2Filled } from "@mingcute/react/core-filled";
 import { ContextMenu } from "../../shared/ContextMenu";
 import { useTabDrag } from "../../shared/useTabDrag";
@@ -109,7 +100,9 @@ export function ChatTabs({
                 aria-haspopup="menu"
                 className="view-tab-label"
                 title={marker ? `${tab.title}\n${marker}` : tab.title}
-                aria-label={marker ? `${tab.title}, worktree, ${STATUS_LABEL[tab.status]}` : undefined}
+                aria-label={
+                  marker ? `${tab.title}, worktree, ${STATUS_LABEL[tab.status]}` : undefined
+                }
                 onClick={() => onSelectTab(tab.id)}
                 onKeyDown={(event) => openMenuFromKeyboard(event, tab.id)}
               >
@@ -128,11 +121,7 @@ export function ChatTabs({
                 onClick={() => onCloseTab(tab.id)}
                 disabled={tab.running}
                 aria-label={`Close ${tab.title}`}
-                title={
-                  tab.running
-                    ? "Stop the run before closing"
-                    : "Close chat"
-                }
+                title={tab.running ? "Stop the run before closing" : "Close chat"}
               >
                 <CloseRegular size={11} />
               </button>

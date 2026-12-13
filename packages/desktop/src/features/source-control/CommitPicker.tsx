@@ -2,7 +2,11 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent
 import { SearchRegular } from "@mingcute/react/core-regular";
 import { filterCommits, relativeDate, type CommitInfo } from "./git-model";
 
-export function CommitPicker({ commits, commit, onSelect }: {
+export function CommitPicker({
+  commits,
+  commit,
+  onSelect,
+}: {
   commits: readonly CommitInfo[];
   commit: CommitInfo;
   onSelect: (hash: string) => void;
@@ -60,7 +64,8 @@ export function CommitPicker({ commits, commit, onSelect }: {
       className="sc-commit-picker"
       ref={picker}
       onBlur={(event) => {
-        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget))
+          setOpen(false);
       }}
       onKeyDown={(event) => {
         if (!open || event.key !== "Escape" || event.nativeEvent.isComposing) return;
@@ -83,7 +88,12 @@ export function CommitPicker({ commits, commit, onSelect }: {
             close();
           } else {
             setQuery("");
-            setIndex(Math.max(0, commits.findIndex((entry) => entry.hash === commit.hash)));
+            setIndex(
+              Math.max(
+                0,
+                commits.findIndex((entry) => entry.hash === commit.hash),
+              ),
+            );
             setOpen(true);
           }
         }}
@@ -99,7 +109,10 @@ export function CommitPicker({ commits, commit, onSelect }: {
             type="search"
             value={query}
             spellCheck={false}
-            onChange={(event) => { setQuery(event.target.value); setIndex(0); }}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setIndex(0);
+            }}
             onKeyDown={onSearchKey}
             placeholder="Search recent commits"
             aria-label="Search recent commits"
@@ -109,7 +122,13 @@ export function CommitPicker({ commits, commit, onSelect }: {
             aria-controls={listId}
             aria-activedescendant={active ? `${listId}-${active.hash}` : undefined}
           />
-          <div id={listId} ref={list} className="sc-commit-results" role="listbox" aria-label="Matching commits">
+          <div
+            id={listId}
+            ref={list}
+            className="sc-commit-results"
+            role="listbox"
+            aria-label="Matching commits"
+          >
             {results.map((entry, row) => (
               <button
                 type="button"
@@ -127,7 +146,11 @@ export function CommitPicker({ commits, commit, onSelect }: {
                 <span className="sc-commit-meta">
                   {entry.refs.length > 0 && (
                     <span className="sc-commit-refs">
-                      {entry.refs.map((ref) => <span className="commit-ref" key={ref} title={ref}>{ref}</span>)}
+                      {entry.refs.map((ref) => (
+                        <span className="commit-ref" key={ref} title={ref}>
+                          {ref}
+                        </span>
+                      ))}
                     </span>
                   )}
                   <code>{entry.shortHash}</code>
@@ -137,7 +160,11 @@ export function CommitPicker({ commits, commit, onSelect }: {
               </button>
             ))}
           </div>
-          {results.length === 0 && <p className="sc-commit-empty" role="status">No matching commits.</p>}
+          {results.length === 0 && (
+            <p className="sc-commit-empty" role="status">
+              No matching commits.
+            </p>
+          )}
         </div>
       )}
     </div>

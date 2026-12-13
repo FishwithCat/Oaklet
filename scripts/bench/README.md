@@ -6,11 +6,11 @@ tables. The runner verifies its SHA-256 and preserves the upstream lockfile.
 Fixture preparation enables Cargo integration test discovery so the grader can
 add a hidden test for each task.
 
-| id | operation | preserved behavior |
-| --- | --- | --- |
-| `regex-rename-unicode-range` | rename a type across four modules | the debug label and byte range type |
-| `regex-reorder-printer-args` | reorder the HIR printer's arguments | HIR display, AST printer argument order, and round trips |
-| `regex-extract-unicode-bytes` | extract symbolic-name buffer preparation to a sibling function | checked UTF-8 conversion and Unicode property aliases |
+| id                            | operation                                                      | preserved behavior                                       |
+| ----------------------------- | -------------------------------------------------------------- | -------------------------------------------------------- |
+| `regex-rename-unicode-range`  | rename a type across four modules                              | the debug label and byte range type                      |
+| `regex-reorder-printer-args`  | reorder the HIR printer's arguments                            | HIR display, AST printer argument order, and round trips |
+| `regex-extract-unicode-bytes` | extract symbolic-name buffer preparation to a sibling function | checked UTF-8 conversion and Unicode property aliases    |
 
 ## Small regression fixtures
 
@@ -18,28 +18,28 @@ Use `--regression` to run the original suite. Its scenarios exercise targeted
 refactoring edge cases with short builds. Selecting an existing ID with
 `--scenario` also selects the regression suite.
 
-| id | operation | trap |
-| --- | --- | --- |
-| `rename-field` | rename | another struct has the same field name |
-| `rename-reexport` | rename | same-named type in another module, reached through `pub use` |
-| `rename-trait-method` | rename | inherent method with the same name |
-| `add-parameter` | change signature | closure call site |
-| `change-return` | change signature | error-handling call site |
-| `move-type` | move | imports and a re-export must follow the type |
-| `extract-function` | extract | must not capture the label local |
-| `inline-helper` | inline | one call is inside an expression |
-| `delete-referenced` | safe delete | the only references are in a test module |
-| `rename-conflict` | refusal | the requested name already exists |
-| `ipc-rename` | rename | the protocol key is a string, not a symbol |
-| `macro-generated` | rename | the declaration is a macro invocation |
+| id                    | operation        | trap                                                         |
+| --------------------- | ---------------- | ------------------------------------------------------------ |
+| `rename-field`        | rename           | another struct has the same field name                       |
+| `rename-reexport`     | rename           | same-named type in another module, reached through `pub use` |
+| `rename-trait-method` | rename           | inherent method with the same name                           |
+| `add-parameter`       | change signature | closure call site                                            |
+| `change-return`       | change signature | error-handling call site                                     |
+| `move-type`           | move             | imports and a re-export must follow the type                 |
+| `extract-function`    | extract          | must not capture the label local                             |
+| `inline-helper`       | inline           | one call is inside an expression                             |
+| `delete-referenced`   | safe delete      | the only references are in a test module                     |
+| `rename-conflict`     | refusal          | the requested name already exists                            |
+| `ipc-rename`          | rename           | the protocol key is a string, not a symbol                   |
+| `macro-generated`     | rename           | the declaration is a macro invocation                        |
 
 Three wide scenarios run against a four-crate workspace (`fixtures/wide-lab`):
 
-| id | operation | trap |
-| --- | --- | --- |
-| `wide-rename` | rename | 74 references across three crates, plus an unrelated same-named type |
-| `wide-signature` | change signature | eleven calls plus two function pointers |
-| `wide-reexport` | rename | a re-export plus uses across two crates |
+| id               | operation        | trap                                                                 |
+| ---------------- | ---------------- | -------------------------------------------------------------------- |
+| `wide-rename`    | rename           | 74 references across three crates, plus an unrelated same-named type |
+| `wide-signature` | change signature | eleven calls plus two function pointers                              |
+| `wide-reexport`  | rename           | a re-export plus uses across two crates                              |
 
 Six of Rider's eight families are represented (`rename`, `extract_method`,
 `change_api_signature`, `move_type`, `safe_delete`, and the interface-extraction
@@ -50,21 +50,21 @@ inventing one would test the fixture rather than the agent.
 Six hard scenarios are designed to fail for a grep-first agent; a green run is
 not expected every time:
 
-| id | operation | trap |
-| --- | --- | --- |
-| `hard-rename-node` | rename | 90+ references through glob and alias imports, plus two other `Node` types |
-| `hard-extract-trait` | extract | no single symbol to rename; it needs a trait and two impls |
-| `hard-wire-field` | rename | the Rust field and the JSON key are separate contracts |
-| `hard-object-safe-trait` | extract | a generic method makes the trait unusable behind `&dyn` |
-| `hard-wire-compat` | rename | field, serialized key and accepted input key are three contracts |
-| `budget-rename-node` | rename | Repeat of `hard-rename-node`, with the same prompt and grading |
+| id                       | operation | trap                                                                       |
+| ------------------------ | --------- | -------------------------------------------------------------------------- |
+| `hard-rename-node`       | rename    | 90+ references through glob and alias imports, plus two other `Node` types |
+| `hard-extract-trait`     | extract   | no single symbol to rename; it needs a trait and two impls                 |
+| `hard-wire-field`        | rename    | the Rust field and the JSON key are separate contracts                     |
+| `hard-object-safe-trait` | extract   | a generic method makes the trait unusable behind `&dyn`                    |
+| `hard-wire-compat`       | rename    | field, serialized key and accepted input key are three contracts           |
+| `budget-rename-node`     | rename    | Repeat of `hard-rename-node`, with the same prompt and grading             |
 
 One scale scenario runs against a single-crate fixture with a 1,200-line module.
 It is the only case sized to make a text-search or file-read result expensive:
 
-| id | operation | trap |
-| --- | --- | --- |
-| `scale-rename` | rename | 217 references in a 1,200-line module, plus an unrelated same-named type |
+| id             | operation | trap                                                                     |
+| -------------- | --------- | ------------------------------------------------------------------------ |
+| `scale-rename` | rename    | 217 references in a 1,200-line module, plus an unrelated same-named type |
 
 `budget-rename-node` keeps its historical ID. It uses the run's `--max-steps`
 setting, which defaults to 40. Earlier reports for this ID used a four-turn cap

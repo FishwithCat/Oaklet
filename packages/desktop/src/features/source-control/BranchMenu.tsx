@@ -57,10 +57,7 @@ export function BranchMenu({
     if (!open) return;
 
     function onPointerDown(event: PointerEvent) {
-      if (
-        !(event.target instanceof Node) ||
-        !menuRef.current?.contains(event.target)
-      ) {
+      if (!(event.target instanceof Node) || !menuRef.current?.contains(event.target)) {
         setOpen(false);
       }
     }

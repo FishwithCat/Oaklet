@@ -8,9 +8,7 @@ export function isWindowsPath(path: string): boolean {
 }
 
 export function workspaceName(workspace: string): string {
-  const parts = workspace
-    .split(isWindowsPath(workspace) ? /[\\/]/ : "/")
-    .filter(Boolean);
+  const parts = workspace.split(isWindowsPath(workspace) ? /[\\/]/ : "/").filter(Boolean);
   return parts.pop() || workspace;
 }
 
@@ -58,7 +56,13 @@ export function fileTreeRows(
   directories: Record<string, FileEntry[]>,
   expanded: ReadonlySet<string>,
 ) {
-  const rows: { entry: FileEntry; depth: number; parent: string; position: number; siblings: number }[] = [];
+  const rows: {
+    entry: FileEntry;
+    depth: number;
+    parent: string;
+    position: number;
+    siblings: number;
+  }[] = [];
   function visit(parent: string, depth: number) {
     const entries = directories[parent] ?? [];
     for (const [index, entry] of entries.entries()) {

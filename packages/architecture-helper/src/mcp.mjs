@@ -10,12 +10,14 @@ async function listTools(client) {
   let cursor;
   do {
     const page = await client.listTools({ cursor });
-    tools.push(...page.tools.map(({ name, description, inputSchema, annotations }) => ({
-      name,
-      description,
-      inputSchema,
-      ...(annotations ? { annotations } : {}),
-    })));
+    tools.push(
+      ...page.tools.map(({ name, description, inputSchema, annotations }) => ({
+        name,
+        description,
+        inputSchema,
+        ...(annotations ? { annotations } : {}),
+      })),
+    );
     cursor = page.nextCursor;
   } while (cursor);
   return tools;
@@ -39,8 +41,14 @@ async function query(workspace, request) {
         }
       });
     },
-    async send(message) { stdin.write(serializeMessage(message)); },
-    async close() { stdin.end(); stdout.destroy(); transport.onclose?.(); },
+    async send(message) {
+      stdin.write(serializeMessage(message));
+    },
+    async close() {
+      stdin.end();
+      stdout.destroy();
+      transport.onclose?.();
+    },
   };
   const { server, likec4 } = await initLikeC4MCP({
     workspacePath: workspace,
@@ -66,12 +74,20 @@ async function query(workspace, request) {
       return await client.callTool({ name: request.tool, arguments: request.arguments ?? {} });
     }
     const tools = await listTools(client);
-    return { tools: request.readOnly ? tools.filter((tool) => tool.annotations?.readOnlyHint === true) : tools };
+    return {
+      tools: request.readOnly
+        ? tools.filter((tool) => tool.annotations?.readOnlyHint === true)
+        : tools,
+    };
   } finally {
     try {
       await client.close();
     } finally {
-      try { await server.stop(); } finally { await likec4.dispose(); }
+      try {
+        await server.stop();
+      } finally {
+        await likec4.dispose();
+      }
     }
   }
 }

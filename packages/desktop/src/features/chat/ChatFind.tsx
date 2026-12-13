@@ -5,12 +5,7 @@ import {
   CloseRegular,
   SearchRegular,
 } from "@mingcute/react/core-regular";
-import {
-  findMatches,
-  locateOffset,
-  stepMatch,
-  type TextRuns,
-} from "./find-model";
+import { findMatches, locateOffset, stepMatch, type TextRuns } from "./find-model";
 import { primaryModifier } from "../../app/shortcuts";
 
 const ALL_HIGHLIGHT = "chat-find";
@@ -126,9 +121,7 @@ export function ChatFind({
         event.preventDefault();
         if (!open) {
           previousFocusRef.current =
-            document.activeElement instanceof HTMLElement
-              ? document.activeElement
-              : null;
+            document.activeElement instanceof HTMLElement ? document.activeElement : null;
         }
         setIndex(0);
         setOpen(true);
@@ -159,9 +152,7 @@ export function ChatFind({
     // Re-read the DOM when the thread streams in or the tab changes.
     const ranges = open ? collectRanges(containerRef.current, query) : [];
     setResults({ query, ranges });
-    setIndex((current) =>
-      ranges.length === 0 ? 0 : Math.min(current, ranges.length - 1),
-    );
+    setIndex((current) => (ranges.length === 0 ? 0 : Math.min(current, ranges.length - 1)));
   }, [open, query, items, tabId, containerRef]);
 
   useEffect(() => {

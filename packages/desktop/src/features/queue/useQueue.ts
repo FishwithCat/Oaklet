@@ -19,13 +19,7 @@ const TASK_WORKTREE_DIRTY = "TASK_WORKTREE_DIRTY";
  * Only the visible board reads the database. Changes to one known task can
  * refresh that row alone. Focus and membership changes refresh the list.
  */
-export function useQueue({
-  workspace,
-  active,
-}: {
-  workspace: string;
-  active: boolean;
-}) {
+export function useQueue({ workspace, active }: { workspace: string; active: boolean }) {
   const [tasks, setTasks] = useState<TaskView[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -65,12 +59,13 @@ export function useQueue({
             continue;
           }
           if (id) {
-            setTasks((current) => current.map((task) => task.id === id ? list[0]! : task));
+            setTasks((current) => current.map((task) => (task.id === id ? list[0]! : task)));
           } else {
             known = new Set(list.map((task) => task.id));
             setTasks(list);
-            setSelectedId((current) => current && list.some((task) => task.id === current)
-              ? current : list[0]?.id ?? null);
+            setSelectedId((current) =>
+              current && list.some((task) => task.id === current) ? current : (list[0]?.id ?? null),
+            );
           }
           setError("");
         }
@@ -128,9 +123,7 @@ export function useQueue({
     try {
       await invoke("task_remove", { taskId, force });
       setTasks((current) => current.filter((task) => task.id !== taskId));
-      setSelectedId((current) =>
-        current === taskId ? (next ?? null) : current,
-      );
+      setSelectedId((current) => (current === taskId ? (next ?? null) : current));
       setError("");
       return "removed";
     } catch (error) {
@@ -163,9 +156,7 @@ export function useQueue({
     setBusy({ id: taskId, action: "stop" });
     try {
       const updated = await invoke<TaskView>("task_stop", { taskId });
-      setTasks((current) =>
-        current.map((task) => (task.id === updated.id ? updated : task)),
-      );
+      setTasks((current) => current.map((task) => (task.id === updated.id ? updated : task)));
       setError("");
       return true;
     } catch (error) {

@@ -52,14 +52,10 @@ function hostTriple() {
     return arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin";
   }
   if (platform === "win32") {
-    return arch === "arm64"
-      ? "aarch64-pc-windows-msvc"
-      : "x86_64-pc-windows-msvc";
+    return arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
   }
   if (platform === "linux") {
-    return arch === "arm64"
-      ? "aarch64-unknown-linux-gnu"
-      : "x86_64-unknown-linux-gnu";
+    return arch === "arm64" ? "aarch64-unknown-linux-gnu" : "x86_64-unknown-linux-gnu";
   }
   return `${arch}-unknown-${platform}`;
 }
@@ -111,9 +107,7 @@ async function main() {
   const { target, force } = parseArgs(process.argv.slice(2));
   const spec = TARGETS[target];
   if (!spec) {
-    throw new Error(
-      `No Node.js ${NODE_VERSION} distribution is mapped for ${target}.`,
-    );
+    throw new Error(`No Node.js ${NODE_VERSION} distribution is mapped for ${target}.`);
   }
 
   mkdirSync(BINARIES, { recursive: true });
@@ -145,9 +139,7 @@ async function main() {
     await download(`${base}/${archiveName}`, archive);
     const actual = sha256(archive);
     if (actual !== expected) {
-      throw new Error(
-        `Checksum mismatch for ${archiveName}: expected ${expected}, got ${actual}`,
-      );
+      throw new Error(`Checksum mismatch for ${archiveName}: expected ${expected}, got ${actual}`);
     }
 
     const extracted = join(work, "extract");

@@ -4,11 +4,7 @@ import { createCompositionGuard, isImeEvent } from "../../app/shortcuts";
 import { quoteExcerpt } from "../../shared/chat-quote";
 import { ContextMenu } from "../../shared/ContextMenu";
 import { moveItem, useTabDrag } from "../../shared/useTabDrag";
-import {
-  newSessionId,
-  TerminalPane,
-  type TerminalPaneHandle,
-} from "./TerminalPane";
+import { newSessionId, TerminalPane, type TerminalPaneHandle } from "./TerminalPane";
 
 export type TerminalHandle = {
   run: (command: string) => void;
@@ -30,9 +26,7 @@ export function Terminal({
   onClose: () => void;
   onQuote?: (quote: string) => void;
 }) {
-  const [tabs, setTabs] = useState<Tab[]>(() => [
-    { id: newSessionId(), title: "Terminal 1" },
-  ]);
+  const [tabs, setTabs] = useState<Tab[]>(() => [{ id: newSessionId(), title: "Terminal 1" }]);
   const [selected, setSelected] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string; width: number } | null>(null);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -137,9 +131,9 @@ export function Terminal({
                   onBlur={(event) => {
                     const title = event.currentTarget.value.trim();
                     if (title && title !== tab.title) {
-                      setTabs((current) => current.map((item) =>
-                        item.id === tab.id ? { ...item, title } : item,
-                      ));
+                      setTabs((current) =>
+                        current.map((item) => (item.id === tab.id ? { ...item, title } : item)),
+                      );
                     }
                     setEditing(null);
                   }}
@@ -177,7 +171,8 @@ export function Terminal({
                       beginRename(tab.id, event.currentTarget);
                       return;
                     }
-                    if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
+                    if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey))
+                      return;
                     event.preventDefault();
                     const rect = event.currentTarget.getBoundingClientRect();
                     setMenu({ id: tab.id, x: rect.left + 16, y: rect.bottom });

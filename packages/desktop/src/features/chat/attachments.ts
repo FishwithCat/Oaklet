@@ -60,21 +60,13 @@ function readText(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result ?? ""));
-    reader.onerror = () =>
-      reject(new Error(`Could not read ${file.name || "that file"}.`));
+    reader.onerror = () => reject(new Error(`Could not read ${file.name || "that file"}.`));
     reader.readAsText(file);
   });
 }
 
-function encodeImage(
-  image: HTMLImageElement,
-  maxEdge: number,
-  quality: number,
-): string {
-  const scale = Math.min(
-    1,
-    maxEdge / Math.max(image.naturalWidth, image.naturalHeight),
-  );
+function encodeImage(image: HTMLImageElement, maxEdge: number, quality: number): string {
+  const scale = Math.min(1, maxEdge / Math.max(image.naturalWidth, image.naturalHeight));
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
   canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
@@ -87,11 +79,7 @@ function encodeImage(
   return canvas.toDataURL("image/jpeg", quality);
 }
 
-async function imageAttachment(
-  name: string,
-  bytes: number,
-  source: string,
-): Promise<Attachment> {
+async function imageAttachment(name: string, bytes: number, source: string): Promise<Attachment> {
   const image = await loadImage(source, name);
   return {
     kind: "image",
@@ -107,11 +95,7 @@ export async function readAttachment(file: File): Promise<Attachment> {
   if (file.type.startsWith("image/") || IMAGE_NAME.test(file.name)) {
     const url = URL.createObjectURL(file);
     try {
-      return await imageAttachment(
-        file.name || "Pasted image",
-        file.size,
-        url,
-      );
+      return await imageAttachment(file.name || "Pasted image", file.size, url);
     } catch {
       throw new Error(`Could not read ${file.name || "that image"}.`);
     } finally {
@@ -127,9 +111,7 @@ export async function readAttachment(file: File): Promise<Attachment> {
   }
   const text = await readText(file);
   if (text.includes("\0")) {
-    throw new Error(
-      `${file.name} is not a text file. Images and text files can be pasted.`,
-    );
+    throw new Error(`${file.name} is not a text file. Images and text files can be pasted.`);
   }
   return {
     kind: "file",
@@ -168,9 +150,7 @@ export function quotePaths(paths: readonly string[]): string {
   return paths.map((path) => `'${path.replace(/'/g, "'\\''")}'`).join(" ");
 }
 
-export function sentAttachments(
-  attachments: readonly Attachment[],
-): SentAttachment[] {
+export function sentAttachments(attachments: readonly Attachment[]): SentAttachment[] {
   return attachments.map((attachment) =>
     attachment.kind === "image"
       ? {

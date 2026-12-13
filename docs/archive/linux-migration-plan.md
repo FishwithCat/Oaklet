@@ -56,11 +56,11 @@ pnpm tauri build --ci --target x86_64-unknown-linux-gnu --bundles deb
 
 检查 `packages/core/target/x86_64-unknown-linux-gnu/release/bundle/deb/` 的产物。用 `dpkg-deb -f` 核对 `Architecture`、`Version` 和 `Depends`，用 `dpkg-deb -c` 核对 `.desktop` 文件、图标和 helper。验证包的依赖能解析到 GTK 3、WebKitGTK 4.1 及实际链接的 OpenSSL 运行库。若 OpenSSL 未被正确声明，使用 Tauri 的 `bundle.linux.deb.depends` 补齐 Ubuntu 24.04 的对应包。在干净虚拟机上用 `apt install` 安装下载的本地 `.deb`，由普通用户从应用菜单和命令行启动。 [Tauri Debian 依赖](https://v2.tauri.app/distribute/debian/) · [Ubuntu OpenSSL 运行库](https://launchpad.net/ubuntu/noble/+package/libssl3t64)
 
-| 环境 | 放行条件 |
-| --- | --- |
-| Linux CI | Rust 测试和 Clippy、前端与 helper 测试和构建、`.deb` 生成及元数据和资源检查。 |
-| 干净 Ubuntu 24.04 GNOME Wayland | 依赖解析、菜单启动、聊天和历史、工作区选择、单实例转发、输入法、剪贴板和退出。完成覆盖升级及卸载重装。 |
+| 环境                               | 放行条件                                                                                                             |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Linux CI                           | Rust 测试和 Clippy、前端与 helper 测试和构建、`.deb` 生成及元数据和资源检查。                                        |
+| 干净 Ubuntu 24.04 GNOME Wayland    | 依赖解析、菜单启动、聊天和历史、工作区选择、单实例转发、输入法、剪贴板和退出。完成覆盖升级及卸载重装。               |
 | Ubuntu 24.04 GNOME Xorg 和开发环境 | 复测窗口、输入法、拖放。覆盖 ext4 路径边界、Git 与 `/worktree`、PTY 及进程清理、代理、Architecture 和两种 MCP 传输。 |
-| macOS 与 Windows 回归 | 现有 CI 通过。复测共享路径处理、快捷键和第二次启动的相对工作区，验证现有安装包构建。 |
+| macOS 与 Windows 回归              | 现有 CI 通过。复测共享路径处理、快捷键和第二次启动的相对工作区，验证现有安装包构建。                                 |
 
 验收通过后，让独立 Linux 工作流在 `v*` 标签对应的 GitHub Release 创建后追加 `.deb`。同步 README 的安装、快捷键和日志路径，以及 CONTRIBUTING 的 Linux 构建说明。遇到工作区边界错误、进程残留、安装依赖失配或升级丢数据时暂停 Linux 发布。已发布包出现阻断问题时撤下该 Linux 产物并保留用户目录，确认旧版能读取现有数据后再提供回退步骤。 [macOS 发布](../.github/workflows/macos-release.yml) · [Windows 发布](../.github/workflows/windows-release.yml) · [README](../README.md) · [CONTRIBUTING](../CONTRIBUTING.md)

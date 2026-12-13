@@ -51,9 +51,7 @@ export function mergeManifests(base, overlays) {
   const platforms = {};
   for (const source of sources) {
     if (source.version !== version) {
-      throw new Error(
-        `Refusing to mix versions ${version} and ${source.version} in one manifest`,
-      );
+      throw new Error(`Refusing to mix versions ${version} and ${source.version} in one manifest`);
     }
     if (source.notes) notes = source.notes;
     if (source.pub_date) pubDate = source.pub_date;

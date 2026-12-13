@@ -12,11 +12,13 @@ import {
 } from "@codemirror/search";
 
 const ICONS = {
-  chevron: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  chevron:
+    '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   up: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12.5v-9M4.5 7 8 3.5 11.5 7" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   down: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M4.5 9 8 12.5 11.5 9" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   all: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M3 8h10M3 11.5h10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
-  close: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
+  close:
+    '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
 };
 
 function button(className: string, label: string, title: string, icon: string) {
@@ -75,7 +77,11 @@ export class FileFindPanel implements Panel {
       if (event.key === "Escape") {
         event.preventDefault();
         closeSearchPanel(this.view);
-      } else if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "f") {
+      } else if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        event.key.toLowerCase() === "f"
+      ) {
         event.preventDefault();
         this.searchInput.focus();
         this.searchInput.select();
@@ -100,8 +106,12 @@ export class FileFindPanel implements Panel {
       regexp: this.option(".*", "Use regular expression", "Use regular expression (Alt+R)"),
     };
     this.options.word.classList.add("file-find-word");
-    this.options.case.addEventListener("click", () => this.patch({ caseSensitive: !this.query.caseSensitive }));
-    this.options.word.addEventListener("click", () => this.patch({ wholeWord: !this.query.wholeWord }));
+    this.options.case.addEventListener("click", () =>
+      this.patch({ caseSensitive: !this.query.caseSensitive }),
+    );
+    this.options.word.addEventListener("click", () =>
+      this.patch({ wholeWord: !this.query.wholeWord }),
+    );
     this.options.regexp.addEventListener("click", () => this.patch({ regexp: !this.query.regexp }));
 
     const optionBar = document.createElement("div");
@@ -115,7 +125,12 @@ export class FileFindPanel implements Panel {
     this.count.className = "file-find-count";
     this.count.setAttribute("aria-live", "polite");
 
-    const previous = button("file-find-action", "Previous match", "Previous match (Shift+Enter)", ICONS.up);
+    const previous = button(
+      "file-find-action",
+      "Previous match",
+      "Previous match (Shift+Enter)",
+      ICONS.up,
+    );
     previous.addEventListener("click", () => this.navigate(findPrevious));
     const next = button("file-find-action", "Next match", "Next match (Enter)", ICONS.down);
     next.addEventListener("click", () => this.navigate(findNext));
@@ -124,12 +139,26 @@ export class FileFindPanel implements Panel {
       selectMatches(this.view);
       this.refresh();
     });
-    const close = button("file-find-action file-find-close", "Close find", "Close find (Esc)", ICONS.close);
+    const close = button(
+      "file-find-action file-find-close",
+      "Close find",
+      "Close find (Esc)",
+      ICONS.close,
+    );
     close.addEventListener("click", () => closeSearchPanel(this.view));
 
     const main = document.createElement("div");
     main.className = "file-find-row";
-    main.append(this.twist, this.readOnlySpacer, searchField, this.count, previous, next, all, close);
+    main.append(
+      this.twist,
+      this.readOnlySpacer,
+      searchField,
+      this.count,
+      previous,
+      next,
+      all,
+      close,
+    );
 
     this.replaceInput = input("Replace", "Replace");
     this.replaceInput.addEventListener("input", () => this.commit());

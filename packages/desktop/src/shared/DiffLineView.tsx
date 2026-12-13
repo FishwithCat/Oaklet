@@ -78,9 +78,7 @@ export function DiffLineView({
 
   return (
     <div
-      className={`diff-line ${line.kind}${numbers ? " numbered" : ""}${
-        wrap ? " wrap" : ""
-      }`}
+      className={`diff-line ${line.kind}${numbers ? " numbered" : ""}${wrap ? " wrap" : ""}`}
       title={title}
     >
       {gutter("old", oldLine)}
@@ -92,7 +90,9 @@ export function DiffLineView({
         className="diff-text"
         data-old-line={numbers ? oldLine : undefined}
         data-new-line={numbers ? newLine : undefined}
-      >{line.text || (numbers ? "" : " ")}</span>
+      >
+        {line.text || (numbers ? "" : " ")}
+      </span>
     </div>
   );
 }

@@ -8,26 +8,15 @@ import {
   type ClipboardEvent,
   type Ref,
 } from "react";
-import {
-  CloseRegular,
-  FileRegular,
-} from "@mingcute/react/core-regular";
+import { CloseRegular, FileRegular } from "@mingcute/react/core-regular";
 import { PauseFilled } from "@mingcute/react/core-filled";
 import { invoke } from "@tauri-apps/api/core";
-import {
-  createCompositionGuard,
-  isImeEvent,
-  isSendEnter,
-} from "../../app/shortcuts";
+import { createCompositionGuard, isImeEvent, isSendEnter } from "../../app/shortcuts";
 import { errorText } from "../../shared/error-text";
 import { ImageLightbox } from "../../shared/ImageLightbox";
 import { fileParts } from "../files/quick-open";
 import type { ChangeInfo } from "../source-control/git-model";
-import {
-  formatBytes,
-  readAttachment,
-  type Attachment,
-} from "./attachments";
+import { formatBytes, readAttachment, type Attachment } from "./attachments";
 import {
   activeMention,
   fileMentionOptions,
@@ -160,9 +149,12 @@ export function ChatComposer({
         if (!cancelled) setFileLookup({ workspace, files, changes });
       })
       .catch((error) => {
-        if (!cancelled) setFileLookup({ workspace, files: [], changes: [], error: errorText(error) });
+        if (!cancelled)
+          setFileLookup({ workspace, files: [], changes: [], error: errorText(error) });
       });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [activeTabId, fileMention, workspace]);
 
   useLayoutEffect(() => {
@@ -199,9 +191,13 @@ export function ChatComposer({
     };
   }, []);
 
-  useImperativeHandle(ref, () => ({
-    focus: () => textareaRef.current?.focus(),
-  }), []);
+  useImperativeHandle(
+    ref,
+    () => ({
+      focus: () => textareaRef.current?.focus(),
+    }),
+    [],
+  );
 
   async function pasteFiles(event: ClipboardEvent<HTMLTextAreaElement>) {
     // Safari exposes pasted files through `items`; Chromium fills `files`.
@@ -209,8 +205,7 @@ export function ChatComposer({
       .filter((item) => item.kind === "file")
       .map((item) => item.getAsFile())
       .filter((file): file is File => file !== null);
-    const files =
-      fromItems.length > 0 ? fromItems : Array.from(event.clipboardData.files);
+    const files = fromItems.length > 0 ? fromItems : Array.from(event.clipboardData.files);
     // Plain text falls through to the browser's default paste.
     if (files.length === 0) return;
     event.preventDefault();
@@ -272,7 +267,7 @@ export function ChatComposer({
     setMention(null);
     submittingRef.current.add(activeTabId);
     try {
-      if (!await onSubmit(attachments)) return;
+      if (!(await onSubmit(attachments))) return;
       setAttachmentError("");
     } finally {
       submittingRef.current.delete(activeTabId);
@@ -325,9 +320,7 @@ export function ChatComposer({
                 <span className="composer-attachment-name" title={attachment.name}>
                   {attachment.name}
                 </span>
-                <span className="composer-attachment-size">
-                  {formatBytes(attachment.bytes)}
-                </span>
+                <span className="composer-attachment-size">{formatBytes(attachment.bytes)}</span>
                 <button
                   type="button"
                   className="composer-attachment-remove"
@@ -354,7 +347,11 @@ export function ChatComposer({
             role={activeOption ? "listbox" : undefined}
             aria-label={activeOption ? (fileMention ? "Workspace files" : "Commands") : undefined}
           >
-            {fileStatus && <div className="mention-status" role="status">{fileStatus}</div>}
+            {fileStatus && (
+              <div className="mention-status" role="status">
+                {fileStatus}
+              </div>
+            )}
             {options.map((option, index) => (
               <button
                 key={option.name}
@@ -362,9 +359,7 @@ export function ChatComposer({
                 role="option"
                 id={`composer-mention-${index}`}
                 aria-selected={index === activeIndex}
-                className={`mention-option${
-                  index === activeIndex ? " active" : ""
-                }`}
+                className={`mention-option${index === activeIndex ? " active" : ""}`}
                 // Keep the textarea focused so selecting does not blur first.
                 onMouseDown={(event) => event.preventDefault()}
                 title={fileMention ? option.name : undefined}
@@ -374,7 +369,9 @@ export function ChatComposer({
                   <span className="mention-name">
                     {fileMention ? fileParts(option.name).name : `/${option.name}`}
                   </span>
-                  {option.description && <span className="mention-description">{option.description}</span>}
+                  {option.description && (
+                    <span className="mention-description">{option.description}</span>
+                  )}
                 </span>
                 <kbd aria-hidden="true">↵</kbd>
               </button>
@@ -402,19 +399,14 @@ export function ChatComposer({
             aria-controls={mentionOpen && activeOption ? "composer-mentions" : undefined}
             aria-expanded={mentionOpen}
             aria-activedescendant={
-              mentionOpen && activeOption
-                ? `composer-mention-${activeIndex}`
-                : undefined
+              mentionOpen && activeOption ? `composer-mention-${activeIndex}` : undefined
             }
             onChange={(event) => {
               onChange(event.target.value);
               syncMention(event.target.value, event.target.selectionStart);
             }}
             onSelect={(event) =>
-              syncMention(
-                event.currentTarget.value,
-                event.currentTarget.selectionStart,
-              )
+              syncMention(event.currentTarget.value, event.currentTarget.selectionStart)
             }
             onPaste={pasteFiles}
             onCompositionStart={() => {
@@ -433,19 +425,12 @@ export function ChatComposer({
             }}
             onKeyDown={(event) => {
               const composing = compositionRef.current.active();
-              if (
-                mentionOpen &&
-                !isImeEvent(event.nativeEvent) &&
-                !composing
-              ) {
+              if (mentionOpen && !isImeEvent(event.nativeEvent) && !composing) {
                 if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                   if (!activeOption) return;
                   event.preventDefault();
                   const step = event.key === "ArrowDown" ? 1 : -1;
-                  setMentionIndex(
-                    (index) =>
-                      (index + step + options.length) % options.length,
-                  );
+                  setMentionIndex((index) => (index + step + options.length) % options.length);
                   return;
                 }
                 if (event.key === "Escape") {
@@ -453,10 +438,10 @@ export function ChatComposer({
                   setMention(null);
                   return;
                 }
-                if (activeOption && (
-                  event.key === "Enter" ||
-                  (event.key === "Tab" && !event.shiftKey)
-                )) {
+                if (
+                  activeOption &&
+                  (event.key === "Enter" || (event.key === "Tab" && !event.shiftKey))
+                ) {
                   event.preventDefault();
                   acceptMention(activeOption.name);
                   return;
@@ -489,21 +474,13 @@ export function ChatComposer({
               <span className="sr-only">Model: </span>
               {modelLabel}
             </span>
-            <ComposerShortcuts
-              activeTabId={activeTabId}
-              running={running}
-              welcome={welcome}
-            />
+            <ComposerShortcuts activeTabId={activeTabId} running={running} welcome={welcome} />
           </span>
           {welcome && stopButton}
         </div>
       </form>
       {preview && (
-        <ImageLightbox
-          src={preview.dataUrl}
-          alt={preview.name}
-          onClose={() => setPreview(null)}
-        />
+        <ImageLightbox src={preview.dataUrl} alt={preview.name} onClose={() => setPreview(null)} />
       )}
     </div>
   );

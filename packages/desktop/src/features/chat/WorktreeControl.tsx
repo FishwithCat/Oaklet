@@ -6,7 +6,12 @@ import { errorText } from "../../shared/error-text";
 export type WorktreeInfo = {
   directory: string;
   head: { branch: string | null; commit: string | null } | null;
-  checkout: { path: string; source: string; branch: string | null; baseCommit: string | null } | null;
+  checkout: {
+    path: string;
+    source: string;
+    branch: string | null;
+    baseCommit: string | null;
+  } | null;
   missing: boolean;
   waitingText: string | null;
 };
@@ -25,16 +30,20 @@ export function useSessionWorktrees(ids: string[], revision: number) {
   useEffect(() => {
     let disposed = false;
     const found: [string, WorktreeInfo][] = [];
-    void Promise.all(ids.map(async (id) => {
-      try {
-        found.push([id, await invoke<WorktreeInfo>("session_worktree", { sessionId: id })]);
-      } catch (error) {
-        console.error("Could not read a session checkout", error);
-      }
-    })).then(() => {
+    void Promise.all(
+      ids.map(async (id) => {
+        try {
+          found.push([id, await invoke<WorktreeInfo>("session_worktree", { sessionId: id })]);
+        } catch (error) {
+          console.error("Could not read a session checkout", error);
+        }
+      }),
+    ).then(() => {
       if (!disposed) setInfos(Object.fromEntries(found));
     });
-    return () => { disposed = true; };
+    return () => {
+      disposed = true;
+    };
   }, [key, refresh, revision]);
 
   useEffect(() => {
@@ -46,7 +55,11 @@ export function useSessionWorktrees(ids: string[], revision: number) {
       else releases.push(unlisten);
     }
     void Promise.all([
-      follow(listen<Progress>("worktree://progress", ({ payload }) => setPhase(payload.sessionId, payload.phase))),
+      follow(
+        listen<Progress>("worktree://progress", ({ payload }) =>
+          setPhase(payload.sessionId, payload.phase),
+        ),
+      ),
       follow(listen("worktree://changed", reload)),
     ]).catch(console.error);
     window.addEventListener("focus", reload);
@@ -66,7 +79,11 @@ const PROGRESS_LABELS: Record<string, string> = {
 };
 
 export function WorktreeControl({
-  info, phase, retry, stop, recover,
+  info,
+  phase,
+  retry,
+  stop,
+  recover,
 }: {
   info: WorktreeInfo;
   phase: string;
@@ -94,15 +111,27 @@ export function WorktreeControl({
 
   return (
     <div className="worktree-control">
-      {phase && <div className="worktree-row" role="status">
-        <span>{PROGRESS_LABELS[phase] ?? phase}</span>
-        <button type="button" onClick={stop}>Cancel</button>
-      </div>}
+      {phase && (
+        <div className="worktree-row" role="status">
+          <span>{PROGRESS_LABELS[phase] ?? phase}</span>
+          <button type="button" onClick={stop}>
+            Cancel
+          </button>
+        </div>
+      )}
       {info.missing && (
         <div className="worktree-recovery">
-          <p role="status">This chat’s worktree is missing. Restore it or continue in its source checkout.</p>
-          {canRecover && <button type="button" disabled={recovering} onClick={() => void recoverCheckout(true)}>Restore worktree</button>}
-          <button type="button" disabled={recovering} onClick={() => void recoverCheckout(false)}>Continue in the project</button>
+          <p role="status">
+            This chat’s worktree is missing. Restore it or continue in its source checkout.
+          </p>
+          {canRecover && (
+            <button type="button" disabled={recovering} onClick={() => void recoverCheckout(true)}>
+              Restore worktree
+            </button>
+          )}
+          <button type="button" disabled={recovering} onClick={() => void recoverCheckout(false)}>
+            Continue in the project
+          </button>
           {recovery && <p role="alert">{recovery}</p>}
         </div>
       )}
@@ -111,8 +140,12 @@ export function WorktreeControl({
       )}
       {info.waitingText !== null && !phase && !info.missing && (
         <div className="worktree-recovery">
-          <button type="button" disabled={recovering} onClick={() => retry(true)}>Retry</button>
-          <button type="button" disabled={recovering} onClick={() => retry(false)}>Continue without a worktree</button>
+          <button type="button" disabled={recovering} onClick={() => retry(true)}>
+            Retry
+          </button>
+          <button type="button" disabled={recovering} onClick={() => retry(false)}>
+            Continue without a worktree
+          </button>
         </div>
       )}
     </div>

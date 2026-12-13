@@ -25,18 +25,14 @@ export function useSessionStore(workspace: string, enabled: boolean) {
   const [openTabs, setOpenTabs] = useState<OpenTab[]>([]);
   const [activeTabId, setActiveTabId] = useState("");
   const [history, setHistory] = useState<SessionSummary[]>([]);
-  const [usageBySession, setUsageBySession] = useState<
-    Record<string, TabUsage>
-  >({});
+  const [usageBySession, setUsageBySession] = useState<Record<string, TabUsage>>({});
 
   const sessionsRef = useRef(sessions);
   const openTabsRef = useRef(openTabs);
   const activeTabIdRef = useRef(activeTabId);
   const workspaceRef = useRef(workspace);
   const tabCountRef = useRef(0);
-  const pendingRemovalsRef = useRef(
-    new Map<string, Map<string, "removing" | "removed">>(),
-  );
+  const pendingRemovalsRef = useRef(new Map<string, Map<string, "removing" | "removed">>());
   const usageBySessionRef = useRef(usageBySession);
 
   function commitSessions(next: Record<string, SessionView>) {
@@ -52,18 +48,13 @@ export function useSessionStore(workspace: string, enabled: boolean) {
     if (removals && view.pending.length > 0) {
       view = {
         ...view,
-        pending: view.pending.filter(
-          (input) => removals.get(input.id) !== "removed",
-        ),
+        pending: view.pending.filter((input) => removals.get(input.id) !== "removed"),
       };
     }
     commitSessions({ ...sessionsRef.current, [view.id]: view });
   }
 
-  function updateSession(
-    id: string,
-    update: (view: SessionView) => SessionView,
-  ) {
+  function updateSession(id: string, update: (view: SessionView) => SessionView) {
     const current = sessionsRef.current[id];
     if (!current) return;
     putSession(update(current));
@@ -101,10 +92,7 @@ export function useSessionStore(workspace: string, enabled: boolean) {
 
   function addTab(view: SessionView) {
     tabCountRef.current += 1;
-    commitTabs([
-      { id: view.id, number: tabCountRef.current },
-      ...openTabsRef.current,
-    ]);
+    commitTabs([{ id: view.id, number: tabCountRef.current }, ...openTabsRef.current]);
     putSession(view);
     activate(view.id);
   }
@@ -129,7 +117,8 @@ export function useSessionStore(workspace: string, enabled: boolean) {
     const workspace = workspaceRef.current;
     if (!workspace) throw new Error("Open a workspace to start a chat.");
     const view = await invoke<SessionView>("session_create");
-    if (workspaceRef.current !== workspace) throw new Error("The workspace changed while opening the chat.");
+    if (workspaceRef.current !== workspace)
+      throw new Error("The workspace changed while opening the chat.");
     addTab(view);
     return view.id;
   }

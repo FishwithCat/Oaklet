@@ -33,16 +33,24 @@ function spans(rows: readonly SelectedRow[], side: "oldLine" | "newLine"): strin
   return ranges.map(([first, last]) => formatLineSpan(first, last)).join(", ");
 }
 
-export function quoteDiffSelection(path: string, oldPath: string | null, rows: readonly SelectedRow[]): string {
+export function quoteDiffSelection(
+  path: string,
+  oldPath: string | null,
+  rows: readonly SelectedRow[],
+): string {
   const oldLines = spans(rows, "oldLine");
   const newLines = spans(rows, "newLine");
   const source = [
     oldLines && `Old ${oldPath ?? path}:${oldLines}`,
     newLines && `New ${path}:${newLines}`,
-  ].filter(Boolean).join("\n");
-  const text = rows.map(({ oldLine, newLine, text }) => {
-    const sign = oldLine === 0 ? "+" : newLine === 0 ? "-" : " ";
-    return `${sign}${text}`;
-  }).join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const text = rows
+    .map(({ oldLine, newLine, text }) => {
+      const sign = oldLine === 0 ? "+" : newLine === 0 ? "-" : " ";
+      return `${sign}${text}`;
+    })
+    .join("\n");
   return quoteExcerpt(source, text);
 }

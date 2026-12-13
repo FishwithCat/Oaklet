@@ -12,10 +12,7 @@ import { LikeC4ModelProvider, LikeC4View } from "@likec4/diagram";
 import { errorText } from "../../shared/error-text";
 import { HIDDEN_DIAGRAM_CHROME } from "../../shared/likec4-chrome";
 import { ArchitectureDropdown } from "./ArchitectureDropdown";
-import {
-  ArchitectureBanners,
-  ArchitectureStatus,
-} from "./ArchitectureStatus";
+import { ArchitectureBanners, ArchitectureStatus } from "./ArchitectureStatus";
 import { buildArchitecturePrompt } from "./architecture-prompt";
 import { rootLabel } from "./architecture-model";
 import { useArchitectureModel } from "./useArchitectureModel";
@@ -59,9 +56,7 @@ export default function Architecture({
     if (!currentLoad?.model) return { model: null, error: "" };
     try {
       return {
-        model: LikeC4Model.create(
-          currentLoad.model as LayoutedLikeC4ModelData,
-        ),
+        model: LikeC4Model.create(currentLoad.model as LayoutedLikeC4ModelData),
         error: "",
       };
     } catch (error) {
@@ -90,9 +85,7 @@ export default function Architecture({
       buildArchitecturePrompt({
         mode: "update",
         modelRoot: selectedRoot,
-        modelPaths: targets.map((source) =>
-          typeof source === "string" ? source : source.path,
-        ),
+        modelPaths: targets.map((source) => (typeof source === "string" ? source : source.path)),
         defaultPath: discovery.defaultPath,
         diagnostics: currentLoad?.diagnostics ?? [],
       }),
@@ -100,12 +93,7 @@ export default function Architecture({
   }
 
   return (
-    <section
-      className="arch"
-      hidden={!active}
-      aria-label="Architecture"
-      aria-busy={busy}
-    >
+    <section className="arch" hidden={!active} aria-label="Architecture" aria-busy={busy}>
       <header className="arch-head">
         <span className="arch-icon" aria-hidden="true">
           <LighthouseRegular size={14} />
@@ -141,13 +129,9 @@ export default function Architecture({
         <div className="arch-actions">
           <button
             type="button"
-            className={`ghost icon-button arch-ignored${
-              includeIgnored ? " active" : ""
-            }`}
+            className={`ghost icon-button arch-ignored${includeIgnored ? " active" : ""}`}
             onClick={toggleIgnored}
-            aria-label={
-              includeIgnored ? "Hide ignored files" : "Scan ignored files"
-            }
+            aria-label={includeIgnored ? "Hide ignored files" : "Scan ignored files"}
             aria-pressed={includeIgnored}
             title={
               includeIgnored

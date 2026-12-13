@@ -22,10 +22,16 @@ test("gutter marks cover the requested lines and follow inserts above them", () 
       { line: 99, kind: "added" },
     ]),
   }).state;
-  assert.deepEqual(marksOf(state), [[2, "cm-line-added"], [6, "cm-line-modified"]]);
+  assert.deepEqual(marksOf(state), [
+    [2, "cm-line-added"],
+    [6, "cm-line-modified"],
+  ]);
 
   state = state.update({ changes: { from: 0, insert: "z\n" } }).state;
-  assert.deepEqual(marksOf(state), [[4, "cm-line-added"], [8, "cm-line-modified"]]);
+  assert.deepEqual(marksOf(state), [
+    [4, "cm-line-added"],
+    [8, "cm-line-modified"],
+  ]);
 });
 
 test("a mark stays at the line start when text is typed there", () => {

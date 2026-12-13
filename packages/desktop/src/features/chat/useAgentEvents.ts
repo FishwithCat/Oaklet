@@ -34,10 +34,7 @@ export function useAgentEvents({
   onWorkspaceRefresh,
 }: {
   sessionsRef: RefObject<Record<string, SessionView>>;
-  updateSession: (
-    id: string,
-    update: (view: SessionView) => SessionView,
-  ) => void;
+  updateSession: (id: string, update: (view: SessionView) => SessionView) => void;
   putSession: (view: SessionView) => void;
   recordUsage: (id: string, runId: string, usage: RunUsage) => void;
   refreshHistory: () => void;
@@ -62,9 +59,7 @@ export function useAgentEvents({
       }
 
       for (const [sessionId, group] of bySession) {
-        updateSession(sessionId, (tab) =>
-          applyDeltas(tab, group[0]!.runId, group),
-        );
+        updateSession(sessionId, (tab) => applyDeltas(tab, group[0]!.runId, group));
       }
     });
 
@@ -93,22 +88,16 @@ export function useAgentEvents({
         if (disposed) return;
         // Flush first so the rows the deltas created are the ones removed.
         batch.flush();
-        updateSession(event.sessionId, (tab) =>
-          applyStreamReset(tab, event.runId),
-        );
+        updateSession(event.sessionId, (tab) => applyStreamReset(tab, event.runId));
       },
       onToolStart: (event) => {
         if (disposed) return;
         batch.flush();
-        updateSession(event.sessionId, (tab) =>
-          applyToolStart(tab, event, Date.now()),
-        );
+        updateSession(event.sessionId, (tab) => applyToolStart(tab, event, Date.now()));
       },
       onToolResult: (event) => {
         if (disposed) return;
-        updateSession(event.sessionId, (tab) =>
-          applyToolResult(tab, event, Date.now()),
-        );
+        updateSession(event.sessionId, (tab) => applyToolResult(tab, event, Date.now()));
       },
       onApproval: (event) => {
         if (disposed) return;
@@ -116,9 +105,7 @@ export function useAgentEvents({
       },
       onApprovalResolved: (event) => {
         if (disposed) return;
-        updateSession(event.sessionId, (tab) =>
-          applyApprovalResolved(tab, event, Date.now()),
-        );
+        updateSession(event.sessionId, (tab) => applyApprovalResolved(tab, event, Date.now()));
       },
       onDone: (event) => {
         if (disposed) return;
@@ -162,9 +149,7 @@ export function useAgentEvents({
       onSteered: (event) => {
         if (disposed) return;
         batch.flush();
-        updateSession(event.sessionId, (tab) =>
-          applySteered(tab, event.runId, event.items, event),
-        );
+        updateSession(event.sessionId, (tab) => applySteered(tab, event.runId, event.items, event));
       },
       onRecorded: (event) => {
         if (disposed) return;

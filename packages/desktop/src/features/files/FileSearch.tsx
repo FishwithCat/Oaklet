@@ -4,7 +4,11 @@ import { Document2Regular } from "@mingcute/react/core-regular";
 import { errorText } from "../../shared/error-text";
 import { fileParts, matchFiles } from "./quick-open";
 
-export function FileSearch({ workspace, onClose, onOpen }: {
+export function FileSearch({
+  workspace,
+  onClose,
+  onOpen,
+}: {
   workspace: string;
   onClose: () => void;
   onOpen: (path: string) => void;
@@ -19,9 +23,15 @@ export function FileSearch({ workspace, onClose, onOpen }: {
   useEffect(() => {
     let cancelled = false;
     invoke<string[]>("files_find", { workspace })
-      .then((found) => { if (!cancelled) setFiles(found); })
-      .catch((err) => { if (!cancelled) setError(errorText(err)); });
-    return () => { cancelled = true; };
+      .then((found) => {
+        if (!cancelled) setFiles(found);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(errorText(err));
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [workspace]);
 
   useEffect(() => setActive(0), [query]);
@@ -67,30 +77,43 @@ export function FileSearch({ workspace, onClose, onOpen }: {
           aria-controls="files-search-results"
           aria-activedescendant={results[active] ? `files-search-option-${active}` : undefined}
         />
-        <div id="files-search-results" ref={list} className="files-search-list" role="listbox" aria-label="Matching files">
-          {error ? <p className="files-search-status" role="alert">{error}</p>
-            : files === null ? <p className="files-search-status">Loading files…</p>
-              : results.length === 0 ? <p className="files-search-status">No files match.</p>
-                : results.map((path, index) => {
-                  const { name, dir } = fileParts(path);
-                  return (
-                    <button
-                      key={path}
-                      id={`files-search-option-${index}`}
-                      type="button"
-                      role="option"
-                      aria-selected={index === active}
-                      className="files-search-row"
-                      title={path}
-                      onMouseEnter={() => setActive(index)}
-                      onClick={() => onOpen(path)}
-                    >
-                      <Document2Regular size={14} aria-hidden="true" />
-                      <span className="files-search-name">{name}</span>
-                      {dir && <span className="files-search-dir">{dir}</span>}
-                    </button>
-                  );
-                })}
+        <div
+          id="files-search-results"
+          ref={list}
+          className="files-search-list"
+          role="listbox"
+          aria-label="Matching files"
+        >
+          {error ? (
+            <p className="files-search-status" role="alert">
+              {error}
+            </p>
+          ) : files === null ? (
+            <p className="files-search-status">Loading files…</p>
+          ) : results.length === 0 ? (
+            <p className="files-search-status">No files match.</p>
+          ) : (
+            results.map((path, index) => {
+              const { name, dir } = fileParts(path);
+              return (
+                <button
+                  key={path}
+                  id={`files-search-option-${index}`}
+                  type="button"
+                  role="option"
+                  aria-selected={index === active}
+                  className="files-search-row"
+                  title={path}
+                  onMouseEnter={() => setActive(index)}
+                  onClick={() => onOpen(path)}
+                >
+                  <Document2Regular size={14} aria-hidden="true" />
+                  <span className="files-search-name">{name}</span>
+                  {dir && <span className="files-search-dir">{dir}</span>}
+                </button>
+              );
+            })
+          )}
         </div>
       </div>
     </div>

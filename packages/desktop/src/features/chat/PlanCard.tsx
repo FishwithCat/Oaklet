@@ -43,15 +43,8 @@ function StepDetails({
   const dependencies = step.dependsOn ?? [];
   return (
     <li className={`plan-step${open ? " open" : ""}`} id={stepId(version, number)}>
-      <button
-        type="button"
-        className="plan-step-toggle"
-        aria-expanded={open}
-        onClick={onToggle}
-      >
-        <span className="plan-step-number">
-          {String(number).padStart(2, "0")}
-        </span>
+      <button type="button" className="plan-step-toggle" aria-expanded={open} onClick={onToggle}>
+        <span className="plan-step-number">{String(number).padStart(2, "0")}</span>
         <span className="plan-step-title">{step.title}</span>
         <DownSmallRegular size={12} className="plan-step-chevron" />
       </button>
@@ -88,9 +81,7 @@ function StepDetails({
           {dependencies.length > 0 && (
             <div>
               <span className="plan-step-label">Depends on</span>
-              <p>
-                {dependencies.map((dependency) => `Step ${dependency}`).join(", ")}
-              </p>
+              <p>{dependencies.map((dependency) => `Step ${dependency}`).join(", ")}</p>
             </div>
           )}
           <div>
@@ -103,20 +94,12 @@ function StepDetails({
   );
 }
 
-function ImpactItem({
-  item,
-  onJump,
-}: {
-  item: PlanImpactItem;
-  onJump: (step: number) => void;
-}) {
+function ImpactItem({ item, onJump }: { item: PlanImpactItem; onJump: (step: number) => void }) {
   const content = (
     <>
       <span className="plan-impact-name">{item.label}</span>
       <span className="plan-impact-detail">{item.detail}</span>
-      {item.step !== null && (
-        <span className="plan-impact-step">Step {item.step}</span>
-      )}
+      {item.step !== null && <span className="plan-impact-step">Step {item.step}</span>}
     </>
   );
   return (
@@ -159,9 +142,7 @@ export function PlanCard({
   const [confirming, setConfirming] = useState(false);
   const [copied, setCopied] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [openSteps, setOpenSteps] = useState<ReadonlySet<number>>(
-    () => new Set(),
-  );
+  const [openSteps, setOpenSteps] = useState<ReadonlySet<number>>(() => new Set());
   const [baseline, setBaseline] = useState({
     checked: false,
     stale: false,
@@ -180,9 +161,7 @@ export function PlanCard({
   const questions = details?.questions ?? [];
   const meta = [
     summary,
-    views.length > 0
-      ? `${views.length} ${views.length === 1 ? "view" : "views"}`
-      : "",
+    views.length > 0 ? `${views.length} ${views.length === 1 ? "view" : "views"}` : "",
   ].filter(Boolean);
   const canShowDetails = planHasReviewDetails(plan);
   const currentPending =
@@ -190,8 +169,12 @@ export function PlanCard({
     plan.version === latestVersion &&
     validation?.status === "verified";
   const confirmable =
-    canConfirmPlan(plan, latestVersion, running, baseline.checked && !baseline.stale && !baseline.error) &&
-    !confirming;
+    canConfirmPlan(
+      plan,
+      latestVersion,
+      running,
+      baseline.checked && !baseline.stale && !baseline.error,
+    ) && !confirming;
 
   useEffect(() => {
     if (!currentPending) return;
@@ -226,13 +209,7 @@ export function PlanCard({
       window.removeEventListener("focus", check);
       document.removeEventListener("visibilitychange", check);
     };
-  }, [
-    currentPending,
-    latestVersion,
-    plan.status,
-    plan.version,
-    validation?.sourceDigest,
-  ]);
+  }, [currentPending, latestVersion, plan.status, plan.version, validation?.sourceDigest]);
 
   async function confirm() {
     setConfirming(true);
@@ -283,9 +260,7 @@ export function PlanCard({
         <span className={`plan-badge ${badge.tone}`}>{badge.label}</span>
       </header>
 
-      {meta.length > 0 && (
-        <div className="plan-meta">{meta.join(" · ")}</div>
-      )}
+      {meta.length > 0 && <div className="plan-meta">{meta.join(" · ")}</div>}
 
       {details?.objective && (
         <div className="plan-objective">
@@ -340,10 +315,7 @@ export function PlanCard({
             </ul>
           )}
           {questions.length > 0 && (
-            <ul
-              className="plan-decision-list questions"
-              aria-label="Open questions"
-            >
+            <ul className="plan-decision-list questions" aria-label="Open questions">
               {questions.map((question) => (
                 <li key={question}>
                   <span className="plan-decision-mark" aria-hidden="true">
@@ -359,8 +331,8 @@ export function PlanCard({
 
       {baseline.stale && (
         <p className="plan-baseline stale" role="alert">
-          The architecture model changed after this plan was validated. Ask for
-          an updated plan before implementing it.
+          The architecture model changed after this plan was validated. Ask for an updated plan
+          before implementing it.
         </p>
       )}
       {baseline.error && (
@@ -394,8 +366,8 @@ export function PlanCard({
             )}
             {plan.validation?.status === "required" && (
               <span className="plan-hint">
-                Ask the agent to validate this draft in the chat. The next plan
-                version can be implemented once it passes.
+                Ask the agent to validate this draft in the chat. The next plan version can be
+                implemented once it passes.
               </span>
             )}
           </div>

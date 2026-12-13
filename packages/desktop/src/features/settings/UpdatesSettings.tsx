@@ -11,13 +11,7 @@ type UpdateInfo = {
   releaseUrl: string;
 };
 
-type Status =
-  | "idle"
-  | "checking"
-  | "current"
-  | "available"
-  | "installing"
-  | "installed";
+type Status = "idle" | "checking" | "current" | "available" | "installing" | "installed";
 
 export function UpdatesSettings() {
   const [currentVersion, setCurrentVersion] = useState("");
@@ -79,10 +73,9 @@ export function UpdatesSettings() {
   return (
     <div className="updates-panel">
       <p className="field-hint updates-intro">
-        Oaklet checks for updates only when you ask. It does not contact the
-        update server on startup, when a window gains focus, or on a timer.
-        Downloads are verified with the update signing key before they are
-        installed.
+        Oaklet checks for updates only when you ask. It does not contact the update server on
+        startup, when a window gains focus, or on a timer. Downloads are verified with the update
+        signing key before they are installed.
       </p>
 
       <div className="update-card">
@@ -106,12 +99,10 @@ export function UpdatesSettings() {
           <div>
             <strong>Version {update.version} is available</strong>
             <p className="field-hint">
-              You are running {update.currentVersion}. The update package is
-              signed for this exact version.
+              You are running {update.currentVersion}. The update package is signed for this exact
+              version.
             </p>
-            {update.notes && (
-              <p className="update-notes">{update.notes}</p>
-            )}
+            {update.notes && <p className="update-notes">{update.notes}</p>}
           </div>
           <div className="update-actions">
             <button
@@ -138,8 +129,8 @@ export function UpdatesSettings() {
           <div>
             <strong>Version {currentVersion} is installed</strong>
             <p className="field-hint">
-              Quit Oaklet and open it again to run the new version. Your
-              sessions, workspace, and settings stay where they are.
+              Quit Oaklet and open it again to run the new version. Your sessions, workspace, and
+              settings stay where they are.
             </p>
           </div>
         </div>
@@ -156,19 +147,10 @@ export function UpdatesSettings() {
             </p>
           </div>
           <div className="update-actions">
-            <button
-              type="button"
-              onClick={() => setConfirming(false)}
-              disabled={busy}
-            >
+            <button type="button" onClick={() => setConfirming(false)} disabled={busy}>
               Cancel
             </button>
-            <button
-              type="button"
-              className="primary"
-              onClick={install}
-              disabled={busy}
-            >
+            <button type="button" className="primary" onClick={install} disabled={busy}>
               {status === "installing" ? "Installing..." : "Install update"}
             </button>
           </div>

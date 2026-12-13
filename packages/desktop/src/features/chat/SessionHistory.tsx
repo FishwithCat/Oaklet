@@ -1,9 +1,4 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-} from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { errorText } from "../../shared/error-text";
@@ -36,10 +31,12 @@ export function SessionHistory({
     let unlisten: (() => void) | undefined;
     void listen<{ message: string }>("worktree://archive", ({ payload }) => {
       if (!disposed) setArchiveStatus(payload.message);
-    }).then((release) => {
-      if (disposed) release();
-      else unlisten = release;
-    }).catch(console.error);
+    })
+      .then((release) => {
+        if (disposed) release();
+        else unlisten = release;
+      })
+      .catch(console.error);
     return () => {
       disposed = true;
       unlisten?.();
@@ -111,12 +108,7 @@ export function SessionHistory({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div
-        className="session-palette"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Session history"
-      >
+      <div className="session-palette" role="dialog" aria-modal="true" aria-label="Session history">
         <input
           className="session-search"
           type="text"
@@ -128,9 +120,7 @@ export function SessionHistory({
           aria-expanded={matches.length > 0}
           aria-controls="session-results"
           aria-autocomplete="list"
-          aria-activedescendant={
-            matches[selected] ? `session-${matches[selected].id}` : undefined
-          }
+          aria-activedescendant={matches[selected] ? `session-${matches[selected].id}` : undefined}
           onChange={(event) => {
             setQuery(event.target.value);
             setActive(0);
@@ -141,16 +131,13 @@ export function SessionHistory({
         {matches.length === 0 ? (
           <p className="session-empty">
             {entries.length === 0
-              ? (archived ? "No archived sessions." : "No saved sessions yet.")
+              ? archived
+                ? "No archived sessions."
+                : "No saved sessions yet."
               : "No matching sessions."}
           </p>
         ) : (
-          <ul
-            className="session-results"
-            id="session-results"
-            role="listbox"
-            ref={listRef}
-          >
+          <ul className="session-results" id="session-results" role="listbox" ref={listRef}>
             {matches.map((session, index) => {
               const turns = session.turns;
               return (
@@ -161,12 +148,9 @@ export function SessionHistory({
                   aria-selected={index === selected}
                   className={`session-row${index === selected ? " active" : ""}`}
                   onMouseEnter={() => setActive(index)}
-                  onClick={() => archived ? setActive(index) : onPick(session.id)}
+                  onClick={() => (archived ? setActive(index) : onPick(session.id))}
                 >
-                  <HistoryRegular
-                    className="session-row-icon"
-                    size={14}
-                  />
+                  <HistoryRegular className="session-row-icon" size={14} />
                   <span className="session-row-title">{session.title}</span>
                   <span className="session-row-meta">
                     {turns} {turns === 1 ? "turn" : "turns"} ·{" "}
@@ -178,15 +162,25 @@ export function SessionHistory({
           </ul>
         )}
         <div className="session-history-actions">
-          <button type="button" aria-pressed={archived} disabled={updating} onClick={() => {
-            if (!archived) void refreshArchived();
-            setArchived(!archived);
-            setActive(0);
-            setArchiveStatus("");
-          }}>Archived</button>
+          <button
+            type="button"
+            aria-pressed={archived}
+            disabled={updating}
+            onClick={() => {
+              if (!archived) void refreshArchived();
+              setArchived(!archived);
+              setActive(0);
+              setArchiveStatus("");
+            }}
+          >
+            Archived
+          </button>
           {selected >= 0 && (
-            <button type="button" disabled={updating || matches[selected].running || matches[selected].compacting}
-              onClick={() => void archive(matches[selected])}>
+            <button
+              type="button"
+              disabled={updating || matches[selected].running || matches[selected].compacting}
+              onClick={() => void archive(matches[selected])}
+            >
               {archived ? "Unarchive selected" : "Archive selected"}
             </button>
           )}

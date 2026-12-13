@@ -2,7 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { KeyboardRegular } from "@mingcute/react/core-regular";
 import { primaryKeyLabel } from "../../app/shortcuts";
 
-export function ComposerShortcuts({ activeTabId, running, welcome }: {
+export function ComposerShortcuts({
+  activeTabId,
+  running,
+  welcome,
+}: {
   activeTabId: string;
   running: boolean;
   welcome?: boolean;
@@ -16,10 +20,7 @@ export function ComposerShortcuts({ activeTabId, running, welcome }: {
     if (!helpOpen) return;
     function onMouseDown(event: MouseEvent) {
       const target = event.target as Node;
-      if (
-        !helpButtonRef.current?.contains(target) &&
-        !helpPopoverRef.current?.contains(target)
-      ) {
+      if (!helpButtonRef.current?.contains(target) && !helpPopoverRef.current?.contains(target)) {
         setHelpOpen(false);
       }
     }
@@ -56,10 +57,7 @@ export function ComposerShortcuts({ activeTabId, running, welcome }: {
         aria-expanded={helpOpen}
         aria-controls={helpOpen ? "shortcuts-help" : undefined}
       >
-        <KeyboardRegular
-          size={welcome ? 11 : 15}
-          aria-hidden="true"
-        />
+        <KeyboardRegular size={welcome ? 11 : 15} aria-hidden="true" />
         {welcome && "Shortcuts"}
       </button>
       {helpOpen && (
@@ -83,7 +81,9 @@ export function ComposerShortcuts({ activeTabId, running, welcome }: {
             {!welcome && (
               <div className="shortcut">
                 <dt>
-                  <kbd>{modifierKey} {modifierKey === "⌘" ? "X" : "W"}</kbd>
+                  <kbd>
+                    {modifierKey} {modifierKey === "⌘" ? "X" : "W"}
+                  </kbd>
                 </dt>
                 <dd>Close tab</dd>
               </div>

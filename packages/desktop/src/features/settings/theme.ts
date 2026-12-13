@@ -24,9 +24,7 @@ export function useResolvedTheme(): ResolvedTheme {
   );
   useEffect(() => {
     const observer = new MutationObserver(() => {
-      setTheme(
-        document.documentElement.dataset.theme === "dark" ? "dark" : "light",
-      );
+      setTheme(document.documentElement.dataset.theme === "dark" ? "dark" : "light");
     });
     observer.observe(document.documentElement, {
       attributes: true,

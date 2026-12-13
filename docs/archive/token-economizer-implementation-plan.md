@@ -8,14 +8,14 @@ Oaklet 不移植它的插件层。Oaklet 自己拥有 Rust agent loop 和结构�
 
 ## 与现有架构的对应关系
 
-| TokenEconomizer | Oaklet 落点 | 现有数据 |
-| --- | --- | --- |
-| `plugin/` 的 hooks 与 launcher | 不需要。loop 在 [`agent.rs`](../../packages/core/src/agent.rs) | — |
-| `trace/` 的日志解析 | 不需要。事件已结构化 | `session_events.display.name`、`display.ok`、`display.outcome` |
-| Micro-skills | system prompt 末尾注入 | `session_events` 的命令与结果 |
-| Tool pruning | [`ToolRegistry`](../../packages/core/src/tools/registry.rs) 投影层 | 工具调用记录、`sessions.turns` |
-| Loop guard | [`RepeatGuard`](../../packages/core/src/economizer/guard.rs) 扩展 | 实时 `ToolOutcome`、`runs.model_steps` |
-| 成本报告 | 可选 Settings 面板 | `runs` 的 prompt / completion / cache token |
+| TokenEconomizer                | Oaklet 落点                                                        | 现有数据                                                       |
+| ------------------------------ | ------------------------------------------------------------------ | -------------------------------------------------------------- |
+| `plugin/` 的 hooks 与 launcher | 不需要。loop 在 [`agent.rs`](../../packages/core/src/agent.rs)     | —                                                              |
+| `trace/` 的日志解析            | 不需要。事件已结构化                                               | `session_events.display.name`、`display.ok`、`display.outcome` |
+| Micro-skills                   | system prompt 末尾注入                                             | `session_events` 的命令与结果                                  |
+| Tool pruning                   | [`ToolRegistry`](../../packages/core/src/tools/registry.rs) 投影层 | 工具调用记录、`sessions.turns`                                 |
+| Loop guard                     | [`RepeatGuard`](../../packages/core/src/economizer/guard.rs) 扩展  | 实时 `ToolOutcome`、`runs.model_steps`                         |
+| 成本报告                       | 可选 Settings 面板                                                 | `runs` 的 prompt / completion / cache token                    |
 
 ## 0. 先量再裁
 
@@ -23,13 +23,13 @@ Oaklet 不移植它的插件层。Oaklet 自己拥有 Rust agent loop 和结构�
 
 新增 `Store::economizer_stats(workspace)`，只读查询，不改 schema。它返回按工具名的调用计数；未使用工具由调用方与当前 registry 求差集。
 
-| 指标 | 来源 |
-| --- | --- |
-| sessions / prompts | `count(sessions)`、`sum(sessions.turns)` |
-| Tool schemas 占比 | `sessions.context_segments` 中 `kind = 'tools'` 的平均占比 |
-| 未使用工具 | 最近 20 个 session 的调用计数与当前 registry 的差集 |
-| 重复失败 session 数 | 同一 `run_command` 失败且期间无成功编辑的 session |
-| 成功 run 的 p90 步数 | `runs.status = 'done'` 的 `model_steps` |
+| 指标                 | 来源                                                       |
+| -------------------- | ---------------------------------------------------------- |
+| sessions / prompts   | `count(sessions)`、`sum(sessions.turns)`                   |
+| Tool schemas 占比    | `sessions.context_segments` 中 `kind = 'tools'` 的平均占比 |
+| 未使用工具           | 最近 20 个 session 的调用计数与当前 registry 的差集        |
+| 重复失败 session 数  | 同一 `run_command` 失败且期间无成功编辑的 session          |
+| 成功 run 的 p90 步数 | `runs.status = 'done'` 的 `model_steps`                    |
 
 用 Tauri command 暴露给 Settings → Agent，显示原始数字即可，不做图表。验收标准是：打开一个有历史记录的 workspace 后，数字与 SQLite 手工查询一致；没有历史时全部为 0。
 
@@ -41,13 +41,13 @@ Oaklet 不移植它的插件层。Oaklet 自己拥有 Rust agent loop 和结构�
 
 把 `repeat.rs` 扩展为 `economizer/guard.rs`，每 run 一个 `TurnGuard`。信号与动作：
 
-| 信号 | 条件 | 动作 |
-| --- | --- | --- |
-| 相同失败 | 同一失败签名出现 2 次，且期间没有成功编辑 | 一次 redirect |
-| 密集错误 | 最近 6 次调用里至少 3 次失败，且期间没有成功编辑 | 一次 redirect |
-| 超出 envelope | 步数超过该仓库成功 run 的 p90 × 1.25，且同时有编辑 churn 或重复失败 | 一次 redirect |
-| Backstop | 步数超过 p90 × 2.5，且 churn、密集错误、重复失败同时出现 | 一条用户可见 notice |
-| 相同调用 | 现有 3/5/8 次相同参数 | 现有 reminder |
+| 信号          | 条件                                                                | 动作                |
+| ------------- | ------------------------------------------------------------------- | ------------------- |
+| 相同失败      | 同一失败签名出现 2 次，且期间没有成功编辑                           | 一次 redirect       |
+| 密集错误      | 最近 6 次调用里至少 3 次失败，且期间没有成功编辑                    | 一次 redirect       |
+| 超出 envelope | 步数超过该仓库成功 run 的 p90 × 1.25，且同时有编辑 churn 或重复失败 | 一次 redirect       |
+| Backstop      | 步数超过 p90 × 2.5，且 churn、密集错误、重复失败同时出现            | 一条用户可见 notice |
+| 相同调用      | 现有 3/5/8 次相同参数                                               | 现有 reminder       |
 
 实现细节：
 
@@ -60,25 +60,25 @@ Oaklet 不移植它的插件层。Oaklet 自己拥有 Rust agent loop 和结构�
 
 改动点：
 
-| 文件 | 改动 |
-| --- | --- |
-| `packages/core/src/agent/repeat.rs` | 移入 `economizer/guard.rs`，保留 `RepeatGuard` 作为第一层 |
+| 文件                                    | 改动                                                            |
+| --------------------------------------- | --------------------------------------------------------------- |
+| `packages/core/src/agent/repeat.rs`     | 移入 `economizer/guard.rs`，保留 `RepeatGuard` 作为第一层       |
 | `packages/core/src/agent/tool_calls.rs` | `record()` 接收解析后的 args 和 `ToolOutcome`，更新 `TurnGuard` |
-| `packages/core/src/agent.rs` | 创建 guard，装入 envelope，传给 `tool_calls::run` |
-| `packages/core/src/store/runs.rs` | 新增 `successful_step_p90(workspace)` |
-| `packages/core/src/chat/run.rs` | 把 `record_notice` 提升为 `pub(crate)`，供 backstop 使用 |
-| `packages/core/src/app/config.rs` | 增加 `loop_guard` 开关，默认开 |
+| `packages/core/src/agent.rs`            | 创建 guard，装入 envelope，传给 `tool_calls::run`               |
+| `packages/core/src/store/runs.rs`       | 新增 `successful_step_p90(workspace)`                           |
+| `packages/core/src/chat/run.rs`         | 把 `record_notice` 提升为 `pub(crate)`，供 backstop 使用        |
+| `packages/core/src/app/config.rs`       | 增加 `loop_guard` 开关，默认开                                  |
 
 验收：
 
-| 场景 | 通过条件 |
-| --- | --- |
+| 场景                         | 通过条件                                      |
+| ---------------------------- | --------------------------------------------- |
 | 同一命令、不同参数、同一错误 | 第二次失败后出现一次 redirect，第三次不再重复 |
-| 失败之间有一次成功编辑 | 不触发 redirect，失败链重置 |
-| 用户连续拒绝命令 | 不触发 redirect |
-| 正常的长任务 | 步数超过 p90 但没有失败或 churn 时不触发 |
-| 样本不足 | 少于 5 个成功 run 时 envelope 不生效 |
-| 仍然卡住 | 只出现 notice，run 不被自动终止 |
+| 失败之间有一次成功编辑       | 不触发 redirect，失败链重置                   |
+| 用户连续拒绝命令             | 不触发 redirect                               |
+| 正常的长任务                 | 步数超过 p90 但没有失败或 churn 时不触发      |
+| 样本不足                     | 少于 5 个成功 run 时 envelope 不生效          |
+| 仍然卡住                     | 只出现 notice，run 不被自动终止               |
 
 ## 2. Tool pruning
 
@@ -88,11 +88,11 @@ Oaklet 不移植它的插件层。Oaklet 自己拥有 Rust agent loop 和结构�
 
 保护集：
 
-| 类型 | 工具 |
-| --- | --- |
-| 始终保留 | `assess_change`、`present_plan`、`validate_architecture_diff`、`read_file`、`write_file`、`edit_file`、`apply_patch`、`list_dir`、`glob`、`grep`、`structural_search`、`run_command`、`job_list`、`job_output`、`job_kill`、`skill` |
-| 按运行态保留 | 规划回合的 plan 工具、使用 worktree 时的 `enter_worktree` / `exit_worktree`、有归档时的 `history_read`、存在 LikeC4 模型时的 `likec4_mcp` |
-| 可裁候选 | MCP server 工具、`web_search`、`web_fetch`、`file_outline`、`read_image` |
+| 类型         | 工具                                                                                                                                                                                                                                |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 始终保留     | `assess_change`、`present_plan`、`validate_architecture_diff`、`read_file`、`write_file`、`edit_file`、`apply_patch`、`list_dir`、`glob`、`grep`、`structural_search`、`run_command`、`job_list`、`job_output`、`job_kill`、`skill` |
+| 按运行态保留 | 规划回合的 plan 工具、使用 worktree 时的 `enter_worktree` / `exit_worktree`、有归档时的 `history_read`、存在 LikeC4 模型时的 `likec4_mcp`                                                                                           |
+| 可裁候选     | MCP server 工具、`web_search`、`web_fetch`、`file_outline`、`read_image`                                                                                                                                                            |
 
 首版只对 MCP server 和上表“可裁候选”生效。内置核心工具即使长期未用也不裁，避免模型在需要时完全失去能力。
 
@@ -108,13 +108,13 @@ Settings → Agent 显示“此仓库未加载的工具”和 Restore 按钮。`
 
 验收：
 
-| 场景 | 通过条件 |
-| --- | --- |
+| 场景                  | 通过条件                                                                       |
+| --------------------- | ------------------------------------------------------------------------------ |
 | 长期未用的 MCP server | 达到证据阈值后进入候选，用户 Apply 后从 `schemas()` 和 `guidance_named()` 消失 |
-| 保护工具 | 任何情况下都保留 |
-| 恢复 | Restore 后下一次 session（或手动 Refresh）重新出现，且不再进入候选 |
-| 会话中途 | 没有用户操作时，同一 session 内工具集合不变，prompt cache 不被中途打断 |
-| 旧调用 | 已裁工具被历史消息调用时返回明确错误，不执行 |
+| 保护工具              | 任何情况下都保留                                                               |
+| 恢复                  | Restore 后下一次 session（或手动 Refresh）重新出现，且不再进入候选             |
+| 会话中途              | 没有用户操作时，同一 session 内工具集合不变，prompt cache 不被中途打断         |
+| 旧调用                | 已裁工具被历史消息调用时返回明确错误，不执行                                   |
 
 ## 3. Micro-skills
 
@@ -183,13 +183,13 @@ CREATE TABLE session_prefix (
 
 验收：
 
-| 场景 | 通过条件 |
-| --- | --- |
-| 三次 session 都出现 `pytest` 失败、`python -m pytest` 成功 | 第四次 session 的 prompt 包含该事实 |
-| 只出现一次 | 不注入 |
-| 后续用另一种形式成功 | 事实 retired，不再注入 |
-| 事实注入后 | prompt 仍能正常重建，不重复追加 |
-| forget | 下一次 session（或手动 Refresh）起不再出现，且不再生成 |
+| 场景                                                       | 通过条件                                               |
+| ---------------------------------------------------------- | ------------------------------------------------------ |
+| 三次 session 都出现 `pytest` 失败、`python -m pytest` 成功 | 第四次 session 的 prompt 包含该事实                    |
+| 只出现一次                                                 | 不注入                                                 |
+| 后续用另一种形式成功                                       | 事实 retired，不再注入                                 |
+| 事实注入后                                                 | prompt 仍能正常重建，不重复追加                        |
+| forget                                                     | 下一次 session（或手动 Refresh）起不再出现，且不再生成 |
 
 ## 4. 设置与状态
 
@@ -217,13 +217,13 @@ DeepSeek 的规则更严格：请求必须**完整匹配**一个已持久化的 
 
 ### 原则：追加安全，改写昂贵
 
-| 变更 | 前缀位置 | 影响 | 允许的时机 |
-| --- | --- | --- | --- |
-| 追加 tool result、用户消息、loop guard reminder | 末尾 | 旧前缀不被改写 | 任何时候 |
-| tools 数组变化 | 最前 | 从 tools 起全部 miss | 新 session、换模型、手动 Refresh |
-| system prompt 变化（facts、warnings、instructions、mode） | 前部 | 从 system 起全部 miss | 新 session；instructions/mode 是用户行为，接受 |
-| 历史中间改写（compaction、edit） | 中部 | 从该点起 miss | compaction 后；edit 是用户行为 |
-| 换模型 | — | 缓存按模型隔离 | 天然冷边界 |
+| 变更                                                      | 前缀位置 | 影响                  | 允许的时机                                     |
+| --------------------------------------------------------- | -------- | --------------------- | ---------------------------------------------- |
+| 追加 tool result、用户消息、loop guard reminder           | 末尾     | 旧前缀不被改写        | 任何时候                                       |
+| tools 数组变化                                            | 最前     | 从 tools 起全部 miss  | 新 session、换模型、手动 Refresh               |
+| system prompt 变化（facts、warnings、instructions、mode） | 前部     | 从 system 起全部 miss | 新 session；instructions/mode 是用户行为，接受 |
+| 历史中间改写（compaction、edit）                          | 中部     | 从该点起 miss         | compaction 后；edit 是用户行为                 |
+| 换模型                                                    | —        | 缓存按模型隔离        | 天然冷边界                                     |
 
 Loop guard 只追加 hidden user message，不改写前缀，因此本身是 cache-safe 的。pruning 和 facts 会改前缀，必须按下面的快照规则来。
 
@@ -263,14 +263,14 @@ save      ≈ removed_schema_tokens × remaining_steps × hit_price
 
 ### 现有代码的缓存风险
 
-| 位置 | 风险 | 处理 |
-| --- | --- | --- |
-| `mcp::discover` | server 返回的工具顺序可能变 | 按最终工具名排序后再注册 |
-| `system_prompt` 的 `MCP warning` | 临时失败会改前缀 | 移到尾部 hidden message 或 UI notice，不放进 system |
-| facts 注入 | 每次 run 重新查表会改前缀 | 用 `session_prefix.facts` 快照 |
-| `messages[0]` 重建 | `assess_change` 改变 access mode 时会重建 | 已有行为，接受；不要新增中途触发条件 |
-| `model_sources`、`approved_plan` | 文件或计划变化会改前缀 | 新 run 的合法变化，接受 |
-| `ToolRegistry` 顺序 | `Vec` 顺序稳定，但 MCP 不确定 | 加“同一输入两次构建字节相同”的测试 |
+| 位置                             | 风险                                      | 处理                                                |
+| -------------------------------- | ----------------------------------------- | --------------------------------------------------- |
+| `mcp::discover`                  | server 返回的工具顺序可能变               | 按最终工具名排序后再注册                            |
+| `system_prompt` 的 `MCP warning` | 临时失败会改前缀                          | 移到尾部 hidden message 或 UI notice，不放进 system |
+| facts 注入                       | 每次 run 重新查表会改前缀                 | 用 `session_prefix.facts` 快照                      |
+| `messages[0]` 重建               | `assess_change` 改变 access mode 时会重建 | 已有行为，接受；不要新增中途触发条件                |
+| `model_sources`、`approved_plan` | 文件或计划变化会改前缀                    | 新 run 的合法变化，接受                             |
+| `ToolRegistry` 顺序              | `Vec` 顺序稳定，但 MCP 不确定             | 加“同一输入两次构建字节相同”的测试                  |
 
 ### 观测
 
@@ -298,12 +298,12 @@ save      ≈ removed_schema_tokens × remaining_steps × hit_price
 
 ## 交付顺序
 
-| 阶段 | 内容 | 工作量 | 进入条件 |
-| --- | --- | --- | --- |
-| 0 | workspace 统计 | 0.5 天 | 无 |
-| 1 | Loop guard | 1–1.5 天 | 无，先交付 |
-| 2 | Tool pruning（MCP-first，off/propose） | 1.5–2 天 | 第 0 步显示 schema 占比 >10% 或 MCP 工具 >5 |
-| 3 | Micro-skills 窄版 | 2–3 天 | 同一环境错误跨 session 确实反复出现 |
+| 阶段 | 内容                                   | 工作量   | 进入条件                                    |
+| ---- | -------------------------------------- | -------- | ------------------------------------------- |
+| 0    | workspace 统计                         | 0.5 天   | 无                                          |
+| 1    | Loop guard                             | 1–1.5 天 | 无，先交付                                  |
+| 2    | Tool pruning（MCP-first，off/propose） | 1.5–2 天 | 第 0 步显示 schema 占比 >10% 或 MCP 工具 >5 |
+| 3    | Micro-skills 窄版                      | 2–3 天   | 同一环境错误跨 session 确实反复出现         |
 
 每一步单独评审和提交；提交前先征得确认，不把无关改动混进同一个 commit。
 

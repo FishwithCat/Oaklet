@@ -4,11 +4,7 @@ import {
   formatContextPercent,
   formatTokens,
 } from "./chat-model";
-import type {
-  ContextSegment,
-  ContextSegmentKind,
-  ContextUsage,
-} from "./session-model";
+import type { ContextSegment, ContextSegmentKind, ContextUsage } from "./session-model";
 
 const SEGMENT_LABELS: Record<ContextSegmentKind, string> = {
   system: "System prompt",
@@ -22,17 +18,9 @@ const SEGMENT_LABELS: Record<ContextSegmentKind, string> = {
 function SegmentRow({ segment }: { segment: ContextSegment }) {
   return (
     <div className="context-inspector-row">
-      <span
-        className="context-inspector-dot"
-        data-kind={segment.kind}
-        aria-hidden="true"
-      />
-      <span className="context-inspector-label">
-        {SEGMENT_LABELS[segment.kind]}
-      </span>
-      <span className="context-inspector-tokens">
-        {formatTokens(segment.tokens)}
-      </span>
+      <span className="context-inspector-dot" data-kind={segment.kind} aria-hidden="true" />
+      <span className="context-inspector-label">{SEGMENT_LABELS[segment.kind]}</span>
+      <span className="context-inspector-tokens">{formatTokens(segment.tokens)}</span>
     </div>
   );
 }
@@ -71,9 +59,7 @@ export function ContextInspector({ usage }: { usage: ContextUsage }) {
           </ul>
         </>
       ) : (
-        <p className="context-inspector-note">
-          No breakdown for this context yet.
-        </p>
+        <p className="context-inspector-note">No breakdown for this context yet.</p>
       )}
     </div>
   );

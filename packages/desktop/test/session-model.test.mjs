@@ -51,7 +51,10 @@ test("a card job notice survives a stale terminal snapshot and stays read-only",
   assert.equal(finished.running, false);
   assert.deepEqual(finished.items, [first, notice]);
   assert.equal(applyRecorded(finished, notice), finished);
-  assert.deepEqual(mergeWindow(finished, session({ firstSeq: 1, items: [first, notice], running: false })).items, [first, notice]);
+  assert.deepEqual(
+    mergeWindow(finished, session({ firstSeq: 1, items: [first, notice], running: false })).items,
+    [first, notice],
+  );
 });
 
 const delta = (kind, text, runId = "run-1") => ({
@@ -66,11 +69,17 @@ test("an edit installs the saved prefix while preserving an early reply", () => 
   const refreshed = { kind: "assistant", seq: 2, text: "retained" };
   const old = { kind: "user", seq: 1, text: "old page" };
   const edited = session({
-    items: [refreshed, message], firstSeq: 2, hasMore: true,
-    activeRunId: "run-1", title: "updated", turns: 2,
+    items: [refreshed, message],
+    firstSeq: 2,
+    hasMore: true,
+    activeRunId: "run-1",
+    title: "updated",
+    turns: 2,
   });
   const initial = session({
-    items: [old, message], firstSeq: 1, turns: 4,
+    items: [old, message],
+    firstSeq: 1,
+    turns: 4,
   });
   const streaming = applyDeltas(initial, "run-1", [delta("assistant", "early")]);
   const running = applyEditedSend(streaming, edited, 3);
@@ -80,7 +89,10 @@ test("an edit installs the saved prefix while preserving an early reply", () => 
 
   const reply = { kind: "assistant", seq: 4, text: "finished" };
   const terminal = session({
-    items: [old, message, reply], firstSeq: 1, running: false, turns: 2,
+    items: [old, message, reply],
+    firstSeq: 1,
+    running: false,
+    turns: 2,
   });
   const finished = applyEditedSend(terminal, edited, 3);
   assert.deepEqual(finished.items, [old, refreshed, message, reply]);
@@ -131,10 +143,7 @@ test("applyPending replaces the queue without touching the transcript", () => {
   assert.equal(updated.items.length, 1);
   assert.equal(updated.running, true);
 
-  const compacting = applyPending(
-    session({ running: false, compacting: true }),
-    queue,
-  );
+  const compacting = applyPending(session({ running: false, compacting: true }), queue);
   assert.equal(compacting.running, false);
   assert.deepEqual(compacting.pending, pending);
 });
@@ -240,7 +249,14 @@ test("a message accepted during compaction waits without a run", () => {
   const updated = applyAcceptedSend(
     session({ running: false, compacting: true, turns: 2, firstSeq: 1 }),
     "steer",
-    session({ pending, pendingRevision: 1, turns: 2, firstSeq: 1, running: false, compacting: true }),
+    session({
+      pending,
+      pendingRevision: 1,
+      turns: 2,
+      firstSeq: 1,
+      running: false,
+      compacting: true,
+    }),
     true,
   );
 
@@ -251,10 +267,7 @@ test("a message accepted during compaction waits without a run", () => {
 
 test("mergeWindow brings the pending queue from the persisted view", () => {
   const pending = [{ id: "p1", mode: "steer", text: "go left" }];
-  const merged = mergeWindow(
-    session(),
-    session({ pending, firstSeq: 1, items: [] }),
-  );
+  const merged = mergeWindow(session(), session({ pending, firstSeq: 1, items: [] }));
 
   assert.deepEqual(merged.pending, pending);
 });
@@ -385,9 +398,7 @@ test("applyDeltas settles a stream at a kind or run boundary", () => {
     delta("reasoning", "first"),
     delta("reasoning", " thought"),
   ]);
-  const second = applyDeltas(first, "run-2", [
-    delta("reasoning", "second", "run-2"),
-  ]);
+  const second = applyDeltas(first, "run-2", [delta("reasoning", "second", "run-2")]);
 
   assert.deepEqual(
     second.items.map((item) => [item.kind, item.text, item.streaming]),
@@ -457,9 +468,16 @@ test("thinking starts once and stops before the reply or tool runs", () => {
   const continued = applyDeltas(reply, "run-1", [delta("assistant", " more")], 5000);
   assert.equal(continued.items[0].durationMs, 1500);
 
-  const tool = applyToolStart(next, {
-    runId: "run-1", id: "tool-1", name: "run_command", summary: "ls",
-  }, 3000);
+  const tool = applyToolStart(
+    next,
+    {
+      runId: "run-1",
+      id: "tool-1",
+      name: "run_command",
+      summary: "ls",
+    },
+    3000,
+  );
   assert.equal(tool.items[0].durationMs, 2000);
   assert.equal(tool.items[0].streaming, false);
   const stopped = settleRun(next);
@@ -524,36 +542,61 @@ test("applyToolResult carries a process outcome and clears it for older rows", (
 
 test("reused tool IDs cannot overwrite another run's output or approval", () => {
   const previous = {
-    kind: "tool", runId: "previous-run", id: "call_0", name: "run_command",
-    status: "ok", output: "previous output", diffs: [{ path: "old.txt", oldText: null, newText: "old" }],
+    kind: "tool",
+    runId: "previous-run",
+    id: "call_0",
+    name: "run_command",
+    status: "ok",
+    output: "previous output",
+    diffs: [{ path: "old.txt", oldText: null, newText: "old" }],
   };
-  const started = applyToolStart(session({ items: [previous] }), {
-    runId: "current-run", id: "call_0", name: "run_command", summary: "echo current",
-  }, 1000);
+  const started = applyToolStart(
+    session({ items: [previous] }),
+    {
+      runId: "current-run",
+      id: "call_0",
+      name: "run_command",
+      summary: "echo current",
+    },
+    1000,
+  );
   const awaiting = applyApproval(started, {
-    runId: "current-run", id: "call_0", requestId: "current-approval", prompt: "Run?", detail: "echo current",
+    runId: "current-run",
+    id: "call_0",
+    requestId: "current-approval",
+    prompt: "Run?",
+    detail: "echo current",
   });
   assert.equal(awaiting.items[0], previous);
   assert.equal(awaiting.items[1].requestId, "current-approval");
-  const allowed = applyApprovalResolved(awaiting, {
-    runId: "current-run", id: "call_0", allow: true,
-  }, 2000);
+  const allowed = applyApprovalResolved(
+    awaiting,
+    {
+      runId: "current-run",
+      id: "call_0",
+      allow: true,
+    },
+    2000,
+  );
   assert.equal(allowed.items[0], previous);
-  const finished = applyToolResult(allowed, {
-    runId: "current-run", id: "call_0", ok: true, output: "current output",
-  }, 2500);
+  const finished = applyToolResult(
+    allowed,
+    {
+      runId: "current-run",
+      id: "call_0",
+      ok: true,
+      output: "current output",
+    },
+    2500,
+  );
   assert.equal(finished.items[0], previous);
   assert.equal(finished.items[1].output, "current output");
   assert.equal(finished.items[1].durationMs, 500);
 });
 
 test("tool diffs survive the pending row and are replaced by the applied ones", () => {
-  const preview = [
-    { path: "a.txt", oldText: null, newText: "one" },
-  ];
-  const applied = [
-    { path: "a.txt", oldText: null, newText: "one\ntwo" },
-  ];
+  const preview = [{ path: "a.txt", oldText: null, newText: "one" }];
+  const applied = [{ path: "a.txt", oldText: null, newText: "one\ntwo" }];
   const started = applyToolStart(
     session(),
     {
@@ -616,14 +659,22 @@ test("applyApprovalResolved clears the card and starts the clock", () => {
     prompt: "Run?",
     detail: "ls -la",
   });
-  const allowed = applyApprovalResolved(awaiting, { runId: "run-1", id: "tool-1", allow: true }, 2000);
+  const allowed = applyApprovalResolved(
+    awaiting,
+    { runId: "run-1", id: "tool-1", allow: true },
+    2000,
+  );
 
   assert.equal(allowed.items[0].status, "running");
   assert.equal(allowed.items[0].startedAt, 2000);
   assert.equal(allowed.items[0].requestId, undefined);
   assert.equal(allowed.blocked, false);
 
-  const denied = applyApprovalResolved(awaiting, { runId: "run-1", id: "tool-1", allow: false }, 2000);
+  const denied = applyApprovalResolved(
+    awaiting,
+    { runId: "run-1", id: "tool-1", allow: false },
+    2000,
+  );
   assert.equal(denied.items[0].status, "running");
   assert.equal(denied.items[0].startedAt, undefined);
 });
@@ -743,14 +794,17 @@ test("prependWindow only moves the cursor farther back", () => {
   assert.equal(merged.hasMore, false);
   assert.equal(prependWindow(merged, older), merged);
 
-  const overlapping = prependWindow(current, session({
-    firstSeq: 3,
-    hasMore: true,
-    items: [
-      { kind: "user", text: "old", seq: 3 },
-      { kind: "user", text: "new", seq: 5 },
-    ],
-  }));
+  const overlapping = prependWindow(
+    current,
+    session({
+      firstSeq: 3,
+      hasMore: true,
+      items: [
+        { kind: "user", text: "old", seq: 3 },
+        { kind: "user", text: "new", seq: 5 },
+      ],
+    }),
+  );
   assert.deepEqual(
     overlapping.items.map((item) => item.text),
     ["old", "new"],

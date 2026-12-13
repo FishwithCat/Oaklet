@@ -149,9 +149,8 @@ test("Queue opens step results and offers to merge a completed task", async (t) 
   await act(() => firstCard.click());
   const dialog = container.querySelector("dialog");
   const title = dialog.querySelector("h2");
-  const button = (label) => [...dialog.querySelectorAll("button")].find(
-    (item) => item.textContent.trim() === label,
-  );
+  const button = (label) =>
+    [...dialog.querySelectorAll("button")].find((item) => item.textContent.trim() === label);
   assert.equal(dialog.open, true);
   assert.equal(document.activeElement, title);
   assert.equal(board.hidden, false);
@@ -221,9 +220,9 @@ test("Queue opens step results and offers to merge a completed task", async (t) 
     target.dispatchEvent(new window.Event("change", { bubbles: true }));
   });
   await act(async () => {
-    mergeDialog.querySelector("form").dispatchEvent(
-      new window.Event("submit", { bubbles: true, cancelable: true }),
-    );
+    mergeDialog
+      .querySelector("form")
+      .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
   assert.deepEqual(merges, [[task.id, "release"]]);

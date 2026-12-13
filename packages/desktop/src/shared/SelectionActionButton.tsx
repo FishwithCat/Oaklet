@@ -2,7 +2,12 @@ import { Message4Regular } from "@mingcute/react/core-regular";
 import type { CSSProperties, ReactNode } from "react";
 import type { useSelectionAction } from "./useSelectionAction";
 
-export function SelectionActionButton({ selection, title, children, onAction }: {
+export function SelectionActionButton({
+  selection,
+  title,
+  children,
+  onAction,
+}: {
   selection: ReturnType<typeof useSelectionAction>;
   title?: string;
   children: ReactNode;
@@ -15,7 +20,12 @@ export function SelectionActionButton({ selection, title, children, onAction }: 
       ref={selectionButtonRef}
       type="button"
       className={`selection-action${selectionAction.above ? "" : " below"}`}
-      style={{ "--selection-x": `${selectionAction.x}px`, "--selection-y": `${selectionAction.y}px` } as CSSProperties}
+      style={
+        {
+          "--selection-x": `${selectionAction.x}px`,
+          "--selection-y": `${selectionAction.y}px`,
+        } as CSSProperties
+      }
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => {
         clearSelection();
@@ -28,7 +38,10 @@ export function SelectionActionButton({ selection, title, children, onAction }: 
   );
 }
 
-export function QuoteToChatButton({ selection, onAction }: {
+export function QuoteToChatButton({
+  selection,
+  onAction,
+}: {
   selection: ReturnType<typeof useSelectionAction>;
   onAction: (text: string) => void;
 }) {

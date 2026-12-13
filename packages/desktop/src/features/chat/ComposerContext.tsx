@@ -52,10 +52,7 @@ function ContextGauge({
   onCompact: () => void;
 }) {
   const label = usage ? formatContextUsage(usage.used, usage.window) : null;
-  const tokens =
-    runUsage && runUsage.promptTokens > 0
-      ? formatUsageTitle(runUsage)
-      : null;
+  const tokens = runUsage && runUsage.promptTokens > 0 ? formatUsageTitle(runUsage) : null;
   const tier = usage ? contextTier(usage.used, usage.window) : "normal";
   const hint = running
     ? "Stop the run to compact context"
@@ -157,11 +154,7 @@ export function ComposerContext({
           aria-controls={usageOpen ? "context-inspector" : undefined}
           onClick={() => setUsageOpen((open) => !open)}
         >
-          <UsageLabel
-            key={activeTabId}
-            used={context.used}
-            limit={context.window}
-          />
+          <UsageLabel key={activeTabId} used={context.used} limit={context.window} />
         </button>
       )}
       {usageOpen && context && <ContextInspector usage={context} />}

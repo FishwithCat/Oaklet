@@ -20,7 +20,9 @@ test("file editor parses supported source languages", async () => {
       const syntax = await fileLanguage(path);
       assert.ok(syntax, path);
       syntax.language.parser.parse(source).iterate({
-        enter(node) { assert.equal(node.type.isError, false, path); },
+        enter(node) {
+          assert.equal(node.type.isError, false, path);
+        },
       });
     }
   }

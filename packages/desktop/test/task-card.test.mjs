@@ -20,9 +20,7 @@ after(async () => {
   await vite.close();
   await window.close();
 });
-const { TaskCardDetail } = await vite.ssrLoadModule(
-  "/src/features/queue/TaskCard.tsx",
-);
+const { TaskCardDetail } = await vite.ssrLoadModule("/src/features/queue/TaskCard.tsx");
 
 async function renderCard(t) {
   const response = Promise.withResolvers();
@@ -71,9 +69,7 @@ test("opening Commit diff shows the patch once the request completes", async (t)
   assert.deepEqual(requests, []);
   await toggle();
   assert.equal(details.open, true);
-  assert.deepEqual(requests, [
-    ["task_step_diff", { taskId: "task-1", step: 1 }],
-  ]);
+  assert.deepEqual(requests, [["task_step_diff", { taskId: "task-1", step: 1 }]]);
   assert.match(details.textContent, /Loading diff…/);
 
   const patch = "diff --git a/report.txt b/report.txt\n+Report";

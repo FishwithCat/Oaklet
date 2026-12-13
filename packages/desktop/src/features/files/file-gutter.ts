@@ -2,8 +2,12 @@ import { RangeSet, StateEffect, StateField } from "@codemirror/state";
 import { GutterMarker, gutterLineClass } from "@uiw/react-codemirror";
 import type { ChangedLine } from "../source-control/git-diff";
 
-const addedMarker = new (class extends GutterMarker { elementClass = "cm-line-added"; })();
-const modifiedMarker = new (class extends GutterMarker { elementClass = "cm-line-modified"; })();
+const addedMarker = new (class extends GutterMarker {
+  elementClass = "cm-line-added";
+})();
+const modifiedMarker = new (class extends GutterMarker {
+  elementClass = "cm-line-modified";
+})();
 
 export const setChangedLines = StateEffect.define<readonly ChangedLine[]>();
 
@@ -20,7 +24,9 @@ export const changedLinesField = StateField.define<RangeSet<GutterMarker>>({
       const doc = tr.state.doc;
       const ranges = effect.value
         .filter(({ line }) => line >= 1 && line <= doc.lines)
-        .map(({ line, kind }) => (kind === "added" ? addedMarker : modifiedMarker).range(doc.line(line).from));
+        .map(({ line, kind }) =>
+          (kind === "added" ? addedMarker : modifiedMarker).range(doc.line(line).from),
+        );
       return RangeSet.of(ranges, true);
     }
     if (!tr.docChanged) return marks;

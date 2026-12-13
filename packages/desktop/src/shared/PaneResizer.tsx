@@ -9,7 +9,11 @@ function clampWidth(width: number, container: HTMLElement | null) {
 }
 
 /** Draggable divider between a fixed-width sidebar and the remaining pane. */
-export function PaneResizer({ width, label, onChange }: {
+export function PaneResizer({
+  width,
+  label,
+  onChange,
+}: {
   width: number;
   label: string;
   onChange: (width: number) => void;

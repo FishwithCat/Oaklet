@@ -1,10 +1,5 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type {
-  ContextUsage,
-  PendingQueueSnapshot,
-  RunUsage,
-  SessionView,
-} from "./session-model.ts";
+import type { ContextUsage, PendingQueueSnapshot, RunUsage, SessionView } from "./session-model.ts";
 import type { Item } from "./chat-model.ts";
 import type { FileDiff, ProcessOutcome } from "./process-model.ts";
 
@@ -96,10 +91,8 @@ export type RegisterListener = <T>(
   handler: (payload: T) => void,
 ) => Promise<UnlistenFn>;
 
-const tauriRegister: RegisterListener = <T,>(
-  event: string,
-  handler: (payload: T) => void,
-) => listen<T>(event, (payload) => handler(payload.payload));
+const tauriRegister: RegisterListener = <T>(event: string, handler: (payload: T) => void) =>
+  listen<T>(event, (payload) => handler(payload.payload));
 
 /**
  * Register the agent event listeners and return one release function. A failed
@@ -111,51 +104,28 @@ export async function subscribeAgentEvents(
 ): Promise<UnlistenFn> {
   const unlisteners: UnlistenFn[] = [];
 
-  async function add<T>(
-    event: string,
-    handler: (payload: T) => void,
-  ): Promise<void> {
+  async function add<T>(event: string, handler: (payload: T) => void): Promise<void> {
     unlisteners.push(await register(event, handler));
   }
 
   try {
     await add<DeltaEvent>("agent:delta", (payload) => handlers.onDelta(payload));
-    await add<ReasoningEvent>("agent:reasoning", (payload) =>
-      handlers.onReasoning(payload),
-    );
-    await add<StreamResetEvent>("agent:stream_reset", (payload) =>
-      handlers.onStreamReset(payload),
-    );
-    await add<ToolStartEvent>("agent:tool_start", (payload) =>
-      handlers.onToolStart(payload),
-    );
-    await add<ToolResultEvent>("agent:tool_result", (payload) =>
-      handlers.onToolResult(payload),
-    );
-    await add<ApprovalEvent>("agent:approval", (payload) =>
-      handlers.onApproval(payload),
-    );
+    await add<ReasoningEvent>("agent:reasoning", (payload) => handlers.onReasoning(payload));
+    await add<StreamResetEvent>("agent:stream_reset", (payload) => handlers.onStreamReset(payload));
+    await add<ToolStartEvent>("agent:tool_start", (payload) => handlers.onToolStart(payload));
+    await add<ToolResultEvent>("agent:tool_result", (payload) => handlers.onToolResult(payload));
+    await add<ApprovalEvent>("agent:approval", (payload) => handlers.onApproval(payload));
     await add<ApprovalResolvedEvent>("agent:approval_resolved", (payload) =>
       handlers.onApprovalResolved(payload),
     );
     await add<DoneEvent>("agent:done", (payload) => handlers.onDone(payload));
-    await add<ContextEvent>("agent:context", (payload) =>
-      handlers.onContext(payload),
-    );
+    await add<ContextEvent>("agent:context", (payload) => handlers.onContext(payload));
     await add<UsageEvent>("agent:usage", (payload) => handlers.onUsage(payload));
     await add<ErrorEvent>("agent:error", (payload) => handlers.onError(payload));
-    await add<StoppedEvent>("agent:stopped", (payload) =>
-      handlers.onStopped(payload),
-    );
-    await add<PendingEvent>("agent:pending", (payload) =>
-      handlers.onPending(payload),
-    );
-    await add<SteeredEvent>("agent:steered", (payload) =>
-      handlers.onSteered(payload),
-    );
-    await add<RecordedEvent>("agent:recorded", (payload) =>
-      handlers.onRecorded(payload),
-    );
+    await add<StoppedEvent>("agent:stopped", (payload) => handlers.onStopped(payload));
+    await add<PendingEvent>("agent:pending", (payload) => handlers.onPending(payload));
+    await add<SteeredEvent>("agent:steered", (payload) => handlers.onSteered(payload));
+    await add<RecordedEvent>("agent:recorded", (payload) => handlers.onRecorded(payload));
   } catch (error) {
     for (const unlisten of unlisteners) unlisten();
     throw error;

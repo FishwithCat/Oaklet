@@ -38,15 +38,15 @@
 
 ## 用户流程
 
-| 场景 | 行为 |
-| --- | --- |
-| 空闲时按 Enter | 与现在完全一致：立即开新 run。 |
-| 运行中按 Enter | 消息进入排队区，线程尾部显示为 `steering` 气泡；当前 step 结束后注入当前 turn。 |
-| 运行中按 `⌘/Ctrl+Enter` | 与 Enter 相同（不新增语义）。 |
-| 运行中点 Stop | 取消当前 run，清空未投递消息；当前 turn 标记为 `Stopped.`。 |
-| 消息在最后一个 step 到达 | run 正常结束后自动开一条新 turn 投递该消息，`turns` 加一。 |
-| 运行中发送附件 | 与普通发送相同：图片进入模型内容，文本文件按现有规则内联或 spill。 |
-| 队列达到上限 | 拒绝新消息并提示，已有队列不受影响。 |
+| 场景                     | 行为                                                                            |
+| ------------------------ | ------------------------------------------------------------------------------- |
+| 空闲时按 Enter           | 与现在完全一致：立即开新 run。                                                  |
+| 运行中按 Enter           | 消息进入排队区，线程尾部显示为 `steering` 气泡；当前 step 结束后注入当前 turn。 |
+| 运行中按 `⌘/Ctrl+Enter`  | 与 Enter 相同（不新增语义）。                                                   |
+| 运行中点 Stop            | 取消当前 run，清空未投递消息；当前 turn 标记为 `Stopped.`。                     |
+| 消息在最后一个 step 到达 | run 正常结束后自动开一条新 turn 投递该消息，`turns` 加一。                      |
+| 运行中发送附件           | 与普通发送相同：图片进入模型内容，文本文件按现有规则内联或 spill。              |
+| 队列达到上限             | 拒绝新消息并提示，已有队列不受影响。                                            |
 
 ## 语义与交互
 
@@ -214,13 +214,13 @@ for input in ctx.take_steer_inputs() {          // 新增
 
 ### 终态处理
 
-| 终态 | 未消费队列 | 说明 |
-| --- | --- | --- |
-| done | 第一条开新 run，其余保留 | 不丢用户输入 |
-| error | 同上，只自动尝试一次 | 用户已明确要发；失败也不循环 |
-| stopped（Stop） | 丢弃 | 停止语义优先 |
-| stopped（interrupt&send） | 保留并开新 run | P2 |
-| 窗口关闭 / 退出 | 丢弃 | 已有 `interrupted` notice |
+| 终态                      | 未消费队列               | 说明                         |
+| ------------------------- | ------------------------ | ---------------------------- |
+| done                      | 第一条开新 run，其余保留 | 不丢用户输入                 |
+| error                     | 同上，只自动尝试一次     | 用户已明确要发；失败也不循环 |
+| stopped（Stop）           | 丢弃                     | 停止语义优先                 |
+| stopped（interrupt&send） | 保留并开新 run           | P2                           |
+| 窗口关闭 / 退出           | 丢弃                     | 已有 `interrupted` notice    |
 
 ### 边界与不变量
 
@@ -247,7 +247,7 @@ type PendingEvent = {
 type SteeredEvent = {
   sessionId: string;
   runId: string;
-  items: Item[];        // 本次被消费的 user item
+  items: Item[]; // 本次被消费的 user item
   pending: PendingInput[];
 };
 ```
@@ -302,16 +302,16 @@ send(text, attachments, mode: "normal" | "steer" | "queue")
 
 参考实现位于 `/Users/linear/Workspace/deepseek-harness`。
 
-| Harness 概念 | 位置 | Oaklet 对应 |
-| --- | --- | --- |
-| `Inbox` 两条队列 `next-step` / `next-turn` | `packages/core/agent-loop/src/inbox.ts` | `ChatLive.pending` + `InputMode::Steer/Queue` |
-| `agent.steer()` / `followup()` | `packages/core/agent-loop/src/agent.ts` | `enqueue_input(Steer/Queue)` |
-| step 前 `claim` 整批 | `agent.ts::preStep` | `agent.rs` 循环顶部 `take_steer_inputs` |
-| 持久化 `agent/inbox/spliced` | `inbox.ts` + session projection | P2：`pending_inputs` 表或新事件类型 |
-| `prompt(mode: 'queue' \| 'steer')` | `packages/api/session-controller/src/commands.ts` | `session_send` 的 `mode` |
-| busy Enter 偏好 + 加速键翻转 | `ui-conversation/submission-settings.ts`、`submission-policy.ts` | P1 的设置项；首版不引入 chord |
-| 排队项 dock、可单条 steer/删除 | `ui-conversation` 队列 dock | P1 的 pending 行 + 取消/转 steer |
-| `cancel({ keepInbox })` | `agent.ts` | P2 的 `interrupt & send` |
+| Harness 概念                               | 位置                                                             | Oaklet 对应                                   |
+| ------------------------------------------ | ---------------------------------------------------------------- | --------------------------------------------- |
+| `Inbox` 两条队列 `next-step` / `next-turn` | `packages/core/agent-loop/src/inbox.ts`                          | `ChatLive.pending` + `InputMode::Steer/Queue` |
+| `agent.steer()` / `followup()`             | `packages/core/agent-loop/src/agent.ts`                          | `enqueue_input(Steer/Queue)`                  |
+| step 前 `claim` 整批                       | `agent.ts::preStep`                                              | `agent.rs` 循环顶部 `take_steer_inputs`       |
+| 持久化 `agent/inbox/spliced`               | `inbox.ts` + session projection                                  | P2：`pending_inputs` 表或新事件类型           |
+| `prompt(mode: 'queue' \| 'steer')`         | `packages/api/session-controller/src/commands.ts`                | `session_send` 的 `mode`                      |
+| busy Enter 偏好 + 加速键翻转               | `ui-conversation/submission-settings.ts`、`submission-policy.ts` | P1 的设置项；首版不引入 chord                 |
+| 排队项 dock、可单条 steer/删除             | `ui-conversation` 队列 dock                                      | P1 的 pending 行 + 取消/转 steer              |
+| `cancel({ keepInbox })`                    | `agent.ts`                                                       | P2 的 `interrupt & send`                      |
 
 不照搬：projections、durable splice 事件、ACP / 多 agent inbox。Oaklet 是一 session 一 run、事件按 window 分发、turn 在 finish 时整批落库，直接复用 `notices` 的机制成本最低。
 
@@ -374,18 +374,18 @@ send(text, attachments, mode: "normal" | "steer" | "queue")
 
 ## 首版验收
 
-| 场景 | 通过条件 |
-| --- | --- |
-| 空闲时发送 | 与现在一致：立即开 run，无排队区。 |
-| 运行中按 Enter | 线程尾部出现 `steering` 气泡；下一个 step 的请求体包含该消息；`turns` 不变。 |
-| 多条 steer | 按顺序整批注入，模型一次看到；顺序与发送顺序一致。 |
-| 最后一步到达 | run 正常结束后自动开新 turn，消息落库，`turns` 加一。 |
-| 点 Stop | run 标记 stopped，未投递队列清空；已消费的消息落库并显示 `Stopped.`。 |
-| 附件 | 图片/文本进入模型内容；重载后 bubble 仍带附件缩略图。 |
-| 队列上限 | 超过 16 条被拒绝，已有队列不受影响，界面显示错误。 |
-| 重载 / 另一客户端 | `session_get` 返回 pending；空闲 session 的 pending 为空。 |
-| plan 待审 | steer 不改变只读 access；run 结束后仍停在待审状态。 |
-| 崩溃 | run 标记 interrupted；首版排队消息丢失，已确认接受；持久化留到 P2。 |
+| 场景              | 通过条件                                                                     |
+| ----------------- | ---------------------------------------------------------------------------- |
+| 空闲时发送        | 与现在一致：立即开 run，无排队区。                                           |
+| 运行中按 Enter    | 线程尾部出现 `steering` 气泡；下一个 step 的请求体包含该消息；`turns` 不变。 |
+| 多条 steer        | 按顺序整批注入，模型一次看到；顺序与发送顺序一致。                           |
+| 最后一步到达      | run 正常结束后自动开新 turn，消息落库，`turns` 加一。                        |
+| 点 Stop           | run 标记 stopped，未投递队列清空；已消费的消息落库并显示 `Stopped.`。        |
+| 附件              | 图片/文本进入模型内容；重载后 bubble 仍带附件缩略图。                        |
+| 队列上限          | 超过 16 条被拒绝，已有队列不受影响，界面显示错误。                           |
+| 重载 / 另一客户端 | `session_get` 返回 pending；空闲 session 的 pending 为空。                   |
+| plan 待审         | steer 不改变只读 access；run 结束后仍停在待审状态。                          |
+| 崩溃              | run 标记 interrupted；首版排队消息丢失，已确认接受；持久化留到 P2。          |
 
 ## 验证命令
 

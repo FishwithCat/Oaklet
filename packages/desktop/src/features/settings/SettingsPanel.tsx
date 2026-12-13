@@ -21,11 +21,7 @@ import {
   NetworkSettings,
   WebSearchSettings,
 } from "./SettingsFields";
-import {
-  formatMcpConfig,
-  parseMcpConfig,
-  setServerEnabled,
-} from "./mcp-settings";
+import { formatMcpConfig, parseMcpConfig, setServerEnabled } from "./mcp-settings";
 import type { AppConfig } from "./config";
 import { applyTheme } from "./theme";
 
@@ -107,10 +103,7 @@ export function SettingsPanel({
   const [testing, setTesting] = useState(false);
   const [testStatus, setTestStatus] = useState<TestStatus | null>(null);
   const testRequest = useRef(0);
-  const mcpParse = useMemo(
-    () => parseMcpConfig(draft.mcpText),
-    [draft.mcpText],
-  );
+  const mcpParse = useMemo(() => parseMcpConfig(draft.mcpText), [draft.mcpText]);
   const tabRefs = useRef<Record<SettingsTab, HTMLButtonElement | null>>({
     model: null,
     network: null,
@@ -327,9 +320,7 @@ export function SettingsPanel({
                       if ("error" in parsed) return current;
                       return {
                         ...current,
-                        mcpText: formatMcpConfig(
-                          setServerEnabled(parsed.servers, name, enabled),
-                        ),
+                        mcpText: formatMcpConfig(setServerEnabled(parsed.servers, name, enabled)),
                       };
                     })
                   }

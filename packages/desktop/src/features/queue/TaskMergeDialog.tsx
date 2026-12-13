@@ -5,7 +5,13 @@ import { errorText } from "../../shared/error-text";
 
 type MergeTargets = { branches: string[]; defaultBranch: string | null };
 
-export function TaskMergeDialog({ taskId, source, onClose, onMerge, onMergeByAgent }: {
+export function TaskMergeDialog({
+  taskId,
+  source,
+  onClose,
+  onMerge,
+  onMergeByAgent,
+}: {
   taskId: string;
   source: string;
   onClose: () => void;
@@ -22,8 +28,12 @@ export function TaskMergeDialog({ taskId, source, onClose, onMerge, onMergeByAge
   const [error, setError] = useState("");
   const [failure, setFailure] = useState("");
   const actionLabel = failure
-    ? (pending ? "Opening Chat…" : "Merge by Agent")
-    : (pending ? "Merging…" : "Merge");
+    ? pending
+      ? "Opening Chat…"
+      : "Merge by Agent"
+    : pending
+      ? "Merging…"
+      : "Merge";
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -43,7 +53,9 @@ export function TaskMergeDialog({ taskId, source, onClose, onMerge, onMergeByAge
       .catch((error) => {
         if (!disposed) setError(errorText(error));
       });
-    return () => { disposed = true; };
+    return () => {
+      disposed = true;
+    };
   }, [taskId]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -62,14 +74,19 @@ export function TaskMergeDialog({ taskId, source, onClose, onMerge, onMergeByAge
 
   async function mergeByAgent() {
     try {
-      await onMergeByAgent([
-        `Complete the local merge of refs/heads/${source} into refs/heads/${target}.`,
-        "Inspect Git status, the branch checkouts, and any in-progress Git operation first. Resolve merge conflicts where the intended result is clear, and ask me where it is ambiguous.",
-        "Preserve all existing local changes, including untracked files. Ask before committing existing changes or replacing either version of a local file. Keep the source branch and worktree, and leave remotes untouched.",
-        "Verify that the target contains the source branch and report the final Git status and where any local changes are saved.",
-        "Oaklet reported this error during the merge attempt:",
-        failure.split("\n").map((line) => `> ${line}`).join("\n"),
-      ].join("\n\n"));
+      await onMergeByAgent(
+        [
+          `Complete the local merge of refs/heads/${source} into refs/heads/${target}.`,
+          "Inspect Git status, the branch checkouts, and any in-progress Git operation first. Resolve merge conflicts where the intended result is clear, and ask me where it is ambiguous.",
+          "Preserve all existing local changes, including untracked files. Ask before committing existing changes or replacing either version of a local file. Keep the source branch and worktree, and leave remotes untouched.",
+          "Verify that the target contains the source branch and report the final Git status and where any local changes are saved.",
+          "Oaklet reported this error during the merge attempt:",
+          failure
+            .split("\n")
+            .map((line) => `> ${line}`)
+            .join("\n"),
+        ].join("\n\n"),
+      );
       onClose();
     } catch (error) {
       setError(errorText(error) || "Could not open a chat for the merge.");
@@ -112,15 +129,29 @@ export function TaskMergeDialog({ taskId, source, onClose, onMerge, onMergeByAge
               <option value="" disabled>
                 {targets ? "Select a branch" : error ? "Branches unavailable" : "Loading branches…"}
               </option>
-              {targets?.branches.map((branch) => <option key={branch} value={branch}>{branch}</option>)}
+              {targets?.branches.map((branch) => (
+                <option key={branch} value={branch}>
+                  {branch}
+                </option>
+              ))}
             </select>
             <DownSmallRegular size={15} aria-hidden="true" />
           </div>
         </div>
-        {targets?.branches.length === 0 && <p className="queue-note" role="status">No local target branches are available.</p>}
-        {(error || failure) && <p className="queue-note error" role="alert">{error || failure}</p>}
+        {targets?.branches.length === 0 && (
+          <p className="queue-note" role="status">
+            No local target branches are available.
+          </p>
+        )}
+        {(error || failure) && (
+          <p className="queue-note error" role="alert">
+            {error || failure}
+          </p>
+        )}
         <div className="modal-actions">
-          <button type="button" className="ghost" disabled={pending} onClick={onClose}>Cancel</button>
+          <button type="button" className="ghost" disabled={pending} onClick={onClose}>
+            Cancel
+          </button>
           <button type="submit" className="primary" disabled={!target || pending}>
             {actionLabel}
           </button>

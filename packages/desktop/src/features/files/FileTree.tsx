@@ -1,4 +1,13 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Document2Regular,
@@ -11,7 +20,16 @@ import { errorText } from "../../shared/error-text";
 import { displayPath } from "../../shared/display-path";
 import { ContextMenu } from "../../shared/ContextMenu";
 import { statusInfo } from "../source-control/git-model";
-import { ancestorDirectories, changeMarkers, fileTreeRows, pathWithin, treeKey, workspaceName, type FileChange, type FileEntry } from "./file-model";
+import {
+  ancestorDirectories,
+  changeMarkers,
+  fileTreeRows,
+  pathWithin,
+  treeKey,
+  workspaceName,
+  type FileChange,
+  type FileEntry,
+} from "./file-model";
 
 /** Show a load note only after a beat, so fast local reads never flash. */
 function LoadingNote({ label }: { label: string }) {
@@ -20,10 +38,27 @@ function LoadingNote({ label }: { label: string }) {
     const timer = window.setTimeout(() => setShown(true), 150);
     return () => window.clearTimeout(timer);
   }, []);
-  return shown ? <p role="status" className="files-tree-status">{label}</p> : null;
+  return shown ? (
+    <p role="status" className="files-tree-status">
+      {label}
+    </p>
+  ) : null;
 }
 
-export function FileTree({ workspace, active, refreshToken, changes, selected, revealToken, busy, onOpen, onCopyPath, onMutate, onRefresh, onError }: {
+export function FileTree({
+  workspace,
+  active,
+  refreshToken,
+  changes,
+  selected,
+  revealToken,
+  busy,
+  onOpen,
+  onCopyPath,
+  onMutate,
+  onRefresh,
+  onError,
+}: {
   workspace: string;
   active: boolean;
   refreshToken: number;
@@ -89,7 +124,9 @@ export function FileTree({ workspace, active, refreshToken, changes, selected, r
     const request = ++generation.current;
     setLoading(new Set());
     for (const path of new Set([".", ...expandedRef.current])) void load(path, request);
-    return () => { generation.current++; };
+    return () => {
+      generation.current++;
+    };
   }, [workspace, active, refreshToken]);
 
   useEffect(() => {
@@ -220,10 +257,18 @@ export function FileTree({ workspace, active, refreshToken, changes, selected, r
         showMenu(entry, row.left + 16, row.bottom);
         break;
       }
-      case "ArrowDown": focus(rows[index + 1]?.entry.path); break;
-      case "ArrowUp": focus(rows[index - 1]?.entry.path); break;
-      case "Home": focus(rows[0]?.entry.path); break;
-      case "End": focus(rows[rows.length - 1]?.entry.path); break;
+      case "ArrowDown":
+        focus(rows[index + 1]?.entry.path);
+        break;
+      case "ArrowUp":
+        focus(rows[index - 1]?.entry.path);
+        break;
+      case "Home":
+        focus(rows[0]?.entry.path);
+        break;
+      case "End":
+        focus(rows[rows.length - 1]?.entry.path);
+        break;
       case "ArrowRight":
         if (entry.directory) {
           if (!expanded.has(entry.path)) toggle(entry.path);
@@ -234,14 +279,19 @@ export function FileTree({ workspace, active, refreshToken, changes, selected, r
         if (entry.directory && expanded.has(entry.path)) toggle(entry.path);
         else if (parent !== entry.path) focus(parent);
         break;
-      default: return;
+      default:
+        return;
     }
     event.preventDefault();
   }
 
   return (
     <nav className="files-browser" aria-label="Workspace files" onScroll={() => closeMenu()}>
-      {errors["."] && <p role="alert" className="files-error">{errors["."]}</p>}
+      {errors["."] && (
+        <p role="alert" className="files-error">
+          {errors["."]}
+        </p>
+      )}
       {loading.has(".") && <LoadingNote label="Loading files…" />}
       <div role="tree" aria-label="Workspace files">
         {rows.map(({ entry, depth, position, siblings }, index) => {
@@ -254,7 +304,10 @@ export function FileTree({ workspace, active, refreshToken, changes, selected, r
           return (
             <div key={entry.path} role="none">
               <button
-                ref={(button) => { if (button) buttons.current.set(entry.path, button); else buttons.current.delete(entry.path); }}
+                ref={(button) => {
+                  if (button) buttons.current.set(entry.path, button);
+                  else buttons.current.delete(entry.path);
+                }}
                 type="button"
                 role="treeitem"
                 aria-level={depth + 1}
@@ -274,24 +327,60 @@ export function FileTree({ workspace, active, refreshToken, changes, selected, r
                   event.preventDefault();
                   showMenu(entry, event.clientX, event.clientY);
                 }}
-                onClick={() => entry.directory ? toggle(entry.path) : !busy && onOpen(entry.path)}
+                onClick={() => (entry.directory ? toggle(entry.path) : !busy && onOpen(entry.path))}
               >
                 {Array.from({ length: Math.max(0, depth - 1) }, (_, level) => (
-                  <span key={level} className="files-tree-guide" aria-hidden="true" style={{ left: 30 + level * 16 }} />
+                  <span
+                    key={level}
+                    className="files-tree-guide"
+                    aria-hidden="true"
+                    style={{ left: 30 + level * 16 }}
+                  />
                 ))}
-                {entry.directory ? (open ? <DownSmallRegular size={12} /> : <RightSmallRegular size={12} />) : <span className="files-tree-spacer" />}
-                {entry.directory ? (open ? <FolderOpenRegular size={16} /> : <FolderRegular size={16} />) : <Document2Regular size={16} />}
+                {entry.directory ? (
+                  open ? (
+                    <DownSmallRegular size={12} />
+                  ) : (
+                    <RightSmallRegular size={12} />
+                  )
+                ) : (
+                  <span className="files-tree-spacer" />
+                )}
+                {entry.directory ? (
+                  open ? (
+                    <FolderOpenRegular size={16} />
+                  ) : (
+                    <FolderRegular size={16} />
+                  )
+                ) : (
+                  <Document2Regular size={16} />
+                )}
                 <span className={`files-entry-label${tone}`}>{entry.name}</span>
                 {info && status && (
                   <span className={`files-entry-marker${tone}`} title={status.title}>
                     {status.label}
                   </span>
                 )}
-                {folderChanged && <span className="files-entry-dot" title="Contains changes" aria-hidden="true" />}
+                {folderChanged && (
+                  <span className="files-entry-dot" title="Contains changes" aria-hidden="true" />
+                )}
               </button>
-              {open && entry.path !== "." && loading.has(entry.path) && <LoadingNote label={`Loading ${entry.name}…`} />}
-              {open && entry.path !== "." && errors[entry.path] && <p role="alert" className="files-error">{errors[entry.path]}</p>}
-              {open && !loading.has(entry.path) && !errors[entry.path] && directories[entry.path]?.length === 0 && <p className="files-tree-status" style={{ paddingLeft: 40 + depth * 16 }}>Empty folder</p>}
+              {open && entry.path !== "." && loading.has(entry.path) && (
+                <LoadingNote label={`Loading ${entry.name}…`} />
+              )}
+              {open && entry.path !== "." && errors[entry.path] && (
+                <p role="alert" className="files-error">
+                  {errors[entry.path]}
+                </p>
+              )}
+              {open &&
+                !loading.has(entry.path) &&
+                !errors[entry.path] &&
+                directories[entry.path]?.length === 0 && (
+                  <p className="files-tree-status" style={{ paddingLeft: 40 + depth * 16 }}>
+                    Empty folder
+                  </p>
+                )}
             </div>
           );
         })}
@@ -309,43 +398,63 @@ export function FileTree({ workspace, active, refreshToken, changes, selected, r
                 onCopyPath(menu.entry.path);
               },
             },
-            ...(menu.entry.path === "." ? [] : [
-              {
-                label: "Rename",
-                disabled: busy,
-                onSelect: () => {
-                  closeMenu(true);
-                  setRenameError("");
-                  setRenameEntry(menu.entry);
-                },
-              },
-              {
-                label: "Delete",
-                disabled: busy,
-                danger: true,
-                onSelect: () => void deleteEntry(menu.entry),
-              },
-            ]),
+            ...(menu.entry.path === "."
+              ? []
+              : [
+                  {
+                    label: "Rename",
+                    disabled: busy,
+                    onSelect: () => {
+                      closeMenu(true);
+                      setRenameError("");
+                      setRenameEntry(menu.entry);
+                    },
+                  },
+                  {
+                    label: "Delete",
+                    disabled: busy,
+                    danger: true,
+                    onSelect: () => void deleteEntry(menu.entry),
+                  },
+                ]),
           ]}
           onClose={closeMenu}
         />
       )}
       {active && renameEntry && (
-        <dialog ref={dialogRef} className="modal files-rename" aria-labelledby={renameTitle}
-          onKeyDown={(event) => event.stopPropagation()} onCancel={(event) => {
-          event.preventDefault();
-          if (!busy) setRenameEntry(undefined);
-        }}>
+        <dialog
+          ref={dialogRef}
+          className="modal files-rename"
+          aria-labelledby={renameTitle}
+          onKeyDown={(event) => event.stopPropagation()}
+          onCancel={(event) => {
+            event.preventDefault();
+            if (!busy) setRenameEntry(undefined);
+          }}
+        >
           <form onSubmit={submitRename}>
             <h2 id={renameTitle}>{renameEntry.directory ? "Rename folder" : "Rename file"}</h2>
             <label>
               New name
               <input name="name" defaultValue={renameEntry.name} required readOnly={busy} />
             </label>
-            {renameError && <p role="alert" className="files-error">{renameError}</p>}
+            {renameError && (
+              <p role="alert" className="files-error">
+                {renameError}
+              </p>
+            )}
             <div className="modal-actions">
-              <button type="button" className="ghost" disabled={busy} onClick={() => setRenameEntry(undefined)}>Cancel</button>
-              <button type="submit" className="primary" disabled={busy}>Rename</button>
+              <button
+                type="button"
+                className="ghost"
+                disabled={busy}
+                onClick={() => setRenameEntry(undefined)}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="primary" disabled={busy}>
+                Rename
+              </button>
             </div>
           </form>
         </dialog>

@@ -16,10 +16,10 @@ to past conversations from the same app.
 
 Download the installer for your computer from [GitHub Releases](https://github.com/FishwithCat/Oaklet/releases/latest).
 
-| System | What to do |
-| --- | --- |
-| macOS | Open `_aarch64.dmg` for Apple Silicon (M-series) or `_x64.dmg` for Intel. Drag Oaklet into Applications. |
-| Windows 11 (64-bit, Intel or AMD) | Run the `_x64-setup.exe` installer, then open Oaklet from the Start menu. |
+| System                                  | What to do                                                                                                                                    |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| macOS                                   | Open `_aarch64.dmg` for Apple Silicon (M-series) or `_x64.dmg` for Intel. Drag Oaklet into Applications.                                      |
+| Windows 11 (64-bit, Intel or AMD)       | Run the `_x64-setup.exe` installer, then open Oaklet from the Start menu.                                                                     |
 | Ubuntu 24.04 LTS (64-bit, Intel or AMD) | Download the `_amd64.deb` package. In the download folder, run `sudo apt install ./*_amd64.deb`, then open Oaklet from the applications menu. |
 
 If macOS or Windows blocks the installer or first launch, see

@@ -3,12 +3,7 @@ import type { FileDiff, ProcessOutcome } from "./process-model.ts";
 import type { SentAttachment } from "./attachments.ts";
 
 export type ContextSegmentKind =
-  | "system"
-  | "instructions"
-  | "skills"
-  | "tools"
-  | "conversation"
-  | "tool_results";
+  "system" | "instructions" | "skills" | "tools" | "conversation" | "tool_results";
 
 export type ContextSegment = {
   kind: ContextSegmentKind;
@@ -191,9 +186,7 @@ export function withItems(tab: SessionView, items: Item[]): SessionView {
   return {
     ...tab,
     items,
-    blocked: items.some(
-      (item) => item.kind === "tool" && item.status === "awaiting",
-    ),
+    blocked: items.some((item) => item.kind === "tool" && item.status === "awaiting"),
   };
 }
 
@@ -203,22 +196,23 @@ export function withItems(tab: SessionView, items: Item[]): SessionView {
  * replaced by the fresh projection. Local streaming rows have no seq and are
  * dropped once the persisted window supplies their settled form.
  */
-export function mergeWindow(
-  current: SessionView,
-  incoming: SessionView,
-): SessionView {
+export function mergeWindow(current: SessionView, incoming: SessionView): SessionView {
   const first = incoming.firstSeq;
   const tail = incoming.items.reduce((seq, item) => Math.max(seq, item.seq ?? 0), 0);
   const items =
     first === null
       ? current.items
       : [
-          ...current.items.filter(
-            (item) => item.seq !== undefined && item.seq < first,
-          ),
+          ...current.items.filter((item) => item.seq !== undefined && item.seq < first),
           ...incoming.items,
-          ...current.items.filter((item) => item.kind === "notice" && item.cardJob &&
-            item.seq !== undefined && item.seq >= first && item.seq > tail),
+          ...current.items.filter(
+            (item) =>
+              item.kind === "notice" &&
+              item.cardJob &&
+              item.seq !== undefined &&
+              item.seq >= first &&
+              item.seq > tail,
+          ),
         ];
   const firstSeq =
     current.firstSeq === null
@@ -236,10 +230,7 @@ export function mergeWindow(
 }
 
 /** Prepend an older page; returns the same view when it is not older. */
-export function prependWindow(
-  current: SessionView,
-  older: SessionView,
-): SessionView {
+export function prependWindow(current: SessionView, older: SessionView): SessionView {
   if (
     older.firstSeq === null ||
     (current.firstSeq !== null && older.firstSeq >= current.firstSeq)
@@ -250,9 +241,7 @@ export function prependWindow(
   const olderItems =
     boundary === null
       ? older.items
-      : older.items.filter(
-          (item) => item.seq === undefined || item.seq < boundary,
-        );
+      : older.items.filter((item) => item.seq === undefined || item.seq < boundary);
   if (olderItems.length === 0) {
     return {
       ...current,
@@ -268,10 +257,7 @@ export function prependWindow(
   };
 }
 
-export function applyContext(
-  tab: SessionView,
-  event: ContextUsage,
-): SessionView {
+export function applyContext(tab: SessionView, event: ContextUsage): SessionView {
   return {
     ...tab,
     context: {
@@ -304,11 +290,14 @@ export function applySteered(
   items: Item[],
   queue: PendingQueueSnapshot,
 ): SessionView {
-  return applyPending({
-    ...withItems(tab, [...tab.items, ...items]),
-    running: true,
-    activeRunId: runId,
-  }, queue);
+  return applyPending(
+    {
+      ...withItems(tab, [...tab.items, ...items]),
+      running: true,
+      activeRunId: runId,
+    },
+    queue,
+  );
 }
 
 export function applyRecorded(tab: SessionView, item: Item): SessionView {
@@ -348,28 +337,29 @@ export function applyEditedSend(
   seq: number,
 ): SessionView {
   const authoritative = mergeWindow(current, edited);
-  const starting = current.running &&
-    (current.activeRunId === null || current.activeRunId === edited.activeRunId);
+  const starting =
+    current.running && (current.activeRunId === null || current.activeRunId === edited.activeRunId);
   const prefix = authoritative.items.filter((item) => item.seq !== undefined && item.seq < seq);
   const replacement = starting ? edited.items.filter((item) => item.seq === seq) : [];
-  const streamed = current.items.filter((item) =>
-    item.seq === undefined || (!starting && item.seq >= seq),
+  const streamed = current.items.filter(
+    (item) => item.seq === undefined || (!starting && item.seq >= seq),
   );
-  return withItems({
-    ...applyPending(current, edited),
-    firstSeq: authoritative.firstSeq,
-    hasMore: authoritative.hasMore,
-    title: edited.title,
-    turns: starting ? edited.turns : current.turns,
-    updatedAt: starting ? edited.updatedAt : current.updatedAt,
-    activeRunId: starting ? edited.activeRunId : current.activeRunId,
-  }, [...prefix, ...replacement, ...streamed]);
+  return withItems(
+    {
+      ...applyPending(current, edited),
+      firstSeq: authoritative.firstSeq,
+      hasMore: authoritative.hasMore,
+      title: edited.title,
+      turns: starting ? edited.turns : current.turns,
+      updatedAt: starting ? edited.updatedAt : current.updatedAt,
+      activeRunId: starting ? edited.activeRunId : current.activeRunId,
+    },
+    [...prefix, ...replacement, ...streamed],
+  );
 }
 
 export function tabStatus(tab: SessionView): ChatTabInfo["status"] {
-  const blocked = tab.items.some(
-    (item) => item.kind === "tool" && item.status === "awaiting",
-  );
+  const blocked = tab.items.some((item) => item.kind === "tool" && item.status === "awaiting");
   if (blocked) return "block";
   if (tab.running) return "working";
   if (tab.turns > 0) return "done";
@@ -402,10 +392,7 @@ export function applyDeltas(
       last.streaming &&
       (last.kind === "assistant" || last.runId === delta.runId)
     ) {
-      items = [
-        ...items.slice(0, -1),
-        { ...last, text: last.text + delta.text },
-      ];
+      items = [...items.slice(0, -1), { ...last, text: last.text + delta.text }];
     } else {
       items = [
         ...settleStreaming(items, now),
@@ -456,9 +443,7 @@ export function applyToolStart(
       status: "pending" as const,
       summary: event.summary,
       startedAt,
-      ...(event.diffs && event.diffs.length > 0
-        ? { diffs: event.diffs }
-        : {}),
+      ...(event.diffs && event.diffs.length > 0 ? { diffs: event.diffs } : {}),
     },
   ];
   return {
@@ -486,8 +471,7 @@ export function applyToolResult(
       ...item,
       status: event.ok ? ("ok" as const) : ("error" as const),
       output: event.output,
-      durationMs:
-        item.startedAt === undefined ? undefined : finishedAt - item.startedAt,
+      durationMs: item.startedAt === undefined ? undefined : finishedAt - item.startedAt,
       startedAt: undefined,
     };
     if (event.diffs && event.diffs.length > 0) next.diffs = event.diffs;
@@ -563,9 +547,7 @@ export function settleRun(
   const items = settleStreaming(
     tab.items.map((item) =>
       item.kind === "tool" &&
-      (item.status === "pending" ||
-        item.status === "awaiting" ||
-        item.status === "running")
+      (item.status === "pending" || item.status === "awaiting" || item.status === "running")
         ? {
             ...item,
             status: "error" as const,
@@ -579,10 +561,7 @@ export function settleRun(
     ),
   );
   return {
-    ...withItems(
-      tab,
-      notice ? [...items, { kind: "notice", ...notice }] : items,
-    ),
+    ...withItems(tab, notice ? [...items, { kind: "notice", ...notice }] : items),
     running: false,
     activeRunId: null,
     blocked: false,

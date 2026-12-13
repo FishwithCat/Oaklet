@@ -108,10 +108,7 @@ export function formatContextLabel(used: number, window: number): string {
   return `${formatTokens(used)}/${formatTokens(window)}`;
 }
 
-export function contextSegmentWidths(
-  segments: { tokens: number }[],
-  window: number,
-): number[] {
+export function contextSegmentWidths(segments: { tokens: number }[], window: number): number[] {
   const total = segments.reduce((sum, segment) => sum + segment.tokens, 0);
   if (total <= 0 || window <= 0) return segments.map(() => 0);
   const span = Math.min(100, (total / window) * 100);
@@ -134,9 +131,7 @@ export function formatWorkdir(workspace: string, home: string): string {
   const base = displayPath(home);
   const separator = root.includes("\\") ? "\\" : "/";
   if (base && root === base) return "~";
-  return base && root.startsWith(base + separator)
-    ? `~/${root.slice(base.length + 1)}`
-    : root;
+  return base && root.startsWith(base + separator) ? `~/${root.slice(base.length + 1)}` : root;
 }
 
 /** Drop a provider prefix from a model id: "zai-org/GLM-5.3-Flash" -> "GLM-5.3-Flash". */
@@ -169,10 +164,7 @@ export function shouldShowContextGauge(
 }
 
 /** A tab the user has not used yet; restoring a session can replace it. */
-export function isBlankTab(tab: {
-  running: boolean;
-  items: Item[];
-}): boolean {
+export function isBlankTab(tab: { running: boolean; items: Item[] }): boolean {
   return !tab.running && tab.items.length === 0;
 }
 
@@ -189,10 +181,7 @@ export function isAtBottom(element: {
   scrollTop: number;
   clientHeight: number;
 }): boolean {
-  return (
-    element.scrollHeight - element.scrollTop - element.clientHeight <=
-    BOTTOM_SLACK
-  );
+  return element.scrollHeight - element.scrollTop - element.clientHeight <= BOTTOM_SLACK;
 }
 
 /**

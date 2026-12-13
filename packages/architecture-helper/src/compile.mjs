@@ -83,11 +83,7 @@ function validateRequest(request) {
   if (!request || request.version !== 1) {
     throw new Error("Unsupported architecture request version.");
   }
-  if (
-    !request.sources ||
-    typeof request.sources !== "object" ||
-    Array.isArray(request.sources)
-  ) {
+  if (!request.sources || typeof request.sources !== "object" || Array.isArray(request.sources)) {
     throw new Error("The architecture request has no sources.");
   }
   const sources = {};
@@ -95,11 +91,7 @@ function validateRequest(request) {
     if (typeof path !== "string" || typeof content !== "string") {
       throw new Error("Architecture sources must map paths to text.");
     }
-    if (
-      path.startsWith("/") ||
-      path.includes("\\") ||
-      path.split("/").includes("..")
-    ) {
+    if (path.startsWith("/") || path.includes("\\") || path.split("/").includes("..")) {
       throw new Error(`Unsafe architecture source path: ${path}`);
     }
     sources[path] = content;
@@ -155,8 +147,7 @@ function validateCompare(compare) {
 function documentFor(likec4, path) {
   return [...likec4.langium.likec4.shared.workspace.LangiumDocuments.all].find(
     (document) =>
-      document.uri.path === `${VIRTUAL_ROOT}/${path}` ||
-      document.uri.path.endsWith(`/${path}`),
+      document.uri.path === `${VIRTUAL_ROOT}/${path}` || document.uri.path.endsWith(`/${path}`),
   );
 }
 
@@ -216,14 +207,7 @@ function relationChange(relation, elements) {
   };
 }
 
-const MODIFIED_FIELDS = [
-  "title",
-  "description",
-  "technology",
-  "tags",
-  "links",
-  "metadata",
-];
+const MODIFIED_FIELDS = ["title", "description", "technology", "tags", "links", "metadata"];
 
 /** Names for the review checklist, built from the parsed diff and both models. */
 function diffChanges(models) {
@@ -255,9 +239,7 @@ function diffChanges(models) {
         const element = afterElements[id] ?? beforeElements[id];
         return {
           ...elementChange(id, element),
-          fields: Object.keys(overlay ?? {}).filter((field) =>
-            MODIFIED_FIELDS.includes(field),
-          ),
+          fields: Object.keys(overlay ?? {}).filter((field) => MODIFIED_FIELDS.includes(field)),
         };
       }),
     },
@@ -288,7 +270,8 @@ async function validateDraft(likec4, diff, diagnostics) {
 
   const extraDeclarations = Object.entries(draftDocument.parseResult.value).some(
     ([key, value]) =>
-      key !== "diffs" && !key.startsWith("$") &&
+      key !== "diffs" &&
+      !key.startsWith("$") &&
       (Array.isArray(value) ? value.length > 0 : value != null),
   );
   if (extraDeclarations) {
@@ -358,9 +341,7 @@ async function validateDraft(likec4, diff, diagnostics) {
 async function compareDraft(likec4, diff, viewId) {
   const validation = await validateDraft(likec4, diff, []);
   if (!validation.ok) return validation;
-  const view = (validation.diff.views ?? []).find(
-    (candidate) => candidate.id === viewId,
-  );
+  const view = (validation.diff.views ?? []).find((candidate) => candidate.id === viewId);
   if (!view) {
     return {
       ok: false,
@@ -426,14 +407,10 @@ async function main() {
       configureLogger: false,
     });
 
-    const diagnostics = likec4
-      .getErrors()
-      .slice(0, MAX_DIAGNOSTICS)
-      .map(diagnosticFrom);
+    const diagnostics = likec4.getErrors().slice(0, MAX_DIAGNOSTICS).map(diagnosticFrom);
     if (diagnostics.length > 0) {
       const draftError =
-        diff !== null &&
-        diagnostics.every((diagnostic) => diagnostic.file === diff.path);
+        diff !== null && diagnostics.every((diagnostic) => diagnostic.file === diff.path);
       respond({
         ok: false,
         error: diff

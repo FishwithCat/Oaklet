@@ -18,16 +18,16 @@
 
 设计文档没有展开到函数级。下面 8 条是为了让实现可落地而做的选择，**需要确认**；其中 D1/D5/D8 会影响 schema 或外部行为，其余是内部实现选择。
 
-| 编号 | 决策 | 理由 | 影响 |
-| --- | --- | --- | --- |
-| D1 | 迁移拆成 V5（增列）和 V6（删 `tasks.session_id`） | V5 应用后旧代码仍能运行；编排层切换完成后再删列，避免“迁移成功但代码半截”的窗口 | 最终 schema 与设计 §7 一致，只是多一个迁移版本 |
-| D2 | 用 `task_steps.status='running'` 作为当前卡的原子占位 | 这张行本来就是“当前卡”的权威状态；不需要新增列，也不会和计划顺序脱节 | `claim_step` 用 `BEGIN IMMEDIATE`，同一任务只有一个赢家 |
-| D3 | 所有启动路径收敛到 `tasks::advance_card` | 首次执行、自动推进、继续、崩溃恢复后的重试走同一条代码路径 | 减少四套分支；失败处理只有一处 |
-| D4 | `session.kind` 用独立查询，不扩展 `SessionMeta` | 只有 `session_send`/`confirm_plan`/`archive` 三处需要判断；避免改动所有 `SessionMeta` 构造和测试 | 新增 `Store::session_kind` |
-| D5 | 卡片会话的 `session_send` 只在“该卡 run 存活”时放行 | 防止 done 卡被普通消息重新启动成 chat run；steer 仍走同一个命令 | 不新增发送命令，只在入口加校验 |
-| D6 | 卡片 diff 由后端新命令 `task_step_diff` 提供 | 前端不应直接跑 git；需要校验 workspace、task、step 和 commit 归属 | 新增一个只读命令 |
-| D7 | Queue 复用 `useAgentSession` 的 sessions 缓存 | 现有 store 已处理流式增量、pending、审批、计划；另起 hook 会重复订阅并产生两套消息状态 | `loadSession`/`sendToSession` 两个非标签页入口 |
-| D8 | 删除任务时 worktree 采用“先普通删除，脏则返回专用错误，再 force”的两段式 | 保留二次确认，又不把 force 变成默认行为 | `task_remove` 增加 `force` 参数 |
+| 编号 | 决策                                                                     | 理由                                                                                             | 影响                                                    |
+| ---- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
+| D1   | 迁移拆成 V5（增列）和 V6（删 `tasks.session_id`）                        | V5 应用后旧代码仍能运行；编排层切换完成后再删列，避免“迁移成功但代码半截”的窗口                  | 最终 schema 与设计 §7 一致，只是多一个迁移版本          |
+| D2   | 用 `task_steps.status='running'` 作为当前卡的原子占位                    | 这张行本来就是“当前卡”的权威状态；不需要新增列，也不会和计划顺序脱节                             | `claim_step` 用 `BEGIN IMMEDIATE`，同一任务只有一个赢家 |
+| D3   | 所有启动路径收敛到 `tasks::advance_card`                                 | 首次执行、自动推进、继续、崩溃恢复后的重试走同一条代码路径                                       | 减少四套分支；失败处理只有一处                          |
+| D4   | `session.kind` 用独立查询，不扩展 `SessionMeta`                          | 只有 `session_send`/`confirm_plan`/`archive` 三处需要判断；避免改动所有 `SessionMeta` 构造和测试 | 新增 `Store::session_kind`                              |
+| D5   | 卡片会话的 `session_send` 只在“该卡 run 存活”时放行                      | 防止 done 卡被普通消息重新启动成 chat run；steer 仍走同一个命令                                  | 不新增发送命令，只在入口加校验                          |
+| D6   | 卡片 diff 由后端新命令 `task_step_diff` 提供                             | 前端不应直接跑 git；需要校验 workspace、task、step 和 commit 归属                                | 新增一个只读命令                                        |
+| D7   | Queue 复用 `useAgentSession` 的 sessions 缓存                            | 现有 store 已处理流式增量、pending、审批、计划；另起 hook 会重复订阅并产生两套消息状态           | `loadSession`/`sendToSession` 两个非标签页入口          |
+| D8   | 删除任务时 worktree 采用“先普通删除，脏则返回专用错误，再 force”的两段式 | 保留二次确认，又不把 force 变成默认行为                                                          | `task_remove` 增加 `force` 参数                         |
 
 如果以上决策有不同意见，先只改本文件，不动代码。
 
@@ -71,30 +71,30 @@ run 结束
 
 含测试的净变更估算，用于评审排期，不是承诺：
 
-| 提交 | 估算 |
-| --- | --- |
-| C1 | ~250 行 |
-| C2 | ~350 行 |
-| C3 | ~800 行 |
-| C4 | ~250 行 |
-| C5 | ~700 行 |
-| C6 | ~250 行 |
-| C7 | ~150 行 |
-| C8 | ~450 行 |
+| 提交 | 估算    |
+| ---- | ------- |
+| C1   | ~250 行 |
+| C2   | ~350 行 |
+| C3   | ~800 行 |
+| C4   | ~250 行 |
+| C5   | ~700 行 |
+| C6   | ~250 行 |
+| C7   | ~150 行 |
+| C8   | ~450 行 |
 
 ## 4. 提交序列
 
-| # | 提交标题 | 阶段 | 主要范围 | 结束时可用状态 |
-| --- | --- | --- | --- | --- |
-| C0 | `docs: add the card-session implementation plan` | 0 | 本文件 | 仅文档 |
-| C1 | `feat(store): add V5 card-session columns` | 1 | V5、视图字段、History 过滤 | 旧行为不变 |
-| C2 | `feat(store): claim one card run at a time` | 1 | 存储层 CAS、attempt、summary、worktree 归属 | 旧行为不变 |
-| C3 | `feat(tasks): execute one card per session` | 2 | V6、`advance_card`、brief、每卡结算、自动推进 | 新模型端到端可用 |
-| C4 | `feat(tasks): require card summaries and guard card sessions` | 2 | summary 必填、会话入口守卫 | 设计约束全部生效 |
-| C5 | `feat(queue): show the selected card transcript` | 3 | 卡片视图、只读 transcript、composer、diff | Queue 内可查看/steer |
-| C6 | `feat(queue): follow the running card and simplify actions` | 3 | 自动跟随、动作矩阵、删除确认 | UI 与设计 §10 一致 |
-| C7 | `fix(worktrees): protect task-owned worktrees` | 4 | 清理守卫 | 归档不会误删任务 worktree |
-| C8 | `feat(tasks): delete card sessions, worktree and branch` | 4 | 删除级联、分支校验、force | 设计 §8 完成 |
+| #   | 提交标题                                                      | 阶段 | 主要范围                                      | 结束时可用状态            |
+| --- | ------------------------------------------------------------- | ---- | --------------------------------------------- | ------------------------- |
+| C0  | `docs: add the card-session implementation plan`              | 0    | 本文件                                        | 仅文档                    |
+| C1  | `feat(store): add V5 card-session columns`                    | 1    | V5、视图字段、History 过滤                    | 旧行为不变                |
+| C2  | `feat(store): claim one card run at a time`                   | 1    | 存储层 CAS、attempt、summary、worktree 归属   | 旧行为不变                |
+| C3  | `feat(tasks): execute one card per session`                   | 2    | V6、`advance_card`、brief、每卡结算、自动推进 | 新模型端到端可用          |
+| C4  | `feat(tasks): require card summaries and guard card sessions` | 2    | summary 必填、会话入口守卫                    | 设计约束全部生效          |
+| C5  | `feat(queue): show the selected card transcript`              | 3    | 卡片视图、只读 transcript、composer、diff     | Queue 内可查看/steer      |
+| C6  | `feat(queue): follow the running card and simplify actions`   | 3    | 自动跟随、动作矩阵、删除确认                  | UI 与设计 §10 一致        |
+| C7  | `fix(worktrees): protect task-owned worktrees`                | 4    | 清理守卫                                      | 归档不会误删任务 worktree |
+| C8  | `feat(tasks): delete card sessions, worktree and branch`      | 4    | 删除级联、分支校验、force                     | 设计 §8 完成              |
 
 C3 与 C4 建议连续评审：C3 结束时如果 summary 还是可选，模型可能不写交接信息；C4 补上强制校验后才是完整模型。
 
@@ -324,14 +324,14 @@ cargo clippy --all-targets
 
    规则：
 
-   | run 结束状态 | 当前卡 | 结果 |
-   | --- | --- | --- |
-   | `done` + 无 save_error | done | 还有卡：任务保持 running，`next = first_unfinished`；最后一张：task done |
-   | `done` + 无 save_error | done + worktree 有未提交改动 | task paused + `Uncommitted changes remain...` |
-   | `done` + 无 save_error | 未 done | 卡 failed + task paused |
-   | `done` + 无 save_error | `first_unfinished` 为 None 但并非全部 done | task paused + 计划状态错误 |
-   | `stopped` / `error` / save_error | 仍 running | 卡 failed + task paused |
-   | `stopped` / `error` / save_error | 已 done | 卡保持 done（保留 summary 和 SHA）+ task paused |
+   | run 结束状态                     | 当前卡                                     | 结果                                                                     |
+   | -------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------ |
+   | `done` + 无 save_error           | done                                       | 还有卡：任务保持 running，`next = first_unfinished`；最后一张：task done |
+   | `done` + 无 save_error           | done + worktree 有未提交改动               | task paused + `Uncommitted changes remain...`                            |
+   | `done` + 无 save_error           | 未 done                                    | 卡 failed + task paused                                                  |
+   | `done` + 无 save_error           | `first_unfinished` 为 None 但并非全部 done | task paused + 计划状态错误                                               |
+   | `stopped` / `error` / save_error | 仍 running                                 | 卡 failed + task paused                                                  |
+   | `stopped` / `error` / save_error | 已 done                                    | 卡保持 done（保留 summary 和 SHA）+ task paused                          |
 
    注意 `save_error` 只影响任务结算，不能把一张已经 done 的卡改回 failed。调用方传入 `task_step`；如果它是 `None`（例如升级前遗留的 run），不要猜是哪张卡，直接把任务暂停并记录错误，等待用户 Continue。结算后如果 `next` 存在，异步调用 `advance_card`；`advance_card` 失败时按它自己的第 6 条处理，不能留下 `running` 任务。
 
@@ -643,15 +643,15 @@ cp "$HOME/Library/Application Support/com.oaklet.desktop/oaklet.db" /tmp/oaklet-
 
 ## 7. 测试矩阵
 
-| 层 | 命令 | 覆盖 |
-| --- | --- | --- |
-| 存储 | `cargo test store::tasks::tests store::sessions store::migrations` | 列、视图、History、CAS、attempt、summary |
-| 编排 | `cargo test tasks::tests chat::run::tests chat::run::finish` | brief、结算分支、run 触发、stop/recovery |
-| 工具 | `cargo test tools::task` | summary 校验、commit、顺序、重试 |
-| worktree | `cargo test workspace::worktrees chat::worktree` | 守卫、归档、删除、分支占用 |
-| Core 全量 | `cd packages/core && cargo test && cargo clippy --all-targets` | 每提交 |
-| 前端 | `pnpm --dir packages/desktop test && pnpm --dir packages/desktop build` | 类型、纯模型、构建 |
-| 格式 | `cargo fmt --check` | 每提交 |
+| 层        | 命令                                                                    | 覆盖                                     |
+| --------- | ----------------------------------------------------------------------- | ---------------------------------------- |
+| 存储      | `cargo test store::tasks::tests store::sessions store::migrations`      | 列、视图、History、CAS、attempt、summary |
+| 编排      | `cargo test tasks::tests chat::run::tests chat::run::finish`            | brief、结算分支、run 触发、stop/recovery |
+| 工具      | `cargo test tools::task`                                                | summary 校验、commit、顺序、重试         |
+| worktree  | `cargo test workspace::worktrees chat::worktree`                        | 守卫、归档、删除、分支占用               |
+| Core 全量 | `cd packages/core && cargo test && cargo clippy --all-targets`          | 每提交                                   |
+| 前端      | `pnpm --dir packages/desktop test && pnpm --dir packages/desktop build` | 类型、纯模型、构建                       |
+| 格式      | `cargo fmt --check`                                                     | 每提交                                   |
 
 ## 8. 手动验收脚本
 
@@ -673,16 +673,16 @@ cp "$HOME/Library/Application Support/com.oaklet.desktop/oaklet.db" /tmp/oaklet-
 
 ## 9. 风险与回退
 
-| 风险 | 触发点 | 缓解 |
-| --- | --- | --- |
-| 自动推进重复启动 | 结算、Continue、stop 同时发生 | `claim_step` 的 `BEGIN IMMEDIATE` + 8 线程测试；结算后再次读任务状态 |
-| 迁移不可逆 | V6 删列 | V5/V6 分离；升级前备份；V6 前在副本上跑一遍 |
-| 卡会话被普通发送重启 | `session_send` | C4 的 kind + live run + step 校验 |
-| worktree 误删 | 归档/清理 | C7 守卫 + 任务删除专用 `except_task` |
-| 交接质量差 | summary 为空/敷衍 | 长度下限（非空）+ 1–5 句提示 + brief 中显式列出前一卡 summary；观察重试率 |
-| UI 双订阅/消息重复 | 复用 store | 只通过 `useAgentSession` 的缓存；`loadSession` 不建标签页 |
-| 大 brief 增加前缀成本 | 20 卡任务 | prior summary 截断 400 字、总长上限 8k；必要时只保留最近 10 卡摘要 |
-| 删除部分成功 | 文件系统与 DB 不能同事务 | 固定顺序、缺失即跳过、失败保留任务可重试 |
+| 风险                  | 触发点                        | 缓解                                                                      |
+| --------------------- | ----------------------------- | ------------------------------------------------------------------------- |
+| 自动推进重复启动      | 结算、Continue、stop 同时发生 | `claim_step` 的 `BEGIN IMMEDIATE` + 8 线程测试；结算后再次读任务状态      |
+| 迁移不可逆            | V6 删列                       | V5/V6 分离；升级前备份；V6 前在副本上跑一遍                               |
+| 卡会话被普通发送重启  | `session_send`                | C4 的 kind + live run + step 校验                                         |
+| worktree 误删         | 归档/清理                     | C7 守卫 + 任务删除专用 `except_task`                                      |
+| 交接质量差            | summary 为空/敷衍             | 长度下限（非空）+ 1–5 句提示 + brief 中显式列出前一卡 summary；观察重试率 |
+| UI 双订阅/消息重复    | 复用 store                    | 只通过 `useAgentSession` 的缓存；`loadSession` 不建标签页                 |
+| 大 brief 增加前缀成本 | 20 卡任务                     | prior summary 截断 400 字、总长上限 8k；必要时只保留最近 10 卡摘要        |
+| 删除部分成功          | 文件系统与 DB 不能同事务      | 固定顺序、缺失即跳过、失败保留任务可重试                                  |
 
 回退策略：
 

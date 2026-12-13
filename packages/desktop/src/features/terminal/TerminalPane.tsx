@@ -35,8 +35,7 @@ function getTerminalTheme() {
 
 export function newSessionId(): string {
   return (
-    crypto.randomUUID?.() ??
-    `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+    crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
   );
 }
 
@@ -194,8 +193,7 @@ export function TerminalPane({
 
     const term = new XTerm({
       cursorBlink: true,
-      fontFamily:
-        'ui-monospace, SFMono-Regular, Menlo, Monaco, "Cascadia Mono", monospace',
+      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, "Cascadia Mono", monospace',
       fontSize: 12,
       lineHeight: 1.45,
       scrollback: 5000,
@@ -211,11 +209,7 @@ export function TerminalPane({
     const sync = () => syncScrollbar(term);
 
     const fitToHost = () => {
-      if (
-        host.clientWidth > 0 &&
-        host.clientHeight > 0 &&
-        termRef.current === term
-      ) {
+      if (host.clientWidth > 0 && host.clientHeight > 0 && termRef.current === term) {
         fit.fit();
         sync();
       }
@@ -271,9 +265,8 @@ export function TerminalPane({
         return;
       }
 
-      const data = message instanceof ArrayBuffer
-        ? new Uint8Array(message)
-        : Uint8Array.from(message);
+      const data =
+        message instanceof ArrayBuffer ? new Uint8Array(message) : Uint8Array.from(message);
       // The ordered channel makes the cumulative byte count implicit.
       receivedBytes += data.byteLength;
       const sequence = receivedBytes;

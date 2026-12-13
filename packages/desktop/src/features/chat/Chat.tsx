@@ -168,7 +168,10 @@ export function Chat({
   activeRef.current = active;
   // Any blank thread is a welcome screen, including a new tab from Command+N.
   const welcome = items.length === 0 && !hasMore;
-  const selection = useSelectionAction({ active: active && !welcome, containerRef: chatViewportRef });
+  const selection = useSelectionAction({
+    active: active && !welcome,
+    containerRef: chatViewportRef,
+  });
 
   function pinToBottom() {
     const element = chatRef.current;
@@ -215,15 +218,12 @@ export function Chat({
     const anchored =
       historyAnchor.anchorSeq === null
         ? null
-        : element.querySelector<HTMLElement>(
-            `[data-seq="${historyAnchor.anchorSeq}"]`,
-          );
+        : element.querySelector<HTMLElement>(`[data-seq="${historyAnchor.anchorSeq}"]`);
     const anchoredTop = anchored?.getBoundingClientRect().top ?? null;
     if (historyAnchor.anchorTop !== null && anchoredTop !== null) {
       element.scrollTop += anchoredTop - historyAnchor.anchorTop;
     } else {
-      element.scrollTop =
-        element.scrollHeight - historyAnchor.height + historyAnchor.top;
+      element.scrollTop = element.scrollHeight - historyAnchor.height + historyAnchor.top;
     }
     lastScrollTopRef.current = element.scrollTop;
     stickToBottomRef.current = false;
@@ -315,10 +315,7 @@ export function Chat({
   function isChatDropPosition(position: { x: number; y: number }): boolean {
     if (!activeRef.current) return false;
     const scale = window.devicePixelRatio || 1;
-    const target = document.elementFromPoint(
-      position.x / scale,
-      position.y / scale,
-    );
+    const target = document.elementFromPoint(position.x / scale, position.y / scale);
     return Boolean(target?.closest(".main"));
   }
 
@@ -378,7 +375,11 @@ export function Chat({
     };
   }, []);
 
-  async function submit(attachments: Attachment[], retryWorktree?: boolean, textOverride?: string): Promise<boolean> {
+  async function submit(
+    attachments: Attachment[],
+    retryWorktree?: boolean,
+    textOverride?: string,
+  ): Promise<boolean> {
     const tabId = activeTabIdRef.current;
     if (submittingRef.current.has(tabId)) return false;
     submittingRef.current.add(tabId);
@@ -424,8 +425,7 @@ export function Chat({
     }
     stickToBottomRef.current = false;
     const first = element.querySelector<HTMLElement>("[data-seq]");
-    const anchorSeq =
-      first?.dataset.seq === undefined ? null : Number(first.dataset.seq);
+    const anchorSeq = first?.dataset.seq === undefined ? null : Number(first.dataset.seq);
     const anchor = {
       height: element.scrollHeight,
       top: element.scrollTop,
@@ -437,7 +437,7 @@ export function Chat({
     };
     setHistoryAnchor(anchor);
     if (!(await onLoadOlder(jumpToPrevious))) {
-      setHistoryAnchor((current) => current === anchor ? null : current);
+      setHistoryAnchor((current) => (current === anchor ? null : current));
     }
   }
 
@@ -462,9 +462,7 @@ export function Chat({
       onChange={updateDraft}
       onAddAttachments={addAttachments}
       onRemoveAttachment={(index) =>
-        updateAttachments(
-          attachments.filter((_, position) => position !== index),
-        )
+        updateAttachments(attachments.filter((_, position) => position !== index))
       }
       onSubmit={submit}
       onStop={onStop}
@@ -544,7 +542,9 @@ export function Chat({
                 onConfirmPlan={(version) => onConfirmPlan(activeTabId, version)}
                 onRevisePlan={() => composerRef.current?.focus()}
                 onCheckPlanBaseline={(version) => onCheckPlanBaseline(activeTabId, version)}
-                onLoadPlanCompare={(version, viewId) => onLoadPlanCompare(activeTabId, version, viewId)}
+                onLoadPlanCompare={(version, viewId) =>
+                  onLoadPlanCompare(activeTabId, version, viewId)
+                }
                 onCancelPush={onCancelPush}
                 onOpenFile={onOpenFile}
                 onOpenTask={onOpenTask}
@@ -580,22 +580,24 @@ export function Chat({
       </main>
 
       {!welcome && (
-        <ChatFind
-          active={active}
-          tabId={activeTabId}
-          containerRef={chatRef}
-          items={items}
-        />
+        <ChatFind active={active} tabId={activeTabId} containerRef={chatRef} items={items} />
       )}
 
       {active && (
-        <SelectionActionButton selection={selection} onAction={onSendToTerminal} title="Run the selected text in the terminal">
+        <SelectionActionButton
+          selection={selection}
+          onAction={onSendToTerminal}
+          title="Run the selected text in the terminal"
+        >
           <TerminalBoxRegular size={13} aria-hidden="true" />
           Send to Terminal
         </SelectionActionButton>
       )}
 
-      {active && checkoutControl?.((keepRequest, text) => { void submit(attachments, keepRequest, text); })}
+      {active &&
+        checkoutControl?.((keepRequest, text) => {
+          void submit(attachments, keepRequest, text);
+        })}
       {composer}
       {dropHint}
     </>

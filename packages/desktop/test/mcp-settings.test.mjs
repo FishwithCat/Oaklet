@@ -43,10 +43,7 @@ test("formats the standard wrapper and round-trips", () => {
   assert.match(text, /"mcpServers"/);
   const parsed = parseMcpConfig(text);
   assert.ok("servers" in parsed);
-  assert.deepEqual(parsed.servers.files.args, [
-    "-y",
-    "@modelcontextprotocol/server-filesystem",
-  ]);
+  assert.deepEqual(parsed.servers.files.args, ["-y", "@modelcontextprotocol/server-filesystem"]);
 });
 
 test("toggles enabled per server without dropping other fields", () => {
@@ -63,9 +60,6 @@ test("toggles enabled per server without dropping other fields", () => {
 test("infers the transport for configs that omit type", () => {
   assert.equal(serverTransport({ url: "https://example.com/mcp" }), "streamableHttp");
   assert.equal(serverTransport({ command: "npx" }), "stdio");
-  assert.equal(
-    serverTransport({ command: "npx", url: "https://example.com/mcp" }),
-    "stdio",
-  );
+  assert.equal(serverTransport({ command: "npx", url: "https://example.com/mcp" }), "stdio");
   assert.equal(serverTransport({ type: "http", url: "https://example.com" }), "streamableHttp");
 });

@@ -14,8 +14,8 @@ export function createWindowCloseHandler(actions: {
     pending = true;
     actions.onClosing(true);
     try {
-      if (await actions.isBusy() && !await actions.confirmStop()) return;
-      if (!await actions.canLeave()) return;
+      if ((await actions.isBusy()) && !(await actions.confirmStop())) return;
+      if (!(await actions.canLeave())) return;
       await actions.prepareClose();
       await actions.destroy();
     } catch (error) {

@@ -6,12 +6,24 @@ function setup(overrides = {}) {
   const seen = [];
   const close = createWindowCloseHandler({
     isBusy: () => false,
-    confirmStop: async () => { seen.push("confirm"); return true; },
-    canLeave: async () => { seen.push("files"); return true; },
-    prepareClose: async () => { seen.push("saved"); },
-    destroy: async () => { seen.push("destroy"); },
+    confirmStop: async () => {
+      seen.push("confirm");
+      return true;
+    },
+    canLeave: async () => {
+      seen.push("files");
+      return true;
+    },
+    prepareClose: async () => {
+      seen.push("saved");
+    },
+    destroy: async () => {
+      seen.push("destroy");
+    },
     onClosing: (value) => seen.push(value ? "locked" : "unlocked"),
-    onError: async (error) => { seen.push(error.message); },
+    onError: async (error) => {
+      seen.push(error.message);
+    },
     ...overrides,
   });
   return { close, seen };
@@ -43,9 +55,11 @@ test("Quit and window close wait for persistence and share one pending operation
 
 test("a failed save keeps the window open and allows closing to be retried", async () => {
   let attempt = 0;
-  const { close, seen } = setup({ prepareClose: async () => {
-    if (attempt++ === 0) throw new Error("disk full");
-  } });
+  const { close, seen } = setup({
+    prepareClose: async () => {
+      if (attempt++ === 0) throw new Error("disk full");
+    },
+  });
   await close();
   assert.deepEqual(seen, ["locked", "files", "disk full", "unlocked"]);
   await close();
@@ -53,9 +67,12 @@ test("a failed save keeps the window open and allows closing to be retried", asy
 });
 
 test("a failed confirmation keeps the window open", async () => {
-  const { close, seen } = setup({ isBusy: () => true, confirmStop: async () => {
-    throw new Error("dialog unavailable");
-  } });
+  const { close, seen } = setup({
+    isBusy: () => true,
+    confirmStop: async () => {
+      throw new Error("dialog unavailable");
+    },
+  });
   await close();
   assert.deepEqual(seen, ["locked", "dialog unavailable", "unlocked"]);
 });

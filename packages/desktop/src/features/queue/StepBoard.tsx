@@ -1,8 +1,5 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
-import {
-  ArrowRightRegular,
-  LoadingRegular,
-} from "@mingcute/react/core-regular";
+import { ArrowRightRegular, LoadingRegular } from "@mingcute/react/core-regular";
 import {
   boardColumns,
   currentStepNumber,
@@ -33,9 +30,7 @@ export function StepBoard({
     const number = focusedStep.current;
     if (number === null || document.activeElement !== document.body) return;
     boardRef.current
-      ?.querySelector<HTMLButtonElement>(
-        `[data-step="${number}"] .queue-step-main`,
-      )
+      ?.querySelector<HTMLButtonElement>(`[data-step="${number}"] .queue-step-main`)
       ?.focus({ preventScroll: true });
   }, [task.steps]);
 
@@ -65,9 +60,7 @@ export function StepBoard({
                 }}
               />
             ))}
-            {column.steps.length === 0 && (
-              <li className="queue-column-empty">{column.empty}</li>
-            )}
+            {column.steps.length === 0 && <li className="queue-column-empty">{column.empty}</li>}
           </ul>
         </section>
       ))}
@@ -106,9 +99,7 @@ function StepCard({
           onFocus={onFocus}
         >
           <span className="queue-step-top">
-            <span className="queue-step-number">
-              {String(step.number).padStart(2, "0")}
-            </span>
+            <span className="queue-step-number">{String(step.number).padStart(2, "0")}</span>
             <span className="queue-step-state" data-status={column}>
               {column === "running" && (
                 <LoadingRegular size={9} className="spin" aria-hidden="true" />
@@ -116,19 +107,13 @@ function StepCard({
               {stepStatusLabel(step, current)}
             </span>
             {next && column !== "running" && (
-              <ArrowRightRegular
-                size={11}
-                className="queue-step-chevron"
-                aria-hidden="true"
-              />
+              <ArrowRightRegular size={11} className="queue-step-chevron" aria-hidden="true" />
             )}
           </span>
           <span className="queue-step-title">{step.title}</span>
           <span className="queue-step-meta">
             {step.dependsOn.length > 0 && (
-              <span>
-                Depends on {step.dependsOn.map((number) => `#${number}`).join(", ")}
-              </span>
+              <span>Depends on {step.dependsOn.map((number) => `#${number}`).join(", ")}</span>
             )}
             {step.files.length > 0 && <span>{stepFileLabel(step.files.length)}</span>}
           </span>

@@ -19,9 +19,7 @@ function Diagnostics({ items }: { items: ArchitectureDiagnostic[] }) {
     <ul className="arch-diagnostics">
       {items.map((diagnostic, index) => (
         <li key={`${diagnostic.file ?? "model"}-${diagnostic.line ?? 0}-${index}`}>
-          <span className="arch-diagnostic-loc">
-            {diagnosticLocation(diagnostic)}
-          </span>
+          <span className="arch-diagnostic-loc">{diagnosticLocation(diagnostic)}</span>
           <span>{diagnostic.message}</span>
         </li>
       ))}
@@ -75,10 +73,9 @@ export function ArchitectureBanners({
           <div>
             <strong>Executable LikeC4 configuration is not run.</strong>
             <p>
-              <code>{selectedModel.unsupportedConfig}</code> may affect how this
-              model is interpreted. Oaklet previews data-only JSON configuration
-              and source files; commit a supported configuration or adapt the
-              model for preview.
+              <code>{selectedModel.unsupportedConfig}</code> may affect how this model is
+              interpreted. Oaklet previews data-only JSON configuration and source files; commit a
+              supported configuration or adapt the model for preview.
             </p>
           </div>
         </div>
@@ -90,8 +87,8 @@ export function ArchitectureBanners({
           <div>
             <strong>Showing the last valid diagram.</strong>
             <p>
-              The current sources did not compile, so the previous layout was
-              kept. Fix the model, then refresh.
+              The current sources did not compile, so the previous layout was kept. Fix the model,
+              then refresh.
             </p>
             <Diagnostics items={currentLoad.diagnostics} />
           </div>
@@ -207,8 +204,8 @@ export function ArchitectureStatus({
         <h2>No architecture model yet</h2>
         <p>
           Ask the configured agent to inspect this workspace and create{" "}
-          <code>{discovery.defaultPath}</code>. Generation reads project files
-          with the configured provider, like any coding request.
+          <code>{discovery.defaultPath}</code>. Generation reads project files with the configured
+          provider, like any coding request.
         </p>
         <div className="arch-empty-actions">
           <button
@@ -230,8 +227,8 @@ export function ArchitectureStatus({
           </button>
         </div>
         <p className="arch-small">
-          Oaklet only reads existing model files. Nothing is generated until
-          you send this request in Chat.
+          Oaklet only reads existing model files. Nothing is generated until you send this request
+          in Chat.
         </p>
       </div>
     );
@@ -244,8 +241,8 @@ export function ArchitectureStatus({
         <h2>LikeC4 preview is unavailable</h2>
         <p>{discovery.runtime.message}</p>
         <p className="arch-small">
-          Reinstall Oaklet to restore the bundled runtime, or point OAKLET_NODE
-          at a Node.js 22.23.3 or newer executable, then refresh.
+          Reinstall Oaklet to restore the bundled runtime, or point OAKLET_NODE at a Node.js 22.23.3
+          or newer executable, then refresh.
         </p>
         <button type="button" onClick={refresh}>
           Refresh
@@ -281,17 +278,9 @@ export function ArchitectureStatus({
       <div className="arch-empty">
         <WarningRegular size={26} />
         <h2>The model could not be rendered</h2>
-        <p>
-          {currentLoad.error ??
-            "LikeC4 did not return a layouted model for these sources."}
-        </p>
+        <p>{currentLoad.error ?? "LikeC4 did not return a layouted model for these sources."}</p>
         <Diagnostics items={currentLoad.diagnostics} />
-        <button
-          type="button"
-          className="primary"
-          onClick={update}
-          disabled={running}
-        >
+        <button type="button" className="primary" onClick={update} disabled={running}>
           <Sparkles3Regular size={14} />
           Update with agent
         </button>
@@ -304,16 +293,8 @@ export function ArchitectureStatus({
       <div className="arch-empty">
         <LighthouseRegular size={26} />
         <h2>This model has no views</h2>
-        <p>
-          Add a view to the LikeC4 model, or ask the agent to add context and
-          container views.
-        </p>
-        <button
-          type="button"
-          className="primary"
-          onClick={update}
-          disabled={running}
-        >
+        <p>Add a view to the LikeC4 model, or ask the agent to add context and container views.</p>
+        <button type="button" className="primary" onClick={update} disabled={running}>
           <Sparkles3Regular size={14} />
           Update with agent
         </button>

@@ -83,17 +83,13 @@ export function useAgentSession({
   } = useSessionStore(workspace, enabled);
 
   const [allowAll, setAllowAll] = useState(false);
-  const [compactingIds, setCompactingIds] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  const [compactingIds, setCompactingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [loadOlderError, setLoadOlderError] = useState<{
     id: string;
     text: string;
   } | null>(null);
-  const [pushingIds, setPushingIds] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  const [pushingIds, setPushingIds] = useState<ReadonlySet<string>>(() => new Set());
 
   const compactingIdsRef = useRef(new Set<string>());
   const pushingIdsRef = useRef(new Set<string>());
@@ -170,13 +166,9 @@ export function useAgentSession({
       if (payload.cancelled) {
         putSession(appendNotice(tab, "muted", "Task creation cancelled."));
       } else if (payload.error) {
-        putSession(
-          appendNotice(tab, "error", `Could not create task: ${payload.error}`),
-        );
+        putSession(appendNotice(tab, "error", `Could not create task: ${payload.error}`));
       } else if (payload.task) {
-        putSession(
-          appendNotice(tab, "muted", "Added to task queue", payload.task.id),
-        );
+        putSession(appendNotice(tab, "muted", "Added to task queue", payload.task.id));
       }
     })
       .then((unlisten) => {
@@ -269,20 +261,17 @@ export function useAgentSession({
     pushAllowed: boolean,
   ): Promise<boolean> {
     const trimmed = text.trim();
-    if ((!trimmed && attachments.length === 0 && retryWorktree === undefined) || !enabled) return false;
+    if ((!trimmed && attachments.length === 0 && retryWorktree === undefined) || !enabled)
+      return false;
 
     const compacting = tab.compacting || compactingIdsRef.current.has(tab.id);
     if (taskCommand(trimmed)) {
       if (!pushAllowed) {
-        putSession(
-          appendNotice(tab, "error", "/task is only available in a chat tab."),
-        );
+        putSession(appendNotice(tab, "error", "/task is only available in a chat tab."));
         return false;
       }
       if (attachments.length > 0) {
-        putSession(
-          appendNotice(tab, "error", "/task does not support attachments."),
-        );
+        putSession(appendNotice(tab, "error", "/task does not support attachments."));
         return false;
       }
       return pushToQueue(tab, trimmed, compacting);
@@ -306,10 +295,7 @@ export function useAgentSession({
             }
           : { kind: "user", text: trimmed };
       putSession(
-        withItems(
-          { ...tab, running: true, activeRunId: null },
-          [...tab.items, optimisticItem],
-        ),
+        withItems({ ...tab, running: true, activeRunId: null }, [...tab.items, optimisticItem]),
       );
     } else if (!compacting) {
       // No optimistic bubble: the backend's pending list is authoritative.
@@ -317,23 +303,24 @@ export function useAgentSession({
     }
 
     try {
-      const { session, queued } = await invoke<SendResult>(
-        "session_send",
-        {
-          sessionId: tab.id,
-          text: trimmed,
-          attachments,
-          mode,
-          retryWorktree,
-        },
-      );
+      const { session, queued } = await invoke<SendResult>("session_send", {
+        sessionId: tab.id,
+        text: trimmed,
+        attachments,
+        mode,
+        retryWorktree,
+      });
       if (workspaceRef.current !== workspaceAtSend) return false;
       const current = sessionsRef.current[tab.id];
       // A terminal event may already have replaced the optimistic view.
       if (!current || (!current.running && !compacting)) return true;
-      const confirmed = queued && optimisticItem
-        ? withItems(current, current.items.filter((item) => item !== optimisticItem))
-        : current;
+      const confirmed =
+        queued && optimisticItem
+          ? withItems(
+              current,
+              current.items.filter((item) => item !== optimisticItem),
+            )
+          : current;
       putSession(applyAcceptedSend(confirmed, mode, session, queued));
       return true;
     } catch (error) {
@@ -347,9 +334,7 @@ export function useAgentSession({
       }
       // A steer ran alongside the stream, so keep what arrived while it was
       // in flight instead of restoring the pre-send snapshot.
-      putSession(
-        appendNotice(mode === "normal" ? previous : current, "error", message),
-      );
+      putSession(appendNotice(mode === "normal" ? previous : current, "error", message));
       return false;
     }
   }
@@ -360,23 +345,11 @@ export function useAgentSession({
     compacting: boolean,
   ): Promise<boolean> {
     if (tab.running || compacting) {
-      putSession(
-        appendNotice(
-          tab,
-          "error",
-          "Wait for this turn to finish before using /task.",
-        ),
-      );
+      putSession(appendNotice(tab, "error", "Wait for this turn to finish before using /task."));
       return false;
     }
     if (pushingIdsRef.current.has(tab.id)) {
-      putSession(
-        appendNotice(
-          tab,
-          "error",
-          "A task is already being prepared for this chat.",
-        ),
-      );
+      putSession(appendNotice(tab, "error", "A task is already being prepared for this chat."));
       return false;
     }
     const workspaceAtSend = workspaceRef.current;
@@ -405,24 +378,34 @@ export function useAgentSession({
   function cancelPush() {
     const tab = sessionsRef.current[activeTabIdRef.current];
     if (!tab || !pushingIdsRef.current.has(tab.id)) return;
-    invoke("task_push_cancel", { sessionId: tab.id }).catch((error) =>
-      showError(errorText(error)),
-    );
+    invoke("task_push_cancel", { sessionId: tab.id }).catch((error) => showError(errorText(error)));
   }
 
   async function editMessage(sessionId: string, seq: number, text: string): Promise<void> {
     const tab = sessionsRef.current[sessionId];
-    if (!enabled || !tab || tab.running || tab.compacting ||
-        compactingIdsRef.current.has(sessionId) || loadingOlderRef.current) {
+    if (
+      !enabled ||
+      !tab ||
+      tab.running ||
+      tab.compacting ||
+      compactingIdsRef.current.has(sessionId) ||
+      loadingOlderRef.current
+    ) {
       throw new Error("Wait for this chat to finish before editing a message.");
     }
     const message = tab.items.find((item) => item.kind === "user" && item.seq === seq);
-    if (message?.kind !== "user") throw new Error("This user message is no longer available to edit.");
+    if (message?.kind !== "user")
+      throw new Error("This user message is no longer available to edit.");
     const workspaceAtStart = workspaceRef.current;
-    putSession(withItems(
-      { ...tab, running: true, activeRunId: null, pending: [], context: null, lastUsage: null },
-      [...tab.items.filter((item) => item.seq !== undefined && item.seq < seq), { ...message, text }],
-    ));
+    putSession(
+      withItems(
+        { ...tab, running: true, activeRunId: null, pending: [], context: null, lastUsage: null },
+        [
+          ...tab.items.filter((item) => item.seq !== undefined && item.seq < seq),
+          { ...message, text },
+        ],
+      ),
+    );
     try {
       const edited = await invoke<SessionView>("session_edit_message", { sessionId, seq, text });
       const current = sessionsRef.current[sessionId];
@@ -479,22 +462,17 @@ export function useAgentSession({
   /** Start the implementation run bound to one validated plan version. */
   async function confirmPlan(sessionId: string, version: number): Promise<boolean> {
     const tab = sessionsRef.current[sessionId];
-    if (
-      !tab ||
-      tab.running ||
-      tab.compacting ||
-      compactingIdsRef.current.has(tab.id)
-    ) {
+    if (!tab || tab.running || tab.compacting || compactingIdsRef.current.has(tab.id)) {
       return false;
     }
     const workspaceAtStart = workspaceRef.current;
     const previous = tab;
     putSession({ ...withItems(tab, tab.items), running: true, activeRunId: null });
     try {
-      const { session } = await invoke<SendResult>(
-        "session_confirm_plan",
-        { sessionId: tab.id, version },
-      );
+      const { session } = await invoke<SendResult>("session_confirm_plan", {
+        sessionId: tab.id,
+        version,
+      });
       if (workspaceRef.current !== workspaceAtStart) return false;
       const current = sessionsRef.current[tab.id];
       if (!current || !current.running) return true;
@@ -516,11 +494,13 @@ export function useAgentSession({
       if (!sessionsRef.current[tab.id]) return false;
       const message = errorText(error);
       const stopped = message === "Stopped.";
-      putSession(appendNotice(
-        previous,
-        stopped ? "muted" : "error",
-        stopped ? "Plan confirmation stopped." : message,
-      ));
+      putSession(
+        appendNotice(
+          previous,
+          stopped ? "muted" : "error",
+          stopped ? "Plan confirmation stopped." : message,
+        ),
+      );
       return false;
     }
   }
@@ -553,11 +533,7 @@ export function useAgentSession({
       void invoke("session_compact_cancel", { sessionId: tab.id });
       return;
     }
-    if (
-      tab.running ||
-      loadingOlderRef.current ||
-      tab.turns === 0
-    ) {
+    if (tab.running || loadingOlderRef.current || tab.turns === 0) {
       return;
     }
 
@@ -648,11 +624,7 @@ export function useAgentSession({
     }
   }
 
-  function respondToApproval(
-    item: ToolItem,
-    choice: ApprovalChoice,
-    sessionId?: string,
-  ) {
+  function respondToApproval(item: ToolItem, choice: ApprovalChoice, sessionId?: string) {
     if (!item.requestId) return;
     const id = sessionId ?? activeTabIdRef.current;
     const tab = sessionsRef.current[id];
@@ -683,9 +655,7 @@ export function useAgentSession({
         if (choice === "allowAll") setAllowAll(true);
       })
       .catch((error) => {
-        updateSession(id, (view) =>
-          appendNotice(view, "error", errorText(error)),
-        );
+        updateSession(id, (view) => appendNotice(view, "error", errorText(error)));
       });
   }
 
@@ -705,16 +675,12 @@ export function useAgentSession({
     const view = sessions[id];
     return view ? [toChatTabInfo(view, number)] : [];
   });
-  const resolvedActiveId = sessions[activeTabId]
-    ? activeTabId
-    : (openTabs[0]?.id ?? "");
+  const resolvedActiveId = sessions[activeTabId] ? activeTabId : (openTabs[0]?.id ?? "");
   const activeTab = sessions[resolvedActiveId];
   const activeUsage = usageBySession[resolvedActiveId];
   const busy = openTabs.some(({ id }) => {
     const view = sessions[id];
-    return Boolean(
-      view?.running || view?.compacting || compactingIds.has(id),
-    );
+    return Boolean(view?.running || view?.compacting || compactingIds.has(id));
   });
 
   return {
@@ -724,12 +690,10 @@ export function useAgentSession({
     firstSeq: activeTab?.firstSeq ?? null,
     hasMore: activeTab?.hasMore ?? false,
     loadingOlder,
-    loadOlderError:
-      loadOlderError?.id === resolvedActiveId ? loadOlderError.text : "",
+    loadOlderError: loadOlderError?.id === resolvedActiveId ? loadOlderError.text : "",
     running: activeTab?.running ?? false,
     activeRunId: activeTab?.activeRunId ?? null,
-    compacting:
-      compactingIds.has(resolvedActiveId) || (activeTab?.compacting ?? false),
+    compacting: compactingIds.has(resolvedActiveId) || (activeTab?.compacting ?? false),
     pushing: pushingIds.has(resolvedActiveId),
     tabs,
     activeTabId: resolvedActiveId,

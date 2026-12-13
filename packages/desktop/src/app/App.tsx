@@ -59,13 +59,15 @@ function App() {
   const chatRef = useRef<ChatHandle>(null);
   const terminalRefs = useRef(new Map<string, TerminalHandle>());
   const [terminalWorkspaces, setTerminalWorkspaces] = useState<string[]>([]);
-  const [terminalCommand, setTerminalCommand] = useState<{ workspace: string; text: string } | null>(null);
+  const [terminalCommand, setTerminalCommand] = useState<{
+    workspace: string;
+    text: string;
+  } | null>(null);
   const sessionBusyRef = useRef(false);
 
-  const { config, loadFailed, browsingWorkspace, chooseWorkspace, setConfig } =
-    useWorkspaceConfig({
-      onFirstRun: () => setSettingsOpen(true),
-    });
+  const { config, loadFailed, browsingWorkspace, chooseWorkspace, setConfig } = useWorkspaceConfig({
+    onFirstRun: () => setSettingsOpen(true),
+  });
   const { workspace, error: workspaceError } = useWindowWorkspace(config !== null);
 
   const session = useAgentSession({
@@ -74,13 +76,21 @@ function App() {
     onWorkspaceRefresh: () => setWorkspaceTick((value) => value + 1),
   });
   sessionBusyRef.current = session.busy;
-  const worktrees = useSessionWorktrees(session.tabs.map((tab) => tab.id), workspaceTick);
+  const worktrees = useSessionWorktrees(
+    session.tabs.map((tab) => tab.id),
+    workspaceTick,
+  );
   const worktreeInfo = worktrees.infos[session.activeTabId] ?? null;
   const viewWorkspace = worktreeInfo?.directory ?? (session.activeTabId ? "" : (workspace ?? ""));
   const projectAvailable = Boolean(viewWorkspace) && !worktreeInfo?.missing;
   const filesActive = view === "project" && projectTab === "files" && projectAvailable;
 
-  async function send(text: string, attachments: Attachment[], mode: SendMode, retryWorktree?: boolean) {
+  async function send(
+    text: string,
+    attachments: Attachment[],
+    mode: SendMode,
+    retryWorktree?: boolean,
+  ) {
     const id = session.activeTabId;
     try {
       return await session.send(text, attachments, mode, retryWorktree);
@@ -103,14 +113,18 @@ function App() {
   }
 
   useEffect(() => {
-    homeDir().then(setHome).catch(() => setHome(""));
+    homeDir()
+      .then(setHome)
+      .catch(() => setHome(""));
   }, []);
 
   useEffect(() => {
     if (!config || !workspace || home === null) return;
     const title = formatWorkdir(workspace, home);
     document.title = title;
-    getCurrentWindow().setTitle(title).catch(() => {});
+    getCurrentWindow()
+      .setTitle(title)
+      .catch(() => {});
   }, [config, workspace, home]);
 
   useEffect(() => {
@@ -267,24 +281,33 @@ function App() {
     setWorkspaceTick((value) => value + 1);
   }
 
-  const quoteInChat = session.activeTabId ? (quote: string) => {
-    chatRef.current?.prefill(quote);
-    setView("chat");
-  } : undefined;
+  const quoteInChat = session.activeTabId
+    ? (quote: string) => {
+        chatRef.current?.prefill(quote);
+        setView("chat");
+      }
+    : undefined;
 
-  const openFileLink = useCallback((target: FileTarget) => {
-    if (!viewWorkspace) return;
-    setFilesOpened(true);
-    setPendingFile({ ...target, workspace: viewWorkspace });
-    setProjectTab("files");
-    setView("project");
-  }, [viewWorkspace]);
+  const openFileLink = useCallback(
+    (target: FileTarget) => {
+      if (!viewWorkspace) return;
+      setFilesOpened(true);
+      setPendingFile({ ...target, workspace: viewWorkspace });
+      setProjectTab("files");
+      setView("project");
+    },
+    [viewWorkspace],
+  );
 
   useEffect(() => {
     if (!viewWorkspace || worktreeInfo?.missing) return;
-    setTerminalWorkspaces((current) => current.includes(viewWorkspace) ? current : [...current, viewWorkspace]);
+    setTerminalWorkspaces((current) =>
+      current.includes(viewWorkspace) ? current : [...current, viewWorkspace],
+    );
     if (filesOpened) {
-      setFileWorkspaces((current) => current.includes(viewWorkspace) ? current : [...current, viewWorkspace]);
+      setFileWorkspaces((current) =>
+        current.includes(viewWorkspace) ? current : [...current, viewWorkspace],
+      );
     }
   }, [viewWorkspace, filesOpened, worktreeInfo?.missing]);
 
@@ -350,15 +373,13 @@ function App() {
     let disposed = false;
     const close = createWindowCloseHandler({
       isBusy: () => sessionBusyRef.current || invoke<boolean>("workspace_busy"),
-      confirmStop: () => confirm(
-        "A chat or queue task is still running. Close it and stop that work?",
-        {
+      confirmStop: () =>
+        confirm("A chat or queue task is still running. Close it and stop that work?", {
           title: "Close workspace",
           kind: "warning",
           okLabel: "Close and stop",
           cancelLabel: "Keep working",
-        },
-      ),
+        }),
       canLeave: async () => {
         for (const files of filesRefs.current.values()) {
           if (!(await files.canLeave())) return false;
@@ -370,7 +391,8 @@ function App() {
       onClosing: setClosing,
       onError: async (error) => {
         await message(`Could not close workspace: ${errorText(error)}`, {
-          title: "Oaklet", kind: "error",
+          title: "Oaklet",
+          kind: "error",
         }).catch((error) => console.error(error));
       },
     });
@@ -381,14 +403,18 @@ function App() {
       else releases.push(release);
     }
     void Promise.all([
-      register(appWindow.onCloseRequested((event) => {
-        if (disposed) return;
-        event.preventDefault();
-        void close();
-      })),
-      register(appWindow.listen("app://quit_requested", () => {
-        if (!disposed) void close();
-      })),
+      register(
+        appWindow.onCloseRequested((event) => {
+          if (disposed) return;
+          event.preventDefault();
+          void close();
+        }),
+      ),
+      register(
+        appWindow.listen("app://quit_requested", () => {
+          if (!disposed) void close();
+        }),
+      ),
     ]).catch((error) => {
       console.error(`Could not install close handlers: ${errorText(error)}`);
     });
@@ -400,9 +426,7 @@ function App() {
 
   if (!config) {
     return (
-      <div className="loading">
-        {loadFailed ? "Could not load Oaklet." : "Loading Oaklet..."}
-      </div>
+      <div className="loading">{loadFailed ? "Could not load Oaklet." : "Loading Oaklet..."}</div>
     );
   }
   if (!workspace) {
@@ -450,9 +474,7 @@ function App() {
 
       <div
         inert={switchingBranch !== null}
-        className={`main${
-          view === "chat" && session.items.length === 0 ? " empty-state" : ""
-        }`}
+        className={`main${view === "chat" && session.items.length === 0 ? " empty-state" : ""}`}
       >
         <Chat
           ref={chatRef}
@@ -500,16 +522,22 @@ function App() {
             setTerminalCommand({ workspace: viewWorkspace, text });
           }}
           worktrees={worktrees.infos}
-          checkoutControl={worktreeInfo ? (retry) => (
-            <WorktreeControl
-              key={session.activeTabId}
-              info={worktreeInfo}
-              phase={worktrees.phases[session.activeTabId] ?? ""}
-              retry={(keepRequest) => retry(keepRequest, worktreeInfo.waitingText ?? "")}
-              stop={() => { void invoke("session_stop", { sessionId: session.activeTabId }); }}
-              recover={recoverWorktree}
-            />
-          ) : null}
+          checkoutControl={
+            worktreeInfo
+              ? (retry) => (
+                  <WorktreeControl
+                    key={session.activeTabId}
+                    info={worktreeInfo}
+                    phase={worktrees.phases[session.activeTabId] ?? ""}
+                    retry={(keepRequest) => retry(keepRequest, worktreeInfo.waitingText ?? "")}
+                    stop={() => {
+                      void invoke("session_stop", { sessionId: session.activeTabId });
+                    }}
+                    recover={recoverWorktree}
+                  />
+                )
+              : null
+          }
         />
 
         <Queue
@@ -547,7 +575,9 @@ function App() {
         {view === "project" && (
           <>
             <header className="view-bar tab-bar">
-              <span className="view-bar-icon" aria-hidden="true"><FolderTreeRegular size={14} /></span>
+              <span className="view-bar-icon" aria-hidden="true">
+                <FolderTreeRegular size={14} />
+              </span>
               <nav className="view-tabs" aria-label="Project views">
                 {(Object.keys(projectTabs) as ProjectTab[]).map((tab) => (
                   <button
@@ -575,14 +605,20 @@ function App() {
                 <Refresh3Regular size={14} />
               </button>
             </header>
-            {worktreeInfo?.missing && <p className="sc-note" role="status">This chat’s worktree is missing.</p>}
+            {worktreeInfo?.missing && (
+              <p className="sc-note" role="status">
+                This chat’s worktree is missing.
+              </p>
+            )}
           </>
         )}
 
         {viewWorkspace && (
           <SourceControl
             key={viewWorkspace}
-            activeTab={view === "project" && projectAvailable && projectTab !== "files" ? projectTab : null}
+            activeTab={
+              view === "project" && projectAvailable && projectTab !== "files" ? projectTab : null
+            }
             workspace={viewWorkspace}
             changes={changes}
             changesError={changesError}
@@ -654,7 +690,10 @@ function App() {
         <SessionHistory
           sessions={session.history}
           onArchive={async (id, archived) => {
-            const status = await invoke<string | null>("session_archive", { sessionId: id, archived });
+            const status = await invoke<string | null>("session_archive", {
+              sessionId: id,
+              archived,
+            });
             if (archived && session.tabs.some((tab) => tab.id === id)) void session.closeTab(id);
             session.refreshHistory();
             return status;

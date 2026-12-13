@@ -23,11 +23,7 @@ test("an update prompt targets the selected files and includes diagnostics", () 
   const prompt = buildArchitecturePrompt({
     mode: "update",
     modelRoot: "architecture",
-    modelPaths: [
-      "architecture/model.c4",
-      "architecture/views.c4",
-      "architecture/deployment.c4",
-    ],
+    modelPaths: ["architecture/model.c4", "architecture/views.c4", "architecture/deployment.c4"],
     defaultPath: "architecture/model.c4",
     diagnostics: [
       {
@@ -50,10 +46,7 @@ test("an update prompt targets the selected files and includes diagnostics", () 
 });
 
 test("the prompt lists only a bounded set of model paths", () => {
-  const paths = Array.from(
-    { length: 40 },
-    (_, index) => `architecture/part-${index}.c4`,
-  );
+  const paths = Array.from({ length: 40 }, (_, index) => `architecture/part-${index}.c4`);
   const prompt = buildArchitecturePrompt({
     mode: "update",
     modelRoot: "architecture",

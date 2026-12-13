@@ -13,7 +13,16 @@ import { FileFindPanel } from "./find-panel";
 // Keep the keymap off basicSetup so the panel and its keys share one search extension.
 const BASIC_SETUP = { searchKeymap: false };
 
-export default function FileEditor({ path, value, syntax, readOnly, marks, reveal, onChange, onQuote }: {
+export default function FileEditor({
+  path,
+  value,
+  syntax,
+  readOnly,
+  marks,
+  reveal,
+  onChange,
+  onQuote,
+}: {
   path: string;
   value: string;
   syntax: Extension;
@@ -43,13 +52,22 @@ export default function FileEditor({ path, value, syntax, readOnly, marks, revea
     const top = Math.max(start.top, bounds.top);
     const bottom = Math.min(end.bottom, bounds.bottom);
     if (right < left || bottom <= top) return;
-    const text = ranges.map(({ from, to }) => {
-      const lines = formatLineSpan(state.doc.lineAt(from).number, state.doc.lineAt(to - 1).number);
-      return quoteExcerpt(`File ${path}:${lines}`, state.sliceDoc(from, to));
-    }).join("\n\n");
+    const text = ranges
+      .map(({ from, to }) => {
+        const lines = formatLineSpan(
+          state.doc.lineAt(from).number,
+          state.doc.lineAt(to - 1).number,
+        );
+        return quoteExcerpt(`File ${path}:${lines}`, state.sliceDoc(from, to));
+      })
+      .join("\n\n");
     return { text, rect: { left, right, top, bottom } };
   }, [path]);
-  const selection = useSelectionAction({ active: !!onQuote && !readOnly, containerRef: contentRef, readSelection });
+  const selection = useSelectionAction({
+    active: !!onQuote && !readOnly,
+    containerRef: contentRef,
+    readSelection,
+  });
   const extensions = useMemo(
     () => [
       syntax,
@@ -65,19 +83,22 @@ export default function FileEditor({ path, value, syntax, readOnly, marks, revea
     view.current?.dispatch({ effects: setChangedLines.of(marks) });
   }, [marks]);
 
-  const revealLines = useCallback((editor: EditorView) => {
-    if (!reveal) return;
-    const lastLine = editor.state.doc.lines;
-    const first = Math.min(Math.max(reveal.line, 1), lastLine);
-    const last = Math.min(Math.max(reveal.endLine, first), lastLine);
-    const from = editor.state.doc.line(first).from;
-    const to = editor.state.doc.line(last).to;
-    editor.dispatch({
-      selection: { anchor: from, head: to },
-      effects: EditorView.scrollIntoView(from, { y: "center" }),
-    });
-    editor.focus();
-  }, [reveal]);
+  const revealLines = useCallback(
+    (editor: EditorView) => {
+      if (!reveal) return;
+      const lastLine = editor.state.doc.lines;
+      const first = Math.min(Math.max(reveal.line, 1), lastLine);
+      const last = Math.min(Math.max(reveal.endLine, first), lastLine);
+      const from = editor.state.doc.line(first).from;
+      const to = editor.state.doc.line(last).to;
+      editor.dispatch({
+        selection: { anchor: from, head: to },
+        effects: EditorView.scrollIntoView(from, { y: "center" }),
+      });
+      editor.focus();
+    },
+    [reveal],
+  );
 
   useEffect(() => {
     const editor = view.current;

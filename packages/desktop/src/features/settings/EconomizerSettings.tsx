@@ -177,9 +177,7 @@ export function EconomizerSettings({
   }
 
   const activeFacts =
-    status?.facts.filter(
-      (fact) => fact.status === "active" && !fact.forgotten,
-    ) ?? [];
+    status?.facts.filter((fact) => fact.status === "active" && !fact.forgotten) ?? [];
   const pruned = status?.pruned.filter((tool) => tool.state === "pruned") ?? [];
   const restored = status?.pruned.filter((tool) => tool.state === "restored") ?? [];
 
@@ -190,15 +188,13 @@ export function EconomizerSettings({
           <input
             type="checkbox"
             checked={draft.programmaticToolCalling}
-            onChange={(event) =>
-              onChange({ programmaticToolCalling: event.target.checked })
-            }
+            onChange={(event) => onChange({ programmaticToolCalling: event.target.checked })}
           />
           <span>
             <strong>Programmatic tool calling (experimental)</strong>
             <span className="field-hint">
-              Lets the agent combine file searches and reads in one JavaScript
-              call and return selected results.
+              Lets the agent combine file searches and reads in one JavaScript call and return
+              selected results.
             </span>
           </span>
         </label>
@@ -206,16 +202,14 @@ export function EconomizerSettings({
           <input
             type="checkbox"
             checked={draft.economizer.loopGuard}
-            onChange={(event) =>
-              updateEconomizer({ loopGuard: event.target.checked })
-            }
+            onChange={(event) => updateEconomizer({ loopGuard: event.target.checked })}
           />
           <span>
             <strong>Loop guard</strong>
             <span className="field-hint">
-              Adds one redirect when a run repeats the same failure or cycles
-              through dense errors, and a notice when it is far past this
-              workspace's usual step count. It never stops the run.
+              Adds one redirect when a run repeats the same failure or cycles through dense errors,
+              and a notice when it is far past this workspace's usual step count. It never stops the
+              run.
             </span>
           </span>
         </label>
@@ -223,16 +217,14 @@ export function EconomizerSettings({
           <input
             type="checkbox"
             checked={draft.economizer.microSkills}
-            onChange={(event) =>
-              updateEconomizer({ microSkills: event.target.checked })
-            }
+            onChange={(event) => updateEconomizer({ microSkills: event.target.checked })}
           />
           <span>
             <strong>Command-form facts</strong>
             <span className="field-hint">
-              Learn from earlier sessions when one command form failed for an
-              environment reason and another form worked. Facts are shown
-              below and injected as clearly-marked, possibly stale hints.
+              Learn from earlier sessions when one command form failed for an environment reason and
+              another form worked. Facts are shown below and injected as clearly-marked, possibly
+              stale hints.
             </span>
           </span>
         </label>
@@ -250,9 +242,7 @@ export function EconomizerSettings({
           />
           <span>
             <strong>Off</strong>
-            <span className="field-hint">
-              Never hide tools and never propose candidates.
-            </span>
+            <span className="field-hint">Never hide tools and never propose candidates.</span>
           </span>
         </label>
         <label className="settings-check">
@@ -266,8 +256,8 @@ export function EconomizerSettings({
           <span>
             <strong>Propose only</strong>
             <span className="field-hint">
-              Suggest MCP and optional built-in tools that earlier sessions
-              never used. Nothing is hidden until you press Apply.
+              Suggest MCP and optional built-in tools that earlier sessions never used. Nothing is
+              hidden until you press Apply.
             </span>
           </span>
         </label>
@@ -294,39 +284,28 @@ export function EconomizerSettings({
               <span className="data-stat-label">Prompts</span>
             </div>
             <div className="data-stat">
-              <span className="data-stat-value">
-                {formatPercent(status.stats.toolSchemaShare)}
-              </span>
+              <span className="data-stat-value">{formatPercent(status.stats.toolSchemaShare)}</span>
               <span className="data-stat-label">Tool schemas share</span>
             </div>
             <div className="data-stat">
               <span className="data-stat-value">
-                {formatSteps(
-                  status.stats.successfulP90Steps,
-                  status.stats.sessions,
-                )}
+                {formatSteps(status.stats.successfulP90Steps, status.stats.sessions)}
               </span>
               <span className="data-stat-label">Successful p90 steps</span>
             </div>
             <div className="data-stat">
-              <span className="data-stat-value">
-                {status.stats.repeatedFailureSessions}
-              </span>
-              <span className="data-stat-label">
-                Failure loops without edits
-              </span>
+              <span className="data-stat-value">{status.stats.repeatedFailureSessions}</span>
+              <span className="data-stat-label">Failure loops without edits</span>
             </div>
             <div className="data-stat">
-              <span className="data-stat-value">
-                {formatPercent(status.cacheHitRate)}
-              </span>
+              <span className="data-stat-value">{formatPercent(status.cacheHitRate)}</span>
               <span className="data-stat-label">Last run cache hit</span>
             </div>
           </div>
           <p className="field-hint">
             {status.prefixChanges} prompt prefix change
-            {status.prefixChanges === 1 ? "" : "s"} in the newest chat. Tools and
-            facts stay frozen inside a chat.
+            {status.prefixChanges === 1 ? "" : "s"} in the newest chat. Tools and facts stay frozen
+            inside a chat.
           </p>
 
           {status.candidates.length > 0 && (
@@ -335,8 +314,8 @@ export function EconomizerSettings({
                 <div>
                   <strong>Never used in this repository</strong>
                   <p className="field-hint">
-                    These tools pass the evidence threshold. Applying hides
-                    them in new chats; they stay callable after a Restore.
+                    These tools pass the evidence threshold. Applying hides them in new chats; they
+                    stay callable after a Restore.
                   </p>
                 </div>
                 <button
@@ -358,9 +337,7 @@ export function EconomizerSettings({
           {status.unusedTools.length > 0 ? (
             <div className="agent-block">
               <strong>Not loaded by recent sessions</strong>
-              <p className="field-hint">
-                Shown for context. Built-in core tools are never pruned.
-              </p>
+              <p className="field-hint">Shown for context. Built-in core tools are never pruned.</p>
               <ul className="agent-tool-list">
                 {status.unusedTools.map((tool) => (
                   <li key={tool}>{tool}</li>
@@ -378,15 +355,11 @@ export function EconomizerSettings({
               <div className="agent-block-head">
                 <div>
                   <strong>Pruned tools</strong>
-                  <p className="field-hint">
-                    Hidden from new chats' schemas and guidance.
-                  </p>
+                  <p className="field-hint">Hidden from new chats' schemas and guidance.</p>
                 </div>
                 <button
                   type="button"
-                  onClick={() =>
-                    void restoreTools(pruned.map((tool) => tool.tool))
-                  }
+                  onClick={() => void restoreTools(pruned.map((tool) => tool.tool))}
                   disabled={busy !== ""}
                 >
                   {busy === "restore" ? "Restoring..." : "Restore all"}
@@ -423,16 +396,14 @@ export function EconomizerSettings({
 
           <h3 className="data-heading">Learned facts</h3>
           <p className="field-hint">
-            Learned only when the same environment error repeats across
-            sessions in this Git repository.{" "}
+            Learned only when the same environment error repeats across sessions in this Git
+            repository.{" "}
             {draft.economizer.microSkills
               ? "New chats receive them as clearly marked, possibly stale hints."
               : "Injection is off, so new chats do not receive them."}
           </p>
           {activeFacts.length === 0 ? (
-            <p className="field-hint agent-empty">
-              No learned facts for this repository yet.
-            </p>
+            <p className="field-hint agent-empty">No learned facts for this repository yet.</p>
           ) : (
             <ul className="agent-list">
               {activeFacts.map((fact) => (
@@ -442,8 +413,8 @@ export function EconomizerSettings({
                       {fact.intent}: {fact.failingForm} → {fact.workingForm}
                     </span>
                     <span className="field-hint">
-                      {fact.errorClass} · {fact.status} · {fact.evidence}{" "}
-                      session{fact.evidence === 1 ? "" : "s"}
+                      {fact.errorClass} · {fact.status} · {fact.evidence} session
+                      {fact.evidence === 1 ? "" : "s"}
                     </span>
                   </div>
                   <button
@@ -465,16 +436,12 @@ export function EconomizerSettings({
 
           <h3 className="data-heading">Prompt snapshots</h3>
           <p className="field-hint">
-            Tools and facts are frozen when a chat starts so its prompt cache
-            stays stable. Refresh applies the current settings and facts to
-            open chats; each chat's next run is a cold cache request.
+            Tools and facts are frozen when a chat starts so its prompt cache stays stable. Refresh
+            applies the current settings and facts to open chats; each chat's next run is a cold
+            cache request.
           </p>
           <div className="agent-action-row">
-            <button
-              type="button"
-              onClick={() => void refreshPrefix()}
-              disabled={busy !== ""}
-            >
+            <button type="button" onClick={() => void refreshPrefix()} disabled={busy !== ""}>
               {busy === "refresh" ? "Refreshing..." : "Refresh snapshots"}
             </button>
             {notice?.at === "snapshots" && (

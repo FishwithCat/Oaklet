@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  formatBytes,
-  quotePaths,
-  sentAttachments,
-} from "../src/features/chat/attachments.ts";
+import { formatBytes, quotePaths, sentAttachments } from "../src/features/chat/attachments.ts";
 
 const image = {
   kind: "image",

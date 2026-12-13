@@ -1,8 +1,12 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import {
-  CheckCircleRegular,
-  GitBranch2Regular,
-} from "@mingcute/react/core-regular";
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+} from "react";
+import { CheckCircleRegular, GitBranch2Regular } from "@mingcute/react/core-regular";
 import { PaneResizer } from "../../shared/PaneResizer";
 import { CommitDetails } from "./CommitDetails";
 import { CommitPicker } from "./CommitPicker";
@@ -21,12 +25,29 @@ type SourceControlProps = {
   onQuote?: (quote: string) => void;
 };
 
-export function SourceControl({ activeTab, ...props }: SourceControlProps & { activeTab: ReviewTab | null }) {
+export function SourceControl({
+  activeTab,
+  ...props
+}: SourceControlProps & { activeTab: ReviewTab | null }) {
   const [listWidth, setListWidth] = useState(300);
-  return <>
-    <ReviewPanel {...props} tab="changes" active={activeTab === "changes"} listWidth={listWidth} setListWidth={setListWidth} />
-    <ReviewPanel {...props} tab="commits" active={activeTab === "commits"} listWidth={listWidth} setListWidth={setListWidth} />
-  </>;
+  return (
+    <>
+      <ReviewPanel
+        {...props}
+        tab="changes"
+        active={activeTab === "changes"}
+        listWidth={listWidth}
+        setListWidth={setListWidth}
+      />
+      <ReviewPanel
+        {...props}
+        tab="commits"
+        active={activeTab === "commits"}
+        listWidth={listWidth}
+        setListWidth={setListWidth}
+      />
+    </>
+  );
 }
 
 function ReviewPanel({
@@ -49,9 +70,28 @@ function ReviewPanel({
   setListWidth: (width: number) => void;
 }) {
   const {
-    commits, commit, setSelectedCommit, files, selection, target,
-    patch, diffError, diffRevision, loading, error, loadingFiles, filesError,
-  } = useSourceControl({ active, tab, workspace, changes, changesReady, refreshToken, commitRevision });
+    commits,
+    commit,
+    setSelectedCommit,
+    files,
+    selection,
+    target,
+    patch,
+    diffError,
+    diffRevision,
+    loading,
+    error,
+    loadingFiles,
+    filesError,
+  } = useSourceControl({
+    active,
+    tab,
+    workspace,
+    changes,
+    changesReady,
+    refreshToken,
+    commitRevision,
+  });
   const [query, setQuery] = useState("");
   const [landing, setLanding] = useState<DiffEdge | null>(null);
   const detail = useRef<HTMLDivElement>(null);
@@ -69,7 +109,11 @@ function ReviewPanel({
     if (!active || !selectedPath) return;
     const row = fileList.current?.querySelector<HTMLButtonElement>('[aria-current="true"]');
     if (landing) row?.scrollIntoView({ block: "nearest" });
-    if (focusedRow.current && !focusedRow.current.isConnected && document.activeElement === document.body) {
+    if (
+      focusedRow.current &&
+      !focusedRow.current.isConnected &&
+      document.activeElement === document.body
+    ) {
       row?.focus();
       focusedRow.current = row ?? null;
     }
@@ -102,17 +146,26 @@ function ReviewPanel({
     <section className="sc" hidden={!active} aria-label={tab === "changes" ? "Changes" : "Commits"}>
       {loadError && (
         <p className="sc-note error" role="status">
-          {loadError} <button type="button" onClick={onRefresh}>Try again</button>
+          {loadError}{" "}
+          <button type="button" onClick={onRefresh}>
+            Try again
+          </button>
         </p>
       )}
       <div className="sc-body" style={bodyStyle}>
-        <aside className="sc-list" aria-label={tab === "changes" ? "Uncommitted changes" : "Commit changes"}>
+        <aside
+          className="sc-list"
+          aria-label={tab === "changes" ? "Uncommitted changes" : "Commit changes"}
+        >
           {tab === "commits" && commit && (
             <div className="sc-commit-info">
               <CommitPicker
                 commits={commits}
                 commit={commit}
-                onSelect={(hash) => { setLanding(null); setSelectedCommit(hash); }}
+                onSelect={(hash) => {
+                  setLanding(null);
+                  setSelectedCommit(hash);
+                }}
               />
               <CommitDetails key={commit.hash} commit={commit} />
             </div>
@@ -125,7 +178,11 @@ function ReviewPanel({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
-          {tab === "commits" && filesError && <p className="sc-note error" role="status">{filesError}</p>}
+          {tab === "commits" && filesError && (
+            <p className="sc-note error" role="status">
+              {filesError}
+            </p>
+          )}
           <div className="sc-file-list" aria-label="Changed files" ref={fileList}>
             {visible.map((entry, row) => {
               const info = statusInfo(entry.status);
@@ -141,25 +198,44 @@ function ReviewPanel({
                     selectFile(entry.path);
                   }}
                   onKeyDown={(event) => moveFocus(event, row)}
-                  onFocus={(event) => { focusedRow.current = event.currentTarget; }}
-                  onBlur={(event) => { if (event.relatedTarget) focusedRow.current = null; }}
+                  onFocus={(event) => {
+                    focusedRow.current = event.currentTarget;
+                  }}
+                  onBlur={(event) => {
+                    if (event.relatedTarget) focusedRow.current = null;
+                  }}
                   tabIndex={selected || (index === -1 && row === 0) ? 0 : -1}
                   aria-current={selected ? "true" : undefined}
                   title={entry.oldPath ? `${entry.oldPath} → ${entry.path}` : entry.path}
                 >
                   <span className="change-path">
                     <span className="change-name">{entry.path.slice(separator + 1)}</span>
-                    {separator > 0 && <span className="change-directory">{entry.path.slice(0, separator)}</span>}
+                    {separator > 0 && (
+                      <span className="change-directory">{entry.path.slice(0, separator)}</span>
+                    )}
                     {entry.oldPath && <span className="change-previous">From {entry.oldPath}</span>}
                   </span>
-                  {entry.added != null && entry.removed != null && (entry.added !== 0 || entry.removed !== 0) && (
-                    <span className="diff-stat"><span className="add">+{entry.added}</span><span className="del">−{entry.removed}</span></span>
-                  )}
-                  <span className={`change-status ${entry.status}`} title={info.title} aria-label={info.title}>{info.label}</span>
+                  {entry.added != null &&
+                    entry.removed != null &&
+                    (entry.added !== 0 || entry.removed !== 0) && (
+                      <span className="diff-stat">
+                        <span className="add">+{entry.added}</span>
+                        <span className="del">−{entry.removed}</span>
+                      </span>
+                    )}
+                  <span
+                    className={`change-status ${entry.status}`}
+                    title={info.title}
+                    aria-label={info.title}
+                  >
+                    {info.label}
+                  </span>
                 </button>
               );
             })}
-            {!!files?.length && visible.length === 0 && <p className="sc-note">No matching files.</p>}
+            {!!files?.length && visible.length === 0 && (
+              <p className="sc-note">No matching files.</p>
+            )}
           </div>
         </aside>
 
@@ -179,9 +255,15 @@ function ReviewPanel({
               onNextFile={next ? () => selectFile(next.path, "first") : undefined}
             />
           ) : tab === "changes" && files?.length === 0 ? (
-            <div className="sc-empty"><CheckCircleRegular size={22} /><p>No uncommitted changes.</p></div>
+            <div className="sc-empty">
+              <CheckCircleRegular size={22} />
+              <p>No uncommitted changes.</p>
+            </div>
           ) : tab === "commits" && !loadError && !loading && commits.length === 0 ? (
-            <div className="sc-empty"><GitBranch2Regular size={22} /><p>No commits yet in this repository.</p></div>
+            <div className="sc-empty">
+              <GitBranch2Regular size={22} />
+              <p>No commits yet in this repository.</p>
+            </div>
           ) : tab === "commits" && files?.length === 0 ? (
             <p className="sc-note">No changes in this commit.</p>
           ) : !loadError && !filesError && (!files || loadingFiles) ? (

@@ -1,14 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  buildDiffRows,
-  diffTotals,
-} from "../src/features/chat/tool-diff.ts";
+import { buildDiffRows, diffTotals } from "../src/features/chat/tool-diff.ts";
 
 test("a created file is one path header and additions", () => {
-  const rows = buildDiffRows([
-    { path: "src/a.ts", oldText: null, newText: "one\ntwo\n" },
-  ]);
+  const rows = buildDiffRows([{ path: "src/a.ts", oldText: null, newText: "one\ntwo\n" }]);
 
   assert.deepEqual(rows, [
     { kind: "path", path: "src/a.ts", added: 2, removed: 0 },
@@ -60,17 +55,12 @@ test("separate hunks of one file share a path header and gain a gap", () => {
     added: 2,
     removed: 2,
   });
-  assert.equal(
-    rows.filter((row) => row.kind === "gap").length,
-    1,
-  );
+  assert.equal(rows.filter((row) => row.kind === "gap").length, 1);
   assert.deepEqual(diffTotals(diffs), { added: 2, removed: 2 });
 });
 
 test("a deletion has no added lines and tolerates CRLF", () => {
-  const rows = buildDiffRows([
-    { path: "old.txt", oldText: "one\r\ntwo\r\n", newText: "" },
-  ]);
+  const rows = buildDiffRows([{ path: "old.txt", oldText: "one\r\ntwo\r\n", newText: "" }]);
 
   assert.deepEqual(rows, [
     { kind: "path", path: "old.txt", added: 0, removed: 2 },

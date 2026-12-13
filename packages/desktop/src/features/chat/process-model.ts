@@ -185,10 +185,8 @@ export function formatDuration(ms: number): string {
 
 /** Elapsed time, kept separate from the truncated summary. */
 export function processDuration(item: ProcessItem, now: number): string | undefined {
-  if (
-    item.kind === "tool" &&
-    (item.name !== "run_command" || item.status === "awaiting")
-  ) return undefined;
+  if (item.kind === "tool" && (item.name !== "run_command" || item.status === "awaiting"))
+    return undefined;
   if (item.durationMs !== undefined) return formatDuration(item.durationMs);
   if (isActive(item) && item.startedAt !== undefined) {
     return formatDuration(now - item.startedAt);
@@ -204,9 +202,7 @@ export function isActive(item: ProcessItem): boolean {
   return (
     (item.kind === "reasoning" && item.streaming) ||
     (item.kind === "tool" &&
-      (item.status === "pending" ||
-        item.status === "running" ||
-        item.status === "awaiting"))
+      (item.status === "pending" || item.status === "running" || item.status === "awaiting"))
   );
 }
 
@@ -253,9 +249,7 @@ export function processTitle(items: readonly ProcessItem[], live: boolean): stri
         break;
       }
     }
-    return active?.kind === "tool"
-      ? categoryLabel(toolCategory(active.name), true)
-      : "Thinking";
+    return active?.kind === "tool" ? categoryLabel(toolCategory(active.name), true) : "Thinking";
   }
 
   const counts = new Map<ToolCategory, number>();

@@ -26,11 +26,7 @@ function run(entry, args, input) {
       try {
         resolve({ code, stderr, response: JSON.parse(stdout) });
       } catch {
-        reject(
-          new Error(
-            `Helper returned invalid JSON (exit ${code}): ${stdout}\n${stderr}`,
-          ),
-        );
+        reject(new Error(`Helper returned invalid JSON (exit ${code}): ${stdout}\n${stderr}`));
       }
     });
     child.stdin.end(JSON.stringify(input));
@@ -94,16 +90,9 @@ test(
         ].join("\n"),
       );
 
-      const { code, response } = await run(
-        mcpEntry,
-        [workspace],
-        { tool: "list-projects" },
-      );
+      const { code, response } = await run(mcpEntry, [workspace], { tool: "list-projects" });
       assert.equal(code, 0);
-      assert.equal(
-        response.structuredContent.projects[0].id,
-        "bundle-config",
-      );
+      assert.equal(response.structuredContent.projects[0].id, "bundle-config");
     } finally {
       await rm(workspace, { recursive: true, force: true });
     }

@@ -63,10 +63,7 @@ export function pickModelRoot(
 }
 
 /** Keep the current view when it still exists; otherwise select the first. */
-export function pickViewId(
-  views: ArchitectureView[],
-  current: string | null,
-): string | null {
+export function pickViewId(views: ArchitectureView[], current: string | null): string | null {
   if (current && views.some((view) => view.id === current)) return current;
   return views[0]?.id ?? null;
 }

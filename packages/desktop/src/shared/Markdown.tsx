@@ -1,9 +1,4 @@
-import {
-  createContext,
-  memo,
-  useContext,
-  type ComponentPropsWithoutRef,
-} from "react";
+import { createContext, memo, useContext, type ComponentPropsWithoutRef } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";

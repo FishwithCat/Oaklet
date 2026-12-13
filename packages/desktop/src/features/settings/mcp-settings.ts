@@ -13,9 +13,7 @@ export type McpServerConfig = {
 
 export type McpServers = Record<string, McpServerConfig>;
 
-export type McpConfigParse =
-  | { servers: McpServers }
-  | { error: string };
+export type McpConfigParse = { servers: McpServers } | { error: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -75,11 +73,7 @@ export function serverTransport(server: McpServerConfig): string {
   return "stdio";
 }
 
-export function setServerEnabled(
-  servers: McpServers,
-  name: string,
-  enabled: boolean,
-): McpServers {
+export function setServerEnabled(servers: McpServers, name: string, enabled: boolean): McpServers {
   const server = { ...servers[name] };
   if (enabled) {
     delete server.enabled;

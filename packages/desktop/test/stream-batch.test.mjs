@@ -5,7 +5,10 @@ import { createStreamBatch } from "../src/features/chat/stream-batch.ts";
 test("stream batching merges adjacent deltas, preserves order and flushes at boundaries", () => {
   const frames = new Map();
   let id = 0;
-  globalThis.requestAnimationFrame = (callback) => { frames.set(++id, callback); return id; };
+  globalThis.requestAnimationFrame = (callback) => {
+    frames.set(++id, callback);
+    return id;
+  };
   globalThis.cancelAnimationFrame = (frame) => frames.delete(frame);
   try {
     const updates = [];

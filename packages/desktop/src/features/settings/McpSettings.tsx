@@ -1,8 +1,4 @@
-import {
-  serverEnabled,
-  serverTransport,
-  type McpConfigParse,
-} from "./mcp-settings";
+import { serverEnabled, serverTransport, type McpConfigParse } from "./mcp-settings";
 
 export function McpSettings({
   text,
@@ -18,9 +14,8 @@ export function McpSettings({
   return (
     <>
       <p className="field-hint mcp-intro">
-        Paste a standard <code>mcpServers</code> document. Each server can be
-        enabled or disabled independently; a disabled server keeps its settings
-        but exposes no tools.
+        Paste a standard <code>mcpServers</code> document. Each server can be enabled or disabled
+        independently; a disabled server keeps its settings but exposes no tools.
       </p>
 
       <div className="field">
@@ -33,10 +28,9 @@ export function McpSettings({
           onChange={(event) => onChange(event.target.value)}
         />
         <p className="field-hint">
-          Use <code>type</code> <code>stdio</code> or{" "}
-          <code>streamableHttp</code>. Set <code>"enabled": false</code> to
-          pause a server. Commands run in the workspace; environment and header
-          values are stored on this machine.
+          Use <code>type</code> <code>stdio</code> or <code>streamableHttp</code>. Set{" "}
+          <code>"enabled": false</code> to pause a server. Commands run in the workspace;
+          environment and header values are stored on this machine.
         </p>
       </div>
 
@@ -56,14 +50,10 @@ export function McpSettings({
                   <input
                     type="checkbox"
                     checked={serverEnabled(server)}
-                    onChange={(event) =>
-                      onToggleServer(name, event.target.checked)
-                    }
+                    onChange={(event) => onToggleServer(name, event.target.checked)}
                   />
                   <span className="mcp-toggle-name">{name}</span>
-                  <span className="mcp-toggle-type">
-                    {serverTransport(server)}
-                  </span>
+                  <span className="mcp-toggle-type">{serverTransport(server)}</span>
                 </label>
               ))}
             </div>

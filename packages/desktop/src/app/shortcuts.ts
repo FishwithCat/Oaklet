@@ -34,21 +34,14 @@ export function primaryModifier(
   event: KeyEvent,
   platform: ShortcutPlatform = detectPlatform(),
 ): boolean {
-  return platform === "mac"
-    ? event.metaKey && !event.ctrlKey
-    : event.ctrlKey && !event.metaKey;
+  return platform === "mac" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 }
 
-export function primaryKeyLabel(
-  platform: ShortcutPlatform = detectPlatform(),
-): string {
+export function primaryKeyLabel(platform: ShortcutPlatform = detectPlatform()): string {
   return platform === "mac" ? "⌘" : "Ctrl";
 }
 
-type EnterEvent = Pick<
-  KeyboardEvent,
-  "key" | "shiftKey" | "isComposing" | "keyCode"
->;
+type EnterEvent = Pick<KeyboardEvent, "key" | "shiftKey" | "isComposing" | "keyCode">;
 
 /** Safari keeps the guard alive briefly after compositionend. */
 const COMPOSITION_SETTLE_MS = 10;
@@ -57,9 +50,7 @@ const COMPOSITION_SETTLE_MS = 10;
  * WebKit can report the closing IME keydown with isComposing cleared; keyCode
  * 229 is the legacy signal those engines still emit for composition keys.
  */
-export function isImeEvent(
-  event: Pick<KeyboardEvent, "isComposing" | "keyCode">,
-): boolean {
+export function isImeEvent(event: Pick<KeyboardEvent, "isComposing" | "keyCode">): boolean {
   return event.isComposing || event.keyCode === 229;
 }
 
@@ -67,9 +58,7 @@ export function isImeEvent(
  * Composition lifetime for one input. `end` keeps the guard active for a short
  * window because Safari fires compositionend before the confirming keydown.
  */
-export function createCompositionGuard(
-  now: () => number = () => performance.now(),
-) {
+export function createCompositionGuard(now: () => number = () => performance.now()) {
   let composing = false;
   let settleUntil = 0;
   return {
@@ -107,12 +96,7 @@ export function previewFontShortcut(event: KeyEvent): -1 | 0 | 1 | "reset" {
  * until the confirming keydown has been dispatched.
  */
 export function isSendEnter(event: EnterEvent, composing: boolean): boolean {
-  return (
-    event.key === "Enter" &&
-    !event.shiftKey &&
-    !isImeEvent(event) &&
-    !composing
-  );
+  return event.key === "Enter" && !event.shiftKey && !isImeEvent(event) && !composing;
 }
 
 /** A real selection means Cmd+X is a cut, not a tab close. */
@@ -166,12 +150,7 @@ export function agentShortcut(
     return "stop";
   }
   // Escape can send queued input after interrupting the run.
-  if (
-    key === "escape" &&
-    running &&
-    !isImeEvent(event) &&
-    !event.defaultPrevented
-  ) {
+  if (key === "escape" && running && !isImeEvent(event) && !event.defaultPrevented) {
     return "interrupt";
   }
   return null;

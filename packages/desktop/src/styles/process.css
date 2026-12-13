@@ -200,12 +200,7 @@
 }
 
 .shimmer {
-  background: linear-gradient(
-    90deg,
-    var(--muted) 20%,
-    var(--text) 50%,
-    var(--muted) 80%
-  );
+  background: linear-gradient(90deg, var(--muted) 20%, var(--text) 50%, var(--muted) 80%);
   background-size: 200% 100%;
   -webkit-background-clip: text;
   background-clip: text;

@@ -8,11 +8,7 @@ import type { AppConfig } from "../features/settings/config";
  * Load global settings and open a workspace picker. A workspace opens in its
  * own window; this window never changes projects underneath its chat tabs.
  */
-export function useWorkspaceConfig({
-  onFirstRun,
-}: {
-  onFirstRun: () => void;
-}) {
+export function useWorkspaceConfig({ onFirstRun }: { onFirstRun: () => void }) {
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [browsingWorkspace, setBrowsingWorkspace] = useState(false);

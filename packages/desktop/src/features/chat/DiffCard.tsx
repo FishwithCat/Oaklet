@@ -44,11 +44,25 @@ export function DiffCard({ diffs }: { diffs: readonly FileDiff[] }) {
       </div>
       {pages > 1 && (
         <nav aria-label="Diff pages">
-          <button type="button" className="ghost" disabled={!current}
-            onClick={() => setPage(current - 1)}>Previous</button>
-          <span aria-live="polite">{current + 1} / {pages}</span>
-          <button type="button" className="ghost" disabled={current + 1 === pages}
-            onClick={() => setPage(current + 1)}>Next</button>
+          <button
+            type="button"
+            className="ghost"
+            disabled={!current}
+            onClick={() => setPage(current - 1)}
+          >
+            Previous
+          </button>
+          <span aria-live="polite">
+            {current + 1} / {pages}
+          </span>
+          <button
+            type="button"
+            className="ghost"
+            disabled={current + 1 === pages}
+            onClick={() => setPage(current + 1)}
+          >
+            Next
+          </button>
         </nav>
       )}
     </div>

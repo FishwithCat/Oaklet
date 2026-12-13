@@ -17,8 +17,7 @@ export function ArchitectureDropdown({
   const wrapRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const itemsRef = useRef<Array<HTMLButtonElement | null>>([]);
-  const selected =
-    options.find((option) => option.value === value) ?? options[0];
+  const selected = options.find((option) => option.value === value) ?? options[0];
 
   useEffect(() => {
     if (!open) return;
@@ -101,12 +100,7 @@ export function ArchitectureDropdown({
         <DownSmallRegular size={10} className="arch-select-caret" />
       </button>
       {open && (
-        <div
-          className="arch-menu"
-          role="menu"
-          aria-label={label}
-          onKeyDown={onMenuKeyDown}
-        >
+        <div className="arch-menu" role="menu" aria-label={label} onKeyDown={onMenuKeyDown}>
           {options.map((option, index) => (
             <button
               key={option.value}

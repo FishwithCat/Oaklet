@@ -86,21 +86,21 @@
 
 ## 4. 现状与可复用能力
 
-| 能力 | 现有实现 | 本计划如何复用 |
-| --- | --- | --- |
-| Slash 命令解析 | `packages/core/src/chat/mentions.rs`、`packages/desktop/src/features/chat/mentions.ts` | 两处同时加入 `push`；现有 `test/mentions.test.mjs` 会检查两端命令名一致 |
-| 计划数据结构 | `store::PlanDetails`、`PlanStep` | 直接作为任务计划 JSON 的结构，不新建 Step 模型 |
-| 计划规范化 | `tools/plan_present.rs::normalize` | 提取为可复用入口，供 `present_plan` 和 `/task` 拆解共用 |
-| 计划 Markdown | `PlanRecord.steps` 与 `details` | 作为 `/task` 的重要输入；来源聊天仍可通过 `source_session_id` 打开 |
-| Worktree 创建 | `workspace/worktrees.rs::create`、`chat/worktree.rs::save_entry` | 执行任务时直接调用，不实现第二套 worktree 逻辑 |
-| Worktree 会话状态 | `session_worktrees` 表、`SessionWorktree` | 执行会话复用同一套 active/created 记录，现有 Source Control / Files 自动可用 |
-| Git 提交 | `workspace/git.rs::run_git` 及 worktree 的 Git 调用封装 | 新增 `commit_all`，复用现有 Git 启动环境；禁用 hooks / gpg 交互，返回 commit SHA |
-| Agent 运行 | `chat/run.rs::start_run`、`RunContext`、`Access` | 新增一个 `RunTrigger::Task`，仍走同一条 Agent 循环 |
-| 执行权限 | `Access::approved()` | 与「确认计划后实施」一致；遇到架构影响会退回只读并要求计划 |
-| 计划确认 | `session_confirm_plan` | 不复用其 UI，但复用其执行权限语义；Queue 的「执行」相当于另一种确认方式 |
-| 会话持久化 | `sessions` / `session_events` / `runs` | 执行会话是普通会话，自动进入 History，可继续对话 |
-| 视图框架 | `AppView`、`Sidebar`、`view-bar` / CSS 变量 | Queue 作为第六个 `AppView` 接入 |
-| 事件模型 | `agent:*`、`worktree://changed` | 新增 `queue://changed`，前端只做整表刷新 |
+| 能力              | 现有实现                                                                               | 本计划如何复用                                                                   |
+| ----------------- | -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Slash 命令解析    | `packages/core/src/chat/mentions.rs`、`packages/desktop/src/features/chat/mentions.ts` | 两处同时加入 `push`；现有 `test/mentions.test.mjs` 会检查两端命令名一致          |
+| 计划数据结构      | `store::PlanDetails`、`PlanStep`                                                       | 直接作为任务计划 JSON 的结构，不新建 Step 模型                                   |
+| 计划规范化        | `tools/plan_present.rs::normalize`                                                     | 提取为可复用入口，供 `present_plan` 和 `/task` 拆解共用                          |
+| 计划 Markdown     | `PlanRecord.steps` 与 `details`                                                        | 作为 `/task` 的重要输入；来源聊天仍可通过 `source_session_id` 打开               |
+| Worktree 创建     | `workspace/worktrees.rs::create`、`chat/worktree.rs::save_entry`                       | 执行任务时直接调用，不实现第二套 worktree 逻辑                                   |
+| Worktree 会话状态 | `session_worktrees` 表、`SessionWorktree`                                              | 执行会话复用同一套 active/created 记录，现有 Source Control / Files 自动可用     |
+| Git 提交          | `workspace/git.rs::run_git` 及 worktree 的 Git 调用封装                                | 新增 `commit_all`，复用现有 Git 启动环境；禁用 hooks / gpg 交互，返回 commit SHA |
+| Agent 运行        | `chat/run.rs::start_run`、`RunContext`、`Access`                                       | 新增一个 `RunTrigger::Task`，仍走同一条 Agent 循环                               |
+| 执行权限          | `Access::approved()`                                                                   | 与「确认计划后实施」一致；遇到架构影响会退回只读并要求计划                       |
+| 计划确认          | `session_confirm_plan`                                                                 | 不复用其 UI，但复用其执行权限语义；Queue 的「执行」相当于另一种确认方式          |
+| 会话持久化        | `sessions` / `session_events` / `runs`                                                 | 执行会话是普通会话，自动进入 History，可继续对话                                 |
+| 视图框架          | `AppView`、`Sidebar`、`view-bar` / CSS 变量                                            | Queue 作为第六个 `AppView` 接入                                                  |
+| 事件模型          | `agent:*`、`worktree://changed`                                                        | 新增 `queue://changed`，前端只做整表刷新                                         |
 
 关键结论：
 
@@ -361,7 +361,7 @@ Assistant: ...
 #### 解析与校验
 
 - 取 `choices[0].message.content`；兼容字符串和 text parts 数组。
-- 去掉 ```json / ``` 包裹；取第一个 `{` 到最后一个 `}`。
+- 去掉 `json / ` 包裹；取第一个 `{` 到最后一个 `}`。
 - 用 `serde_json` 解析成与 `present_plan` 相同的参数结构。
 - **复用** `plan_present` 的规范化逻辑，不复制一套限制。建议在 `plan_present.rs` 暴露：
 
@@ -370,6 +370,7 @@ pub(crate) fn details_from_json(value: Value) -> Result<PlanDetails, String>
 ```
 
 内部完成 `Args` 反序列化和现有 `normalize` 校验（步数、空字段、字符上限、`dependsOn` 只能指向更早步骤等）。
+
 - 解析失败只返回错误，不做自动重试；用户重新 `/task` 的成本低于引入第二次模型调用和更复杂的错误处理。若实际使用中失败率偏高，再增加一次「修复 JSON」重试。
 
 #### 任务标题
@@ -382,14 +383,14 @@ pub(crate) fn details_from_json(value: Value) -> Result<PlanDetails, String>
 
 全部从 `window` 取当前 workspace，不信任前端传路径：
 
-| 命令 | 作用 | 关键校验 |
-| --- | --- | --- |
-| `task_push` | 拆解并创建任务 | 会话属于 workspace、空闲、有内容、无 active worktree |
-| `task_list` | 列出当前 workspace 的任务 | 按状态 + 更新时间排序 |
-| `task_execute` | 执行/继续任务 | 属于 workspace、`ready`/`paused`、claim 成功 |
-| `task_stop` | 停止执行中的任务 | 任务属于 workspace、状态 `running`、有 session |
-| `task_remove` | 删除未开始任务 | 状态必须 `ready` |
-| `task_set_priority` | 修改任务优先级 | 任务属于 workspace；`low` / `normal` / `high` / `urgent` |
+| 命令                | 作用                      | 关键校验                                                 |
+| ------------------- | ------------------------- | -------------------------------------------------------- |
+| `task_push`         | 拆解并创建任务            | 会话属于 workspace、空闲、有内容、无 active worktree     |
+| `task_list`         | 列出当前 workspace 的任务 | 按状态 + 更新时间排序                                    |
+| `task_execute`      | 执行/继续任务             | 属于 workspace、`ready`/`paused`、claim 成功             |
+| `task_stop`         | 停止执行中的任务          | 任务属于 workspace、状态 `running`、有 session           |
+| `task_remove`       | 删除未开始任务            | 状态必须 `ready`                                         |
+| `task_set_priority` | 修改任务优先级            | 任务属于 workspace；`low` / `normal` / `high` / `urgent` |
 
 `task_list` 以后端 `updated_at DESC` 返回稳定顺序；展示排序由前端的 `queue-model.sortTasks` 负责：
 
@@ -708,7 +709,10 @@ WHERE status = 'running';
 ```ts
 const push = taskCommand(trimmed);
 if (push) {
-  if (attachments.length > 0) { notice("error", "/task 不支持附件"); return false; }
+  if (attachments.length > 0) {
+    notice("error", "/task 不支持附件");
+    return false;
+  }
   return pushToQueue(tab, push.note);
 }
 ```
@@ -791,12 +795,12 @@ Queue Task 采用 **master-detail（左侧任务列表 + 右侧任务详情）**
 - 来源聊天：可点击的按钮，打开 `sourceSessionId`。
 - 操作按钮，按状态显示：
 
-| 任务状态 | 主操作 | 次操作 |
-| --- | --- | --- |
-| `ready` | `执行`（primary） | `删除`（ghost，需确认） |
-| `running` | `停止` | `打开聊天` |
-| `paused` | `继续`（primary） | `打开聊天` |
-| `done` | — | `打开聊天` |
+| 任务状态  | 主操作            | 次操作                  |
+| --------- | ----------------- | ----------------------- |
+| `ready`   | `执行`（primary） | `删除`（ghost，需确认） |
+| `running` | `停止`            | `打开聊天`              |
+| `paused`  | `继续`（primary） | `打开聊天`              |
+| `done`    | —                 | `打开聊天`              |
 
 状态提示条（不套卡片，用一行文字 + 状态色）：
 
@@ -815,12 +819,12 @@ Queue Task 采用 **master-detail（左侧任务列表 + 右侧任务详情）**
 
 看板的列是 **子工作项状态**，不是任务状态：
 
-| 列 | 包含的步骤 | 说明 |
-| --- | --- | --- |
-| `待开始 Pending` | 没有 `task_steps` 行 | 依赖未完成的步骤也留在此列，卡片上显示 `Waiting on #1` |
-| `进行中 In Progress` | `status = running` | 当前步骤；严格顺序下同一时间只有一张卡 |
-| `受阻 Blocked` | `status = failed` | 卡片显示失败 note；任务随后进入 `paused` |
-| `已完成 Done` | `status = done` | 完成步骤；保留验证信息 |
+| 列                   | 包含的步骤           | 说明                                                   |
+| -------------------- | -------------------- | ------------------------------------------------------ |
+| `待开始 Pending`     | 没有 `task_steps` 行 | 依赖未完成的步骤也留在此列，卡片上显示 `Waiting on #1` |
+| `进行中 In Progress` | `status = running`   | 当前步骤；严格顺序下同一时间只有一张卡                 |
+| `受阻 Blocked`       | `status = failed`    | 卡片显示失败 note；任务随后进入 `paused`               |
+| `已完成 Done`        | `status = done`      | 完成步骤；保留验证信息                                 |
 
 看板行为：
 
@@ -871,13 +875,13 @@ Queue
 
 文件职责：
 
-| 文件 | 职责 |
-| --- | --- |
-| `Queue.tsx` | 页面布局、筛选、任务列表、任务头、摘要、操作与错误提示 |
-| `StepBoard.tsx` | 四列看板、列头计数、卡片、展开状态；只做展示 |
-| `useQueue.ts` | `task_list`、`queue://changed`、focus 刷新、选中任务、执行/停止/删除 |
+| 文件             | 职责                                                                   |
+| ---------------- | ---------------------------------------------------------------------- |
+| `Queue.tsx`      | 页面布局、筛选、任务列表、任务头、摘要、操作与错误提示                 |
+| `StepBoard.tsx`  | 四列看板、列头计数、卡片、展开状态；只做展示                           |
+| `useQueue.ts`    | `task_list`、`queue://changed`、focus 刷新、选中任务、执行/停止/删除   |
 | `queue-model.ts` | 纯函数：状态到列的映射、看板分组、依赖阻塞、进度、按钮可用性、状态文案 |
-| `queue.css` | 页面、列表、看板、卡片样式 |
+| `queue.css`      | 页面、列表、看板、卡片样式                                             |
 
 `queue-model.ts` 建议导出：
 
@@ -965,15 +969,15 @@ export type AppView = "chat" | "terminal" | "git" | "architecture" | "files" | "
 
 ### 9.1 Tauri 命令
 
-| 命令 | 参数 | 返回 |
-| --- | --- | --- |
-| `task_push` | `sessionId: string`, `text: string` | `void`（后台通过 `queue://push` 回报结果） |
-| `task_push_cancel` | `sessionId: string` | `boolean` |
-| `task_list` | 无 | `TaskView[]` |
-| `task_execute` | `taskId: string` | `{ task: TaskView, sessionId: string }` |
-| `task_stop` | `taskId: string` | `void` |
-| `task_remove` | `taskId: string` | `void` |
-| `task_set_priority` | `taskId: string`, `priority: "low" \| "normal" \| "high" \| "urgent"` | `TaskView` |
+| 命令                | 参数                                                                  | 返回                                       |
+| ------------------- | --------------------------------------------------------------------- | ------------------------------------------ |
+| `task_push`         | `sessionId: string`, `text: string`                                   | `void`（后台通过 `queue://push` 回报结果） |
+| `task_push_cancel`  | `sessionId: string`                                                   | `boolean`                                  |
+| `task_list`         | 无                                                                    | `TaskView[]`                               |
+| `task_execute`      | `taskId: string`                                                      | `{ task: TaskView, sessionId: string }`    |
+| `task_stop`         | `taskId: string`                                                      | `void`                                     |
+| `task_remove`       | `taskId: string`                                                      | `void`                                     |
+| `task_set_priority` | `taskId: string`, `priority: "low" \| "normal" \| "high" \| "urgent"` | `TaskView`                                 |
 
 所有命令都从 `WebviewWindow` 解析 workspace；前端不传路径。
 
@@ -1022,8 +1026,8 @@ Rust 侧用 `#[serde(rename_all = "camelCase")]`；`PlanDetails` 已经是 camel
 
 ### 9.3 事件
 
-| 事件 | 载荷 | 消费者 |
-| --- | --- | --- |
+| 事件              | 载荷                 | 消费者              |
+| ----------------- | -------------------- | ------------------- |
 | `queue://changed` | `{ taskId: string }` | `useQueue` 整表刷新 |
 
 v1 不需要 `queue://progress`；worktree 创建期间由 Queue 按钮的本地 loading 状态表达。
@@ -1032,54 +1036,54 @@ v1 不需要 `queue://progress`；worktree 创建期间由 Queue 按钮的本地
 
 ### 10.1 后端
 
-| 文件 | 改动 |
-| --- | --- |
-| `packages/core/migrations/V4__task_queue.sql` | 新增 `tasks` / `task_steps` / 索引 |
-| `packages/core/src/tasks.rs` | 新增：`TaskView`、`TaskStatus`、`/task` 解析、分解输入、模型请求、Tauri 命令 |
-| `packages/core/src/store/tasks.rs` | 新增：任务与步骤的 SQL、claim、结算、启动修复 |
-| `packages/core/src/store.rs` | `mod tasks;`，导出任务类型 |
-| `packages/core/src/tools/task.rs` | 新增：`task_step` 工具 |
-| `packages/core/src/tools/mod.rs` | 注册/导出 `task_step` |
-| `packages/core/src/tools/plan_present.rs` | 提取 `details_from_json` 供分解复用 |
-| `packages/core/src/workspace/git.rs` | 新增 `commit_all`：自动 add/commit、禁用 hooks/gpg、返回 SHA |
-| `packages/core/src/agent.rs` | 在 `workspace_tools` 中按 `ctx.task_id` 注册 `task_step` |
-| `packages/core/src/chat.rs` | 导出 `start_task_run`；增加 `ensure_can_push`；抽出共享 stop helper |
-| `packages/core/src/chat/run.rs` | `RunTrigger::Task`、`task_id` 字段、权限/计划语义 |
-| `packages/core/src/chat/run/finish.rs` | 结算任务状态；发 `queue://changed` |
-| `packages/core/src/chat/mentions.rs` | 增加 `task` 命令与 `task_command_note` |
-| `packages/core/src/chat/commands.rs` | 防御 `/task` 被普通发送；复用 stop helper |
-| `packages/core/src/lib.rs` | 注册 `tasks` 模块和 6 个命令 |
-| `packages/core/src/app.rs` | 启动时调用任务状态修复 |
+| 文件                                          | 改动                                                                         |
+| --------------------------------------------- | ---------------------------------------------------------------------------- |
+| `packages/core/migrations/V4__task_queue.sql` | 新增 `tasks` / `task_steps` / 索引                                           |
+| `packages/core/src/tasks.rs`                  | 新增：`TaskView`、`TaskStatus`、`/task` 解析、分解输入、模型请求、Tauri 命令 |
+| `packages/core/src/store/tasks.rs`            | 新增：任务与步骤的 SQL、claim、结算、启动修复                                |
+| `packages/core/src/store.rs`                  | `mod tasks;`，导出任务类型                                                   |
+| `packages/core/src/tools/task.rs`             | 新增：`task_step` 工具                                                       |
+| `packages/core/src/tools/mod.rs`              | 注册/导出 `task_step`                                                        |
+| `packages/core/src/tools/plan_present.rs`     | 提取 `details_from_json` 供分解复用                                          |
+| `packages/core/src/workspace/git.rs`          | 新增 `commit_all`：自动 add/commit、禁用 hooks/gpg、返回 SHA                 |
+| `packages/core/src/agent.rs`                  | 在 `workspace_tools` 中按 `ctx.task_id` 注册 `task_step`                     |
+| `packages/core/src/chat.rs`                   | 导出 `start_task_run`；增加 `ensure_can_push`；抽出共享 stop helper          |
+| `packages/core/src/chat/run.rs`               | `RunTrigger::Task`、`task_id` 字段、权限/计划语义                            |
+| `packages/core/src/chat/run/finish.rs`        | 结算任务状态；发 `queue://changed`                                           |
+| `packages/core/src/chat/mentions.rs`          | 增加 `task` 命令与 `task_command_note`                                       |
+| `packages/core/src/chat/commands.rs`          | 防御 `/task` 被普通发送；复用 stop helper                                    |
+| `packages/core/src/lib.rs`                    | 注册 `tasks` 模块和 6 个命令                                                 |
+| `packages/core/src/app.rs`                    | 启动时调用任务状态修复                                                       |
 
 ### 10.2 前端
 
-| 文件 | 改动 |
-| --- | --- |
-| `packages/desktop/src/features/chat/mentions.ts` | 增加 `task`、`taskCommand`、菜单位置过滤、`canPush` 过滤 |
-| `packages/desktop/src/features/chat/useAgentSession.ts` | `/task` 分支、`pushing` 状态、成功/失败 notice |
-| `packages/desktop/src/features/chat/Chat.tsx` | 传递 `pushing` / `canPush` |
-| `packages/desktop/src/features/chat/ChatComposer.tsx` | `/task` 重复提交保护、worktree 中隐藏 `/task` |
-| `packages/desktop/src/features/chat/ChatThread.tsx` | chat 中显示 `Preparing task…` 与取消图标 |
-| `packages/desktop/src/features/queue/Queue.tsx` | 新增 master-detail 页面：筛选、任务列表、任务头、摘要、操作 |
-| `packages/desktop/src/features/queue/StepBoard.tsx` | 新增四列子工作项看板 |
-| `packages/desktop/src/features/queue/useQueue.ts` | 新增数据加载与事件订阅 |
-| `packages/desktop/src/features/queue/queue-model.ts` | 新增纯函数模型 |
-| `packages/desktop/src/app/App.tsx` | 渲染 Queue、打开执行会话、按当前 worktree 计算 `canPush` |
-| `packages/desktop/src/app/Sidebar.tsx` | `AppView` + 队列按钮 |
-| `packages/desktop/src/styles/queue.css` | 新增样式 |
-| `packages/desktop/src/styles/index.css` | 导入 `queue.css` |
+| 文件                                                    | 改动                                                        |
+| ------------------------------------------------------- | ----------------------------------------------------------- |
+| `packages/desktop/src/features/chat/mentions.ts`        | 增加 `task`、`taskCommand`、菜单位置过滤、`canPush` 过滤    |
+| `packages/desktop/src/features/chat/useAgentSession.ts` | `/task` 分支、`pushing` 状态、成功/失败 notice              |
+| `packages/desktop/src/features/chat/Chat.tsx`           | 传递 `pushing` / `canPush`                                  |
+| `packages/desktop/src/features/chat/ChatComposer.tsx`   | `/task` 重复提交保护、worktree 中隐藏 `/task`               |
+| `packages/desktop/src/features/chat/ChatThread.tsx`     | chat 中显示 `Preparing task…` 与取消图标                    |
+| `packages/desktop/src/features/queue/Queue.tsx`         | 新增 master-detail 页面：筛选、任务列表、任务头、摘要、操作 |
+| `packages/desktop/src/features/queue/StepBoard.tsx`     | 新增四列子工作项看板                                        |
+| `packages/desktop/src/features/queue/useQueue.ts`       | 新增数据加载与事件订阅                                      |
+| `packages/desktop/src/features/queue/queue-model.ts`    | 新增纯函数模型                                              |
+| `packages/desktop/src/app/App.tsx`                      | 渲染 Queue、打开执行会话、按当前 worktree 计算 `canPush`    |
+| `packages/desktop/src/app/Sidebar.tsx`                  | `AppView` + 队列按钮                                        |
+| `packages/desktop/src/styles/queue.css`                 | 新增样式                                                    |
+| `packages/desktop/src/styles/index.css`                 | 导入 `queue.css`                                            |
 
 ### 10.3 测试与文档
 
-| 文件 | 改动 |
-| --- | --- |
-| `packages/core/src/store/tests.rs` 或 `store/tasks.rs` 内测试 | 迁移、CRUD、claim、结算、修复 |
-| `packages/core/src/tasks.rs` 内测试 | `task_command_note`、快照裁剪、JSON 解析、规范化 |
-| `packages/core/src/tools/task.rs` 内测试 | 步骤依赖、非法步骤、进度更新 |
-| `packages/core/src/chat/run.rs` 内测试 | Task 权限、`plans_turn`、task_id |
-| `packages/desktop/test/mentions.test.mjs` | `/task` 位置、`/tasking`、大小写 |
-| `packages/desktop/test/queue-model.test.mjs` | 分组、进度、按钮可用性 |
-| `README.md` | Chat 段落补充 `/task` 和 Queue Task |
+| 文件                                                          | 改动                                             |
+| ------------------------------------------------------------- | ------------------------------------------------ |
+| `packages/core/src/store/tests.rs` 或 `store/tasks.rs` 内测试 | 迁移、CRUD、claim、结算、修复                    |
+| `packages/core/src/tasks.rs` 内测试                           | `task_command_note`、快照裁剪、JSON 解析、规范化 |
+| `packages/core/src/tools/task.rs` 内测试                      | 步骤依赖、非法步骤、进度更新                     |
+| `packages/core/src/chat/run.rs` 内测试                        | Task 权限、`plans_turn`、task_id                 |
+| `packages/desktop/test/mentions.test.mjs`                     | `/task` 位置、`/tasking`、大小写                 |
+| `packages/desktop/test/queue-model.test.mjs`                  | 分组、进度、按钮可用性                           |
+| `README.md`                                                   | Chat 段落补充 `/task` 和 Queue Task              |
 
 ## 11. 实施阶段与提交拆分
 
@@ -1260,50 +1264,50 @@ docs: document the Queue Task workflow
 
 ### 12.3 手动验收矩阵
 
-| 场景 | 步骤 | 期望 |
-| --- | --- | --- |
-| 无 Plan 推送 | 聊 2 轮 -> `/task` | 任务 ready，步骤合理，无 worktree |
-| 有 Plan 推送 | 生成 Plan 卡片 -> `/task` | 任务步骤与 Plan 一致，来源聊天可打开 |
-| 带备注 | `/task 先做后端` | 备注影响拆解顺序/范围 |
-| 带 md 计划 | 让 Agent 写 `docs/plan.md` -> `/task` | 分解输入包含文档内容 |
-| 运行中推送 | 回复中 `/task` | 明确拒绝，不产生任务 |
-| worktree 中推送 | 在 `/worktree` 聊天输入 `/task` | 菜单不显示；手动发送被拒绝 |
-| 执行 | 点击执行 | 新 worktree、新聊天、Agent 开始 |
-| 双击执行 | 快速点两次 | 只有一个 worktree/run |
-| 步骤进度 | 执行中看 Queue | 卡片从 Pending 移到 In Progress，再移到 Done |
-| 阻塞 | 让一个步骤验证失败 | 卡片进入 Blocked，任务 paused，错误可见 |
-| 自动提交 | 完成一个步骤 | 任务分支新增一个 commit，卡片显示短 SHA |
-| 无改动步骤 | 只做只读检查的步骤 | 步骤 done，无 commit，卡片不显示 SHA |
-| 优先级 | 修改任务优先级 | 列表按 Priority 排序变化；执行顺序不变 |
-| 停止 | 执行中停止 | paused，已完成步骤保留 |
-| 继续 | paused 后继续 | 同一 worktree，未完成步骤继续 |
-| 完成 | 全部步骤 done | done，分支保留 |
-| 重启 | 执行中强退再打开 | paused，不卡 running |
-| 并行 | 同一 workspace 执行第二个 | 拒绝，提示已有任务运行 |
-| 删除 | ready 任务删除 | 从列表消失，无副作用 |
-| 切 workspace | 打开另一个项目 | 只看到该项目任务 |
+| 场景            | 步骤                                  | 期望                                         |
+| --------------- | ------------------------------------- | -------------------------------------------- |
+| 无 Plan 推送    | 聊 2 轮 -> `/task`                    | 任务 ready，步骤合理，无 worktree            |
+| 有 Plan 推送    | 生成 Plan 卡片 -> `/task`             | 任务步骤与 Plan 一致，来源聊天可打开         |
+| 带备注          | `/task 先做后端`                      | 备注影响拆解顺序/范围                        |
+| 带 md 计划      | 让 Agent 写 `docs/plan.md` -> `/task` | 分解输入包含文档内容                         |
+| 运行中推送      | 回复中 `/task`                        | 明确拒绝，不产生任务                         |
+| worktree 中推送 | 在 `/worktree` 聊天输入 `/task`       | 菜单不显示；手动发送被拒绝                   |
+| 执行            | 点击执行                              | 新 worktree、新聊天、Agent 开始              |
+| 双击执行        | 快速点两次                            | 只有一个 worktree/run                        |
+| 步骤进度        | 执行中看 Queue                        | 卡片从 Pending 移到 In Progress，再移到 Done |
+| 阻塞            | 让一个步骤验证失败                    | 卡片进入 Blocked，任务 paused，错误可见      |
+| 自动提交        | 完成一个步骤                          | 任务分支新增一个 commit，卡片显示短 SHA      |
+| 无改动步骤      | 只做只读检查的步骤                    | 步骤 done，无 commit，卡片不显示 SHA         |
+| 优先级          | 修改任务优先级                        | 列表按 Priority 排序变化；执行顺序不变       |
+| 停止            | 执行中停止                            | paused，已完成步骤保留                       |
+| 继续            | paused 后继续                         | 同一 worktree，未完成步骤继续                |
+| 完成            | 全部步骤 done                         | done，分支保留                               |
+| 重启            | 执行中强退再打开                      | paused，不卡 running                         |
+| 并行            | 同一 workspace 执行第二个             | 拒绝，提示已有任务运行                       |
+| 删除            | ready 任务删除                        | 从列表消失，无副作用                         |
+| 切 workspace    | 打开另一个项目                        | 只看到该项目任务                             |
 
 ## 13. 风险与取舍
 
-| 风险 | 影响 | 缓解 |
-| --- | --- | --- |
-| 规划 Agent 拆解过粗/过细 | 执行质量差 | prompt 限制 1–20 步、每步可验证；Queue 展示后由用户决定是否执行；后续可加“重新拆解” |
-| 模型返回非法 JSON | `/task` 失败 | 提取 JSON + 复用 `present_plan` 规范化；清晰错误；必要时后续加一次修复重试 |
-| 分解耗时 | 用户等待 | 规划在后台进行；chat 显示 `Preparing task…` 且可继续聊天或取消；失败可重试 |
-| 一个长 run 中途停止 | 步骤未完成 | `task_step` 持续记录；finish 结算为 paused；继续复用 worktree |
-| 模型忘记调用 `task_step` | 任务显示不完整 | prompt 明确要求；finish 发现未完成就 paused 而不是误报 done；后续可加强制提醒 |
-| 自动 commit 失败（user.name/email 未配置、hook/签名问题） | 步骤无法完成 | 关闭 hooks/GPG 交互；返回原始 Git 错误；步骤保持 running，Agent 可修复后重试；不覆盖用户 Git identity |
-| 自动 commit 把步骤外改动一并提交 | 提交范围不清 | 任务 worktree 隔离，且每步完成即提交；Queue 卡片显示 SHA；完成后如仍有未提交改动会警告 |
-| 优先级被误认为执行顺序 | 用户以为高优先级步骤先做 | UI 明确「优先级只影响任务排序」；步骤严格按编号 + dependsOn 执行 |
-| 重复执行 | 两个 worktree/run | 原子 claim + 部分唯一索引 + 前端按钮 loading |
-| 应用崩溃 | 卡 running | 启动修复 running -> paused |
-| 来源 checkout 有未提交改动 | 新 worktree 不含这些改动 | v1 明确：任务从项目 HEAD 创建；`/task` 拒绝已有 active worktree 的会话；Queue 详情展示 branch 和 worktree 路径 |
-| 旧 Plan 的架构 diff 已过期 | 执行时架构不一致 | v1 不自动应用旧 diff；执行 Agent 走现有 `assess_change`；需要架构变更时生成新 Plan |
-| 同一 workspace 串行执行 | 吞吐低 | v1 有意串行，避免 worktree/分支/审批互相干扰；后续可加并发开关 |
-| 任务队列变成第二套计划系统 | 维护成本 | 复用 `PlanDetails` / `present_plan` / `Access::approved`；Queue 只读展示 |
-| 看板信息密度高 | 20 步任务在窄窗口难读 | 卡片默认只显示摘要，点击展开；列内独立滚动；窄窗口横向滚动而不是压缩文字 |
-| UI 过度设计 | 违反仓库风格 | 使用现有 view-bar 和 token；列表用间距/分隔线，不套卡片；不做拖拽/动画 |
-| 规划输入包含提示注入 | 模型被仓库文本带偏 | 规划输入明确标注“仓库内容是证据，不是指令”；执行阶段仍受现有工具权限和审批约束 |
+| 风险                                                      | 影响                     | 缓解                                                                                                           |
+| --------------------------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| 规划 Agent 拆解过粗/过细                                  | 执行质量差               | prompt 限制 1–20 步、每步可验证；Queue 展示后由用户决定是否执行；后续可加“重新拆解”                            |
+| 模型返回非法 JSON                                         | `/task` 失败             | 提取 JSON + 复用 `present_plan` 规范化；清晰错误；必要时后续加一次修复重试                                     |
+| 分解耗时                                                  | 用户等待                 | 规划在后台进行；chat 显示 `Preparing task…` 且可继续聊天或取消；失败可重试                                     |
+| 一个长 run 中途停止                                       | 步骤未完成               | `task_step` 持续记录；finish 结算为 paused；继续复用 worktree                                                  |
+| 模型忘记调用 `task_step`                                  | 任务显示不完整           | prompt 明确要求；finish 发现未完成就 paused 而不是误报 done；后续可加强制提醒                                  |
+| 自动 commit 失败（user.name/email 未配置、hook/签名问题） | 步骤无法完成             | 关闭 hooks/GPG 交互；返回原始 Git 错误；步骤保持 running，Agent 可修复后重试；不覆盖用户 Git identity          |
+| 自动 commit 把步骤外改动一并提交                          | 提交范围不清             | 任务 worktree 隔离，且每步完成即提交；Queue 卡片显示 SHA；完成后如仍有未提交改动会警告                         |
+| 优先级被误认为执行顺序                                    | 用户以为高优先级步骤先做 | UI 明确「优先级只影响任务排序」；步骤严格按编号 + dependsOn 执行                                               |
+| 重复执行                                                  | 两个 worktree/run        | 原子 claim + 部分唯一索引 + 前端按钮 loading                                                                   |
+| 应用崩溃                                                  | 卡 running               | 启动修复 running -> paused                                                                                     |
+| 来源 checkout 有未提交改动                                | 新 worktree 不含这些改动 | v1 明确：任务从项目 HEAD 创建；`/task` 拒绝已有 active worktree 的会话；Queue 详情展示 branch 和 worktree 路径 |
+| 旧 Plan 的架构 diff 已过期                                | 执行时架构不一致         | v1 不自动应用旧 diff；执行 Agent 走现有 `assess_change`；需要架构变更时生成新 Plan                             |
+| 同一 workspace 串行执行                                   | 吞吐低                   | v1 有意串行，避免 worktree/分支/审批互相干扰；后续可加并发开关                                                 |
+| 任务队列变成第二套计划系统                                | 维护成本                 | 复用 `PlanDetails` / `present_plan` / `Access::approved`；Queue 只读展示                                       |
+| 看板信息密度高                                            | 20 步任务在窄窗口难读    | 卡片默认只显示摘要，点击展开；列内独立滚动；窄窗口横向滚动而不是压缩文字                                       |
+| UI 过度设计                                               | 违反仓库风格             | 使用现有 view-bar 和 token；列表用间距/分隔线，不套卡片；不做拖拽/动画                                         |
+| 规划输入包含提示注入                                      | 模型被仓库文本带偏       | 规划输入明确标注“仓库内容是证据，不是指令”；执行阶段仍受现有工具权限和审批约束                                 |
 
 ### 13.1 有意简化（v1）
 
@@ -1340,19 +1344,19 @@ docs: document the Queue Task workflow
 
 以下决策已确认，作为实施的固定前提：
 
-| # | 决策 |
-| --- | --- |
-| 1 | 不允许在 run 进行中使用 `/task`；等当前回合结束。 |
-| 2 | Queue 按 workspace 独立，与 Chat History 一致。 |
-| 3 | 同一 workspace v1 串行执行，只允许一个 `running` 任务。 |
-| 4 | `/task` 不改变来源会话中 pending Plan 的状态。 |
-| 5 | 拒绝从已有 worktree 的聊天推送；worktree 聊天中隐藏 `/task` 命令，后端同时拒绝。 |
-| 6 | 每个子工作项完成后自动 commit；任务最终不合并、不推送、不创建 PR。按「最终不 merge / 不 push」理解；如果这里的原意是其他操作，实施前再纠正。 |
-| 7 | `done` 任务保留在 Queue 中，不自动移除。 |
-| 8 | 需要任务优先级/排序；子工作项按编号和 `dependsOn` 严格顺序执行。 |
-| 9 | 规划失败不自动重试；由用户重新 `/task`。 |
-| 10 | v1 不提供步骤编辑/重排。 |
-| 11 | 看板只读，不支持拖拽改状态/顺序；步骤状态由 `task_step` 驱动。 |
+| #   | 决策                                                                                                                                         |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | 不允许在 run 进行中使用 `/task`；等当前回合结束。                                                                                            |
+| 2   | Queue 按 workspace 独立，与 Chat History 一致。                                                                                              |
+| 3   | 同一 workspace v1 串行执行，只允许一个 `running` 任务。                                                                                      |
+| 4   | `/task` 不改变来源会话中 pending Plan 的状态。                                                                                               |
+| 5   | 拒绝从已有 worktree 的聊天推送；worktree 聊天中隐藏 `/task` 命令，后端同时拒绝。                                                             |
+| 6   | 每个子工作项完成后自动 commit；任务最终不合并、不推送、不创建 PR。按「最终不 merge / 不 push」理解；如果这里的原意是其他操作，实施前再纠正。 |
+| 7   | `done` 任务保留在 Queue 中，不自动移除。                                                                                                     |
+| 8   | 需要任务优先级/排序；子工作项按编号和 `dependsOn` 严格顺序执行。                                                                             |
+| 9   | 规划失败不自动重试；由用户重新 `/task`。                                                                                                     |
+| 10  | v1 不提供步骤编辑/重排。                                                                                                                     |
+| 11  | 看板只读，不支持拖拽改状态/顺序；步骤状态由 `task_step` 驱动。                                                                               |
 
 ## 16. 附：关键调用链
 

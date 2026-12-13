@@ -59,15 +59,20 @@ try {
   const output = Scope.withScope((scope) => {
     scope.manage(runtime);
     const vm = scope.manage(runtime.newContext());
-    const bridge = scope.manage(vm.newFunction("callTool", (name, args) => {
-      const encoded = vm.getString(args);
-      if (Buffer.byteLength(encoded) > 24 * 1024) throw new Error("Tool arguments exceed 24 KiB.");
-      send({ kind: "call", name: vm.getString(name), args: JSON.parse(encoded) });
-      return vm.newString(receive());
-    }));
+    const bridge = scope.manage(
+      vm.newFunction("callTool", (name, args) => {
+        const encoded = vm.getString(args);
+        if (Buffer.byteLength(encoded) > 24 * 1024)
+          throw new Error("Tool arguments exceed 24 KiB.");
+        send({ kind: "call", name: vm.getString(name), args: JSON.parse(encoded) });
+        return vm.newString(receive());
+      }),
+    );
     const evaluate = scope.manage(vm.unwrapResult(vm.evalCode(bootstrap)));
     const input = scope.manage(vm.newString(request));
-    const result = scope.manage(vm.unwrapResult(vm.callFunction(evaluate, vm.undefined, bridge, input)));
+    const result = scope.manage(
+      vm.unwrapResult(vm.callFunction(evaluate, vm.undefined, bridge, input)),
+    );
     while (true) {
       const state = vm.getPromiseState(result);
       if (state.type === "fulfilled") {

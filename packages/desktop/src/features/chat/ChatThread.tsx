@@ -16,11 +16,7 @@ import { ProcessGroup } from "./Process";
 import { toBlocks, type Item } from "./chat-model";
 import type { ApprovalChoice, ToolItem } from "./process-model";
 import { PlanCard } from "./PlanCard";
-import {
-  latestPlanVersion,
-  type PlanBaseline,
-  type PlanCompareData,
-} from "./plan-model";
+import { latestPlanVersion, type PlanBaseline, type PlanCompareData } from "./plan-model";
 
 type ImageAttachment = Extract<SentAttachment, { kind: "image" }>;
 
@@ -83,10 +79,7 @@ function UserMessage({
           {files.length > 0 && (
             <div className="bubble-attachments">
               {files.map((attachment, index) => (
-                <span
-                  className="bubble-file"
-                  key={`${attachment.name}-${index}`}
-                >
+                <span className="bubble-file" key={`${attachment.name}-${index}`}>
                   <FileRegular size={12} aria-hidden="true" />
                   <span className="bubble-file-name">{attachment.name}</span>
                 </span>
@@ -129,10 +122,7 @@ export function ChatThread({
   onConfirmPlan: (version: number) => Promise<boolean>;
   onRevisePlan: (version: number) => void;
   onCheckPlanBaseline: (version: number) => Promise<PlanBaseline>;
-  onLoadPlanCompare: (
-    version: number,
-    viewId: string,
-  ) => Promise<PlanCompareData>;
+  onLoadPlanCompare: (version: number, viewId: string) => Promise<PlanCompareData>;
   onCancelPush: () => void;
   onOpenFile: (target: FileTarget) => void;
   onOpenTask?: (taskId: string) => void;
@@ -218,9 +208,7 @@ export function ChatThread({
               seq={block.items[0]?.seq}
               items={block.items}
               live={
-                running &&
-                blockIndex === lastProcessBlock &&
-                block.items[0]?.runId === activeRunId
+                running && blockIndex === lastProcessBlock && block.items[0]?.runId === activeRunId
               }
               onApproval={onApproval}
             />
@@ -237,37 +225,37 @@ export function ChatThread({
               text={item.text}
               attachments={attachments}
               onPreview={setPreview}
-              editor={editor && (
-                <div className="bubble-text message-edit-text" data-value={editor.text}>
-                  <textarea
-                    aria-label="Edit message"
-                    aria-describedby={editWarningId}
-                    ref={editorRef}
-                    rows={1}
-                    cols={1}
-                    value={editor.text}
-                    readOnly={saving}
-                    onChange={(event) => setEdit({ ...editor, text: event.target.value, error: "" })}
-                    onKeyDown={(event) => {
-                      if (event.key === "Escape" && !event.nativeEvent.isComposing && !saving) {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        cancelEdit(editor.seq);
+              editor={
+                editor && (
+                  <div className="bubble-text message-edit-text" data-value={editor.text}>
+                    <textarea
+                      aria-label="Edit message"
+                      aria-describedby={editWarningId}
+                      ref={editorRef}
+                      rows={1}
+                      cols={1}
+                      value={editor.text}
+                      readOnly={saving}
+                      onChange={(event) =>
+                        setEdit({ ...editor, text: event.target.value, error: "" })
                       }
-                    }}
-                  />
-                </div>
-              )}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape" && !event.nativeEvent.isComposing && !saving) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          cancelEdit(editor.seq);
+                        }
+                      }}
+                    />
+                  </div>
+                )
+              }
             />
           );
           return (
             <div
               className="msg user"
-              key={
-                item.seq === undefined
-                  ? `user-local-${block.index}`
-                  : `user-${item.seq}`
-              }
+              key={item.seq === undefined ? `user-local-${block.index}` : `user-${item.seq}`}
               data-seq={item.seq}
             >
               {editor ? (
@@ -281,10 +269,22 @@ export function ChatThread({
                   }}
                 >
                   {message}
-                  <p id={editWarningId}>Resending replaces this message and removes everything that follows it in this chat.</p>
-                  {editor.error && <p className="message-edit-error" role="alert">{editor.error}</p>}
+                  <p id={editWarningId}>
+                    Resending replaces this message and removes everything that follows it in this
+                    chat.
+                  </p>
+                  {editor.error && (
+                    <p className="message-edit-error" role="alert">
+                      {editor.error}
+                    </p>
+                  )}
                   <div className="message-edit-actions">
-                    <button type="button" className="ghost" disabled={saving} onClick={() => cancelEdit(editor.seq)}>
+                    <button
+                      type="button"
+                      className="ghost"
+                      disabled={saving}
+                      onClick={() => cancelEdit(editor.seq)}
+                    >
                       Cancel
                     </button>
                     <button
@@ -321,9 +321,7 @@ export function ChatThread({
             <div
               className="msg assistant"
               key={
-                item.seq === undefined
-                  ? `assistant-local-${block.index}`
-                  : `assistant-${item.seq}`
+                item.seq === undefined ? `assistant-local-${block.index}` : `assistant-${item.seq}`
               }
               data-seq={item.seq}
             >
@@ -358,11 +356,7 @@ export function ChatThread({
         return (
           <div
             className={`notice ${item.tone}`}
-            key={
-              item.seq === undefined
-                ? `notice-local-${block.index}`
-                : `notice-${item.seq}`
-            }
+            key={item.seq === undefined ? `notice-local-${block.index}` : `notice-${item.seq}`}
             data-seq={item.seq}
           >
             {taskId && onOpenTask ? (

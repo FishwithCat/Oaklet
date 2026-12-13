@@ -49,11 +49,7 @@ const TOOL_ICONS: Record<string, ReactNode> = {
 };
 
 function categoryIcon(category: ToolCategory | "thinking"): ReactNode {
-  return category === "thinking" ? (
-    <BulbRegular size={14} />
-  ) : (
-    CATEGORY_ICONS[category]
-  );
+  return category === "thinking" ? <BulbRegular size={14} /> : CATEGORY_ICONS[category];
 }
 
 function DisclosureHead({
@@ -183,11 +179,7 @@ function Approval({
         <button type="button" onClick={() => onApproval(item, "deny")}>
           Deny
         </button>
-        <button
-          type="button"
-          className="primary"
-          onClick={() => onApproval(item, "allow")}
-        >
+        <button type="button" className="primary" onClick={() => onApproval(item, "allow")}>
           Allow
         </button>
       </div>
@@ -208,10 +200,7 @@ function ToolRow({
   const output = toolOutput(item);
   const diffs = item.diffs ?? [];
   const hasDiff = diffs.length > 0;
-  const totals = useMemo(
-    () => (hasDiff ? diffTotals(diffs) : undefined),
-    [diffs, hasDiff],
-  );
+  const totals = useMemo(() => (hasDiff ? diffTotals(diffs) : undefined), [diffs, hasDiff]);
   const statusLabel = running
     ? "Running"
     : item.status === "awaiting"
@@ -245,10 +234,7 @@ function ToolRow({
         trailing={
           <>
             {outcome && (
-              <span
-                className="row-outcome"
-                data-tone={item.status === "error" ? "error" : "muted"}
-              >
+              <span className="row-outcome" data-tone={item.status === "error" ? "error" : "muted"}>
                 {outcome}
               </span>
             )}
@@ -259,9 +245,7 @@ function ToolRow({
         totals={totals}
         onToggle={() => setOpen((value) => !value)}
       />
-      {item.status === "awaiting" && (
-        <Approval item={item} onApproval={onApproval} />
-      )}
+      {item.status === "awaiting" && <Approval item={item} onApproval={onApproval} />}
       {open && hasDiff && <DiffCard diffs={diffs} />}
       {open && !hasDiff && (output || detail) && (
         <div className="tool-body">
@@ -286,12 +270,8 @@ export function ProcessGroup({
 }) {
   // An approval must stay visible: collapsing the group must not hide the
   // only way to unblock the run.
-  const blocked = items.some(
-    (item) => item.kind === "tool" && item.status === "awaiting",
-  );
-  const failed = items.some(
-    (item) => item.kind === "tool" && item.status === "error",
-  );
+  const blocked = items.some((item) => item.kind === "tool" && item.status === "awaiting");
+  const failed = items.some((item) => item.kind === "tool" && item.status === "error");
   const [open, setOpen] = useState(live || blocked || failed);
   const working = live && items.some(isActive);
   const expanded = open || blocked;
@@ -314,9 +294,7 @@ export function ProcessGroup({
           if (!blocked) setOpen((value) => !value);
         }}
       >
-        <span className="process-icon">
-          {categoryIcon(primaryCategory(items, working))}
-        </span>
+        <span className="process-icon">{categoryIcon(primaryCategory(items, working))}</span>
         <span className={`process-title${working ? " shimmer" : ""}`}>
           {processTitle(items, working)}
         </span>
@@ -328,11 +306,7 @@ export function ProcessGroup({
             item.kind === "reasoning" ? (
               <ReasoningRow key={`reasoning-${index}`} item={item} />
             ) : (
-              <ToolRow
-                key={`tool-${item.id}`}
-                item={item}
-                onApproval={onApproval}
-              />
+              <ToolRow key={`tool-${item.id}`} item={item} onApproval={onApproval} />
             ),
           )}
         </div>

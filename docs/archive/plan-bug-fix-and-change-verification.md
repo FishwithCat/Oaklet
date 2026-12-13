@@ -4,11 +4,11 @@ Build bug reproduction, regression checks, and change verification into Oaklet. 
 
 ## User workflows
 
-| User intent | Oaklet behavior |
-| --- | --- |
-| Fix a bug | Try to reproduce the issue before editing, then trace the failure to its root cause. Prefer existing tests or scripts. When a suitable regression check is available, confirm it fails for the expected reason, fix the bug, and rerun the same check. If reproduction is blocked, explain what's missing and run the relevant checks that are available. |
-| Verify current changes | Inspect the current workspace changes and project conventions. Run the most relevant existing tests, builds, or scripts. Preserve the user's source files and Git staging state. Report any issues and describe what the checks covered. |
-| Complete a feature change or refactor | Run checks relevant to the change before replying. Use the user's intent and project conventions to determine the scope. |
+| User intent                           | Oaklet behavior                                                                                                                                                                                                                                                                                                                                           |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fix a bug                             | Try to reproduce the issue before editing, then trace the failure to its root cause. Prefer existing tests or scripts. When a suitable regression check is available, confirm it fails for the expected reason, fix the bug, and rerun the same check. If reproduction is blocked, explain what's missing and run the relevant checks that are available. |
+| Verify current changes                | Inspect the current workspace changes and project conventions. Run the most relevant existing tests, builds, or scripts. Preserve the user's source files and Git staging state. Report any issues and describe what the checks covered.                                                                                                                  |
+| Complete a feature change or refactor | Run checks relevant to the change before replying. Use the user's intent and project conventions to determine the scope.                                                                                                                                                                                                                                  |
 
 ## Always-available principle index
 
@@ -18,13 +18,13 @@ The task determines which principles apply. A regular bug fix that uncovers dupl
 
 ### Five principles with dedicated workflow rules in v1
 
-| Principle | Oaklet behavior |
-| --- | --- |
-| Fix Root Causes | Try to reproduce the issue and trace the failure to its root cause before fixing it. |
-| Laziness Protocol | Reuse existing code paths, tests, and scripts. Choose the smallest change that fully fixes the issue. |
-| Test Behavior, Not Implementation | Check behavior that callers or users can observe. Capture the results before and after the fix. |
-| Prove It Works | Use actual command results or observable runtime behavior as evidence. Explain what the evidence covers. |
-| Sequence Work into Verifiable Units | Break multistep fixes into steps that can each be checked independently. |
+| Principle                           | Oaklet behavior                                                                                          |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Fix Root Causes                     | Try to reproduce the issue and trace the failure to its root cause before fixing it.                     |
+| Laziness Protocol                   | Reuse existing code paths, tests, and scripts. Choose the smallest change that fully fixes the issue.    |
+| Test Behavior, Not Implementation   | Check behavior that callers or users can observe. Capture the results before and after the fix.          |
+| Prove It Works                      | Use actual command results or observable runtime behavior as evidence. Explain what the evidence covers. |
+| Sequence Work into Verifiable Units | Break multistep fixes into steps that can each be checked independently.                                 |
 
 The other 19 are also available on demand through the index. Dedicated workflows for architecture, performance, migrations, concurrency, or delegation can build on the same index later. [pstack Principles](https://github.com/cursor/plugins/blob/main/pstack/skills/poteto-mode/SKILL.md#principles)
 
@@ -57,19 +57,19 @@ Relevant code includes [shell execution](../packages/core/src/tools/shell.rs), [
 
 ## Acceptance criteria
 
-| Scenario | Expected result |
-| --- | --- |
-| Start a chat with no workspace or user Skills | The main agent receives exactly one index entry per built-in principle. The `skill` tool is available and the initial prompt contains summaries only. |
-| Fix a duplicate write on retry in ordinary chat | The agent can load the idempotence principle without an `@arch` mention. The tool returns the requested body. |
-| Use `@arch` to plan a state model change | The same index is available. The agent can load Model the Domain while the planning turn retains read-only permissions. |
-| Rebuild the system prompt or try to shadow a built-in principle with a local file | The index is still present and the reserved name resolves to Oaklet's bundled content. Existing local skills are still resolved according to their normal precedence. |
-| Fix a consistently reproducible bug | The same check fails for the reported issue before the fix and passes afterward. Chat shows both commands and their results. |
-| Verify existing changes only | Oaklet runs relevant project checks. Source files and Git staging state match their state before verification. |
-| Finish a code change | Oaklet runs relevant checks before replying and explains what behavior they cover. |
-| A command exits with a nonzero code or is terminated by a signal | The tool row shows failure or termination. Expanding it shows the exit code or termination details and any available output. Reopening the conversation shows the same status. |
-| A command times out, is canceled, or is denied, or a background job is still running | Oaklet shows the corresponding status. The final reply describes verification progress using the results available so far. |
-| The project lacks a suitable check or reproduction conditions are missing | Oaklet identifies the behavior it could not verify and explains why. |
-| Run `@arch` planning or restore an older conversation | Planning permissions still apply, and older command records remain readable. |
+| Scenario                                                                             | Expected result                                                                                                                                                                |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Start a chat with no workspace or user Skills                                        | The main agent receives exactly one index entry per built-in principle. The `skill` tool is available and the initial prompt contains summaries only.                          |
+| Fix a duplicate write on retry in ordinary chat                                      | The agent can load the idempotence principle without an `@arch` mention. The tool returns the requested body.                                                                  |
+| Use `@arch` to plan a state model change                                             | The same index is available. The agent can load Model the Domain while the planning turn retains read-only permissions.                                                        |
+| Rebuild the system prompt or try to shadow a built-in principle with a local file    | The index is still present and the reserved name resolves to Oaklet's bundled content. Existing local skills are still resolved according to their normal precedence.          |
+| Fix a consistently reproducible bug                                                  | The same check fails for the reported issue before the fix and passes afterward. Chat shows both commands and their results.                                                   |
+| Verify existing changes only                                                         | Oaklet runs relevant project checks. Source files and Git staging state match their state before verification.                                                                 |
+| Finish a code change                                                                 | Oaklet runs relevant checks before replying and explains what behavior they cover.                                                                                             |
+| A command exits with a nonzero code or is terminated by a signal                     | The tool row shows failure or termination. Expanding it shows the exit code or termination details and any available output. Reopening the conversation shows the same status. |
+| A command times out, is canceled, or is denied, or a background job is still running | Oaklet shows the corresponding status. The final reply describes verification progress using the results available so far.                                                     |
+| The project lacks a suitable check or reproduction conditions are missing            | Oaklet identifies the behavior it could not verify and explains why.                                                                                                           |
+| Run `@arch` planning or restore an older conversation                                | Planning permissions still apply, and older command records remain readable.                                                                                                   |
 
 Add Rust tests for catalog completeness and exact-name loading, prompt contents in ordinary chat and planning, real process exits, command result propagation, and history restoration. Add desktop tests for tool row states and the fallback for older records. In the macOS Tauri app, use a small project with a reproducible bug to walk through both chat workflows and inspect which skill requests appear in the tool record. For desktop UI acceptance, use the target project's existing test driver or manual steps with observable results.
 

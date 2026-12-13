@@ -3,12 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import {
-  assetUrl,
-  makeFragment,
-  mergeManifests,
-  signatureFor,
-} from "./latest-json.mjs";
+import { assetUrl, makeFragment, mergeManifests, signatureFor } from "./latest-json.mjs";
 
 test("asset URLs point at the release tag and encode the filename", () => {
   assert.equal(
@@ -63,10 +58,7 @@ test("merging keeps every platform and rejects mixed versions", () => {
     },
   };
   const merged = mergeManifests(base, [overlay]);
-  assert.deepEqual(Object.keys(merged.platforms).sort(), [
-    "darwin-aarch64",
-    "windows-x86_64",
-  ]);
+  assert.deepEqual(Object.keys(merged.platforms).sort(), ["darwin-aarch64", "windows-x86_64"]);
   assert.equal(merged.pub_date, "2026-01-02T00:00:00Z");
   assert.throws(
     () => mergeManifests(base, [{ ...overlay, version: "0.5.0" }]),

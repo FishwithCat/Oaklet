@@ -32,11 +32,7 @@ function compile(sources, diff, compare) {
       try {
         resolve({ code, stderr, response: JSON.parse(stdout) });
       } catch {
-        reject(
-          new Error(
-            `Helper returned invalid JSON (exit ${code}): ${stdout}\n${stderr}`,
-          ),
-        );
+        reject(new Error(`Helper returned invalid JSON (exit ${code}): ${stdout}\n${stderr}`));
       }
     });
     child.stdin.end(
@@ -161,15 +157,10 @@ test("lays out a compare view for the review card", async () => {
   assert.equal(response.ok, true);
   assert.equal(response.view.id, "containers");
   assert.equal(response.view._stage, "layouted");
-  assert.equal(
-    response.view.nodes.find((node) => node.id === "api.queue")?.diffStatus,
-    "added",
-  );
+  assert.equal(response.view.nodes.find((node) => node.id === "api.queue")?.diffStatus, "added");
   assert.deepEqual(Object.keys(response.model.views), ["containers"]);
   assert.equal(
-    response.model.views.containers.nodes.find(
-      (node) => node.id === "api.queue",
-    )?.diffStatus,
+    response.model.views.containers.nodes.find((node) => node.id === "api.queue")?.diffStatus,
     "added",
   );
 });
@@ -265,14 +256,17 @@ test("lists descendants and connected relations removed with their parent", asyn
 
   assert.equal(response.ok, true);
   assert.deepEqual(response.diff.removed, { elements: 4, relations: 3 });
-  assert.deepEqual(
-    response.diff.changes.removed.elements.map(({ id }) => id).sort(),
-    ["api", "api.store", "api.web", "api.worker"],
-  );
-  assert.deepEqual(
-    response.diff.changes.removed.relations.map(({ label }) => label).sort(),
-    ["Queues jobs", "Reads and writes", "Uses"],
-  );
+  assert.deepEqual(response.diff.changes.removed.elements.map(({ id }) => id).sort(), [
+    "api",
+    "api.store",
+    "api.web",
+    "api.worker",
+  ]);
+  assert.deepEqual(response.diff.changes.removed.relations.map(({ label }) => label).sort(), [
+    "Queues jobs",
+    "Reads and writes",
+    "Uses",
+  ]);
 });
 
 test("rejects a draft whose ID already exists in the model", async () => {
@@ -317,7 +311,12 @@ test("reports overlapping drafts as warnings without failing validation", async 
 
 test("rejects unsafe or colliding draft paths", async () => {
   const sources = await sourcesFor("valid");
-  for (const path of ["../escape.c4", "/absolute.c4", "architecture\\draft.c4", "architecture/model.c4"]) {
+  for (const path of [
+    "../escape.c4",
+    "/absolute.c4",
+    "architecture\\draft.c4",
+    "architecture/model.c4",
+  ]) {
     const { response } = await compile(sources, { path, text: "diff x 'X' { }\n" });
     assert.equal(response.ok, false);
     assert.match(response.error, /Unsafe architecture diff path|collides with a source/);

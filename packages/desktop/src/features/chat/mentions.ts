@@ -54,10 +54,7 @@ const FILE_TOKEN = /^@(?:"(?:\\[^\r\n]|[^"\\\r\n])*"?|[^\s"]*)/;
  * The command or file reference the caret is inside, at the start of a
  * message or after whitespace.
  */
-export function activeMention(
-  text: string,
-  caret: number,
-): ActiveMention | null {
+export function activeMention(text: string, caret: number): ActiveMention | null {
   if (caret < 0 || caret > text.length) return null;
   const before = text.slice(0, caret);
   const file = /(^|\s)@(?:"((?:\\[^\r\n]|[^"\\\r\n])*)|([^\s"]*))$/.exec(before);
@@ -81,15 +78,12 @@ export function activeMention(
  * `/task` is only offered at the start of a message and never in a worktree
  * chat, where the queue is owned by the project checkout.
  */
-export function mentionOptions(
-  query: string,
-  before = "",
-  canPush = true,
-): MentionCommand[] {
+export function mentionOptions(query: string, before = "", canPush = true): MentionCommand[] {
   const prefix = query.toLowerCase();
-  const canCommit = before.trim().split(/\s+/).every((word) =>
-    !word || /^\/(?:queue|worktree)$/i.test(word),
-  );
+  const canCommit = before
+    .trim()
+    .split(/\s+/)
+    .every((word) => !word || /^\/(?:queue|worktree)$/i.test(word));
   return MENTION_COMMANDS.filter((command) => {
     if (!command.name.startsWith(prefix)) return false;
     if (command.name === "task") return canPush && before.trim() === "";
@@ -118,8 +112,14 @@ export function fileMentionOptions(
 ): string[] {
   const limit = 30;
   const unstaged = new Set(changes.filter(({ unstaged }) => unstaged).map(({ path }) => path));
-  const untracked = new Set(changes.filter(({ status }) => status === "untracked").map(({ path }) => path));
-  const unstagedMatches = matchFiles(files.filter((path) => unstaged.has(path)), query, limit);
+  const untracked = new Set(
+    changes.filter(({ status }) => status === "untracked").map(({ path }) => path),
+  );
+  const unstagedMatches = matchFiles(
+    files.filter((path) => unstaged.has(path)),
+    query,
+    limit,
+  );
   const untrackedMatches = matchFiles(
     files.filter((path) => untracked.has(path)),
     query,
@@ -141,10 +141,11 @@ export function insertMention(
 ): { value: string; caret: number } {
   const before = text.slice(0, mention.start);
   const suffix = text.slice(mention.end);
-  const path = mention.trigger === "@" && /[\s\p{White_Space}"\\\p{Cc}]/u.test(name)
-    // A directory name ending in whitespace can leave a slash at a command boundary.
-    ? JSON.stringify(name).replace(/(?<=[\s\p{White_Space}])\//gu, "\\u002f")
-    : name;
+  const path =
+    mention.trigger === "@" && /[\s\p{White_Space}"\\\p{Cc}]/u.test(name)
+      ? // A directory name ending in whitespace can leave a slash at a command boundary.
+        JSON.stringify(name).replace(/(?<=[\s\p{White_Space}])\//gu, "\\u002f")
+      : name;
   const token = `${before}${mention.trigger}${path}`;
   // Keep the space the user already typed instead of doubling it.
   return {

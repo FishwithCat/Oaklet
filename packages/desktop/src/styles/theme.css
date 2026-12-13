@@ -50,7 +50,12 @@
   --subtle-overlay: color-mix(in srgb, var(--text) 4%, transparent);
   --shadow-color: color-mix(in srgb, var(--text) 14%, transparent);
   --backdrop: color-mix(in srgb, var(--text) 28%, transparent);
-  --brand-gradient: linear-gradient(135deg, var(--palette-soft), var(--palette-tertiary), var(--palette-secondary));
+  --brand-gradient: linear-gradient(
+    135deg,
+    var(--palette-soft),
+    var(--palette-tertiary),
+    var(--palette-secondary)
+  );
 
   --context-system: #6b7280;
   --context-instructions: #7b52c9;
@@ -125,7 +130,12 @@
   --subtle-overlay: color-mix(in srgb, var(--text) 5%, transparent);
   --shadow-color: color-mix(in srgb, #000 55%, transparent);
   --backdrop: color-mix(in srgb, #000 62%, transparent);
-  --brand-gradient: linear-gradient(135deg, var(--palette-soft), var(--palette-tertiary), var(--palette-secondary));
+  --brand-gradient: linear-gradient(
+    135deg,
+    var(--palette-soft),
+    var(--palette-tertiary),
+    var(--palette-secondary)
+  );
 
   --context-system: #98a2ab;
   --context-instructions: #a98bec;

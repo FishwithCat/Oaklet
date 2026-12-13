@@ -17,17 +17,11 @@ test("labels command outcomes and keeps older rows blank", () => {
   assert.equal(outcomeLabel({ kind: "succeeded" }), undefined);
   assert.equal(outcomeLabel({ kind: "exited", code: 0 }), undefined);
   assert.equal(outcomeLabel({ kind: "exited", code: 7 }), "Exit 7");
-  assert.equal(
-    outcomeLabel({ kind: "signaled", signal: 9, signalName: "SIGKILL" }),
-    "SIGKILL",
-  );
+  assert.equal(outcomeLabel({ kind: "signaled", signal: 9, signalName: "SIGKILL" }), "SIGKILL");
   assert.equal(outcomeLabel({ kind: "timed_out" }), "Timed out");
   assert.equal(outcomeLabel({ kind: "cancelled" }), "Stopped");
   assert.equal(outcomeLabel({ kind: "denied" }), "Denied");
-  assert.equal(
-    outcomeLabel({ kind: "running", jobId: "job-1" }),
-    "In background",
-  );
+  assert.equal(outcomeLabel({ kind: "running", jobId: "job-1" }), "In background");
 });
 
 test("expanded command rows explain why the process ended", () => {
@@ -123,16 +117,17 @@ test("formats command execution time independently of the summary", () => {
   assert.equal(processDuration({ ...command, summary: "" }, 99_000), "12s");
   assert.equal(processDuration({ ...command, durationMs: 0 }, 99_000), "0.0s");
   assert.equal(processDuration({ ...command, durationMs: undefined }, 99_000), undefined);
-  assert.equal(
-    processDuration({ ...command, name: "read_file" }, 99_000),
-    undefined,
-  );
+  assert.equal(processDuration({ ...command, name: "read_file" }, 99_000), undefined);
 });
 
 test("updates running commands without counting approval waits or inventing old timings", () => {
   const command = {
-    kind: "tool", runId: "run", id: "1", name: "run_command",
-    status: "pending", startedAt: 1000,
+    kind: "tool",
+    runId: "run",
+    id: "1",
+    name: "run_command",
+    status: "pending",
+    startedAt: 1000,
   };
   assert.equal(processDuration(command, 1400), "0.4s");
   assert.equal(processDuration(command, 13_000), "12s");
@@ -158,21 +153,25 @@ test("process title ranks tool categories after settlement", () => {
     "Reading files",
   );
   assert.equal(
-    processTitle(
-      [{ kind: "reasoning", runId: "run", text: "thinking", streaming: false }],
-      false,
-    ),
+    processTitle([{ kind: "reasoning", runId: "run", text: "thinking", streaming: false }], false),
     "Analysis completed",
   );
 });
 
 test("shows live and settled thinking time without inventing historical timings", () => {
   const thinking = {
-    kind: "reasoning", runId: "run", text: "thinking", streaming: true, startedAt: 1000,
+    kind: "reasoning",
+    runId: "run",
+    text: "thinking",
+    streaming: true,
+    startedAt: 1000,
   };
   assert.equal(processDuration(thinking, 1400), "0.4s");
   assert.equal(processDuration(thinking, 66_000), "1m 5s");
-  assert.equal(processDuration({ ...thinking, streaming: false, durationMs: 2500 }, 99_000), "2.5s");
+  assert.equal(
+    processDuration({ ...thinking, streaming: false, durationMs: 2500 }, 99_000),
+    "2.5s",
+  );
   assert.equal(processDuration({ ...thinking, streaming: false }, 99_000), undefined);
   assert.equal(processDuration({ ...thinking, startedAt: undefined }, 99_000), undefined);
 });

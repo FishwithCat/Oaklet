@@ -5,8 +5,12 @@ import { inlineCodeFile, workspaceFileTarget } from "../src/shared/file-link.ts"
 test("workspace file links keep relative paths and normalize them", () => {
   assert.deepEqual(workspaceFileTarget("docs/design.md"), { path: "docs/design.md" });
   assert.deepEqual(workspaceFileTarget("./docs/design.md"), { path: "docs/design.md" });
-  assert.deepEqual(workspaceFileTarget("docs/./nested/design.md"), { path: "docs/nested/design.md" });
-  assert.deepEqual(workspaceFileTarget("docs\\nested\\design.md"), { path: "docs/nested/design.md" });
+  assert.deepEqual(workspaceFileTarget("docs/./nested/design.md"), {
+    path: "docs/nested/design.md",
+  });
+  assert.deepEqual(workspaceFileTarget("docs\\nested\\design.md"), {
+    path: "docs/nested/design.md",
+  });
   assert.deepEqual(workspaceFileTarget("docs/My%20Design.md"), { path: "docs/My Design.md" });
   assert.deepEqual(workspaceFileTarget("docs/design.md#install"), { path: "docs/design.md" });
   assert.deepEqual(workspaceFileTarget("docs/design.md?plain=1"), { path: "docs/design.md" });
@@ -19,9 +23,21 @@ test("a line or line range is split off the file path", () => {
     line: 117,
     endLine: 121,
   });
-  assert.deepEqual(workspaceFileTarget("src/main.ts:12"), { path: "src/main.ts", line: 12, endLine: 12 });
-  assert.deepEqual(workspaceFileTarget("docs/design.md:12-8"), { path: "docs/design.md", line: 12, endLine: 12 });
-  assert.deepEqual(workspaceFileTarget("docs/design.md:3#install"), { path: "docs/design.md", line: 3, endLine: 3 });
+  assert.deepEqual(workspaceFileTarget("src/main.ts:12"), {
+    path: "src/main.ts",
+    line: 12,
+    endLine: 12,
+  });
+  assert.deepEqual(workspaceFileTarget("docs/design.md:12-8"), {
+    path: "docs/design.md",
+    line: 12,
+    endLine: 12,
+  });
+  assert.deepEqual(workspaceFileTarget("docs/design.md:3#install"), {
+    path: "docs/design.md",
+    line: 3,
+    endLine: 3,
+  });
   assert.equal(workspaceFileTarget("docs/design.md:0"), null);
 });
 
@@ -60,7 +76,11 @@ test("inline code names a file when it is a path with a known extension", () => 
     line: 117,
     endLine: 121,
   });
-  assert.deepEqual(inlineCodeFile("src/main.ts:12"), { path: "src/main.ts", line: 12, endLine: 12 });
+  assert.deepEqual(inlineCodeFile("src/main.ts:12"), {
+    path: "src/main.ts",
+    line: 12,
+    endLine: 12,
+  });
 });
 
 test("inline code that is not a file path stays plain", () => {

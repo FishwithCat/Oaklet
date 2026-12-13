@@ -6,9 +6,9 @@ import {
   currentStepNumber,
   filterTasks,
   followedStepNumber,
-    initialStepNumber,
-    mergedLabel,
-    relativeTime,
+  initialStepNumber,
+  mergedLabel,
+  relativeTime,
   removeTaskMessage,
   shortSha,
   stepColumn,
@@ -89,8 +89,14 @@ test("a running task shows its first unfinished step as in progress", () => {
   );
   assert.equal(stepStatusLabel(running.steps[0], true), "Running");
   const columns = boardColumns(running);
-  assert.deepEqual(columns[0].steps.map(({ number }) => number), [2]);
-  assert.deepEqual(columns[1].steps.map(({ number }) => number), [1]);
+  assert.deepEqual(
+    columns[0].steps.map(({ number }) => number),
+    [2],
+  );
+  assert.deepEqual(
+    columns[1].steps.map(({ number }) => number),
+    [1],
+  );
 
   assert.equal(currentStepNumber(makeTask({ status: "paused" })), null);
   assert.equal(
@@ -224,11 +230,12 @@ test("taskActions follows the task status", () => {
   assert.deepEqual(taskActions(makeTask({ status: "running" })), ["stop"]);
   assert.deepEqual(taskActions(makeTask({ status: "paused" })), ["continue", "remove"]);
   assert.deepEqual(taskActions(makeTask({ status: "done" })), ["remove"]);
-  assert.deepEqual(taskActions(makeTask({ status: "done", branch: "oaklet-task" })), ["merge", "remove"]);
+  assert.deepEqual(taskActions(makeTask({ status: "done", branch: "oaklet-task" })), [
+    "merge",
+    "remove",
+  ]);
   assert.deepEqual(
-    taskActions(
-      makeTask({ status: "done", branch: "oaklet-task", mergedInto: ["main"] }),
-    ),
+    taskActions(makeTask({ status: "done", branch: "oaklet-task", mergedInto: ["main"] })),
     ["remove"],
   );
 });
@@ -258,10 +265,20 @@ test("filterTasks and taskCounts keep an all bucket", () => {
     makeTask({ id: "e", status: "done" }),
   ];
   assert.deepEqual(taskCounts(tasks), {
-    all: 5, ready: 2, running: 1, paused: 1, done: 1,
+    all: 5,
+    ready: 2,
+    running: 1,
+    paused: 1,
+    done: 1,
   });
-  assert.deepEqual(filterTasks(tasks, "all").map(({ id }) => id), ["a", "b", "c", "d", "e"]);
-  assert.deepEqual(filterTasks(tasks, "ready").map(({ id }) => id), ["a", "b"]);
+  assert.deepEqual(
+    filterTasks(tasks, "all").map(({ id }) => id),
+    ["a", "b", "c", "d", "e"],
+  );
+  assert.deepEqual(
+    filterTasks(tasks, "ready").map(({ id }) => id),
+    ["a", "b"],
+  );
   assert.deepEqual(filterTasks([], "paused"), []);
 });
 
@@ -278,17 +295,27 @@ test("an empty task, an all-done task, and a failed-only task keep the board sta
   assert.equal(empty.length, 4);
   assert.ok(empty.every(({ steps }) => steps.length === 0));
 
-  const done = boardColumns(makeTask({
-    status: "done",
-    steps: [makeStep(1, "done"), makeStep(2, "done")],
-  }));
-  assert.deepEqual(done[3].steps.map(({ number }) => number), [1, 2]);
+  const done = boardColumns(
+    makeTask({
+      status: "done",
+      steps: [makeStep(1, "done"), makeStep(2, "done")],
+    }),
+  );
+  assert.deepEqual(
+    done[3].steps.map(({ number }) => number),
+    [1, 2],
+  );
 
-  const failed = boardColumns(makeTask({
-    status: "paused",
-    steps: [makeStep(1, "done"), makeStep(2, "failed", { note: "Tests failed" })],
-  }));
-  assert.deepEqual(failed[2].steps.map(({ number }) => number), [2]);
+  const failed = boardColumns(
+    makeTask({
+      status: "paused",
+      steps: [makeStep(1, "done"), makeStep(2, "failed", { note: "Tests failed" })],
+    }),
+  );
+  assert.deepEqual(
+    failed[2].steps.map(({ number }) => number),
+    [2],
+  );
   assert.equal(failed[2].steps[0].note, "Tests failed");
 });
 

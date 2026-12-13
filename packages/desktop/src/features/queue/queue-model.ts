@@ -49,13 +49,7 @@ export type TaskView = {
   updatedAt: number;
 };
 
-export const TASK_FILTERS: readonly TaskFilter[] = [
-  "all",
-  "ready",
-  "running",
-  "paused",
-  "done",
-];
+export const TASK_FILTERS: readonly TaskFilter[] = ["all", "ready", "running", "paused", "done"];
 
 export const STEP_COLUMNS: readonly {
   id: StepColumn;
@@ -76,9 +70,7 @@ export function currentStepNumber(task: TaskView): number | null {
 /** The card a task opens with; refreshes use `followedStepNumber`. */
 export function initialStepNumber(task: TaskView): number | null {
   return (
-    currentStepNumber(task) ??
-    task.steps.find((step) => step.status !== "done")?.number ??
-    null
+    currentStepNumber(task) ?? task.steps.find((step) => step.status !== "done")?.number ?? null
   );
 }
 
@@ -149,9 +141,7 @@ export function taskProgress(task: TaskView): { done: number; total: number } {
 export function mergedLabel(mergedInto: readonly string[]): string {
   if (mergedInto.length === 0) return "";
   const [first, ...rest] = mergedInto;
-  return rest.length === 0
-    ? `Merged into ${first}`
-    : `Merged into ${first} +${rest.length}`;
+  return rest.length === 0 ? `Merged into ${first}` : `Merged into ${first} +${rest.length}`;
 }
 
 export function taskActions(task: TaskView): TaskAction[] {
@@ -163,9 +153,7 @@ export function taskActions(task: TaskView): TaskAction[] {
     case "paused":
       return ["continue", "remove"];
     case "done":
-      return task.branch && task.mergedInto.length === 0
-        ? ["merge", "remove"]
-        : ["remove"];
+      return task.branch && task.mergedInto.length === 0 ? ["merge", "remove"] : ["remove"];
   }
 }
 
@@ -174,9 +162,7 @@ export function removeTaskMessage(task: TaskView): string {
   if (task.status === "ready") {
     return `Remove "${task.title}" from the queue? Its plan and steps will be deleted.`;
   }
-  const branch = task.branch
-    ? `, and local branch "${task.branch}"`
-    : "";
+  const branch = task.branch ? `, and local branch "${task.branch}"` : "";
   return `Remove "${task.title}"? This deletes its card sessions, task worktree${branch}. Pushed remote branches are kept.`;
 }
 

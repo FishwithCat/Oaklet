@@ -71,8 +71,16 @@ button.icon-button {
 }
 
 .selection-action {
-  --selection-offset-x: clamp(8px - var(--selection-x), -50%, 100vw - var(--selection-x) - 100% - 8px);
-  --selection-offset-y: clamp(8px - var(--selection-y), var(--selection-placement), 100vh - var(--selection-y) - 100% - 8px);
+  --selection-offset-x: clamp(
+    8px - var(--selection-x),
+    -50%,
+    100vw - var(--selection-x) - 100% - 8px
+  );
+  --selection-offset-y: clamp(
+    8px - var(--selection-y),
+    var(--selection-placement),
+    100vh - var(--selection-y) - 100% - 8px
+  );
   --selection-placement: calc(-100% - 8px);
   position: fixed;
   left: var(--selection-x);

@@ -1,8 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { changedLines, contextGap, hunkOffsets, isImagePath, pageHunks, parseDiff } from "../src/features/source-control/git-diff.ts";
+import {
+  changedLines,
+  contextGap,
+  hunkOffsets,
+  isImagePath,
+  pageHunks,
+  parseDiff,
+} from "../src/features/source-control/git-diff.ts";
 
-import { chooseReviewPath, filterReviewFiles, sortReviewFiles } from "../src/features/source-control/git-model.ts";
+import {
+  chooseReviewPath,
+  filterReviewFiles,
+  sortReviewFiles,
+} from "../src/features/source-control/git-model.ts";
 
 const PATCH = `diff --git a/src/a.ts b/src/a.ts
 index 1111111..2222222 100644
@@ -32,12 +43,7 @@ test("parseDiff groups files and tracks line numbers", () => {
   assert.equal(files[0].added, 2);
   assert.equal(files[0].removed, 1);
   assert.deepEqual(
-    files[0].hunks[0].lines.map((line) => [
-      line.kind,
-      line.text,
-      line.oldLine,
-      line.newLine,
-    ]),
+    files[0].hunks[0].lines.map((line) => [line.kind, line.text, line.oldLine, line.newLine]),
     [
       ["context", "const a = 1;", 1, 1],
       ["del", "const b = 2;", 2, null],
@@ -55,7 +61,9 @@ test("parseDiff groups files and tracks line numbers", () => {
 test("diff pages preserve line numbers across hunk boundaries without dropping lines", () => {
   const hunks = parseDiff(PATCH).flatMap((file) => file.hunks);
   const lines = hunks.flatMap((hunk) => hunk.lines);
-  const pages = [0, 3, 6].flatMap((offset) => pageHunks(hunks, offset, 3).flatMap((hunk) => hunk.lines));
+  const pages = [0, 3, 6].flatMap((offset) =>
+    pageHunks(hunks, offset, 3).flatMap((hunk) => hunk.lines),
+  );
   assert.deepEqual(pages, lines);
   assert.deepEqual(pageHunks(hunks, 99, 3), []);
   assert.equal(pageHunks(hunks, 3, 3).length, 2);
@@ -121,7 +129,11 @@ test("context gaps preserve both sides' line numbers across insertions and file 
   const [first, last] = file.hunks;
   assert.deepEqual(contextGap(undefined, first, 130, 131), { oldStart: 1, newStart: 1, count: 2 });
   assert.deepEqual(contextGap(first, last, 130, 131), { oldStart: 3, newStart: 4, count: 97 });
-  assert.deepEqual(contextGap(last, undefined, 130, 131), { oldStart: 102, newStart: 103, count: 29 });
+  assert.deepEqual(contextGap(last, undefined, 130, 131), {
+    oldStart: 102,
+    newStart: 103,
+    count: 29,
+  });
   assert.equal(contextGap(last, undefined, 101, 102), null);
 });
 
@@ -131,7 +143,10 @@ test("review files sort by path, match rename sources, and retain or advance sel
     { path: "README.md", status: "modified" },
     { path: "docs/new name.md", oldPath: "docs/Old name.md", status: "renamed" },
   ]);
-  assert.deepEqual(files.map((file) => file.path), ["README.md", "docs/new name.md", "src/结果.ts"]);
+  assert.deepEqual(
+    files.map((file) => file.path),
+    ["README.md", "docs/new name.md", "src/结果.ts"],
+  );
   assert.deepEqual(filterReviewFiles(files, "OLD NAME"), [files[1]]);
   assert.equal(chooseReviewPath(files, files[1].path), files[1].path);
   assert.equal(chooseReviewPath([files[0], files[2]], files[1].path), files[2].path);

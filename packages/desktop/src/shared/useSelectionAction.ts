@@ -35,9 +35,7 @@ export function useSelectionAction({
   readSelection?: (container: HTMLElement) => SelectedText | undefined;
   preferBelow?: boolean;
 }) {
-  const [selectionAction, setSelectionAction] = useState<SelectionAction | null>(
-    null,
-  );
+  const [selectionAction, setSelectionAction] = useState<SelectionAction | null>(null);
   const selectionButtonRef = useRef<HTMLButtonElement>(null);
   const frame = useRef(0);
   const clearSelection = useCallback(() => {
@@ -87,11 +85,14 @@ export function useSelectionAction({
       if (!fromSelection || onButton(event.target)) return;
       if (event instanceof KeyboardEvent) {
         const selectAll = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a";
-        const extendSelection = event.shiftKey &&
-          (event.key.startsWith("Arrow") || ["Home", "End", "PageUp", "PageDown"].includes(event.key));
+        const extendSelection =
+          event.shiftKey &&
+          (event.key.startsWith("Arrow") ||
+            ["Home", "End", "PageUp", "PageDown"].includes(event.key));
         if (composition.active() || isImeEvent(event) || (!selectAll && !extendSelection)) return;
       }
-      const release = event instanceof MouseEvent ? { x: event.clientX, y: event.clientY } : undefined;
+      const release =
+        event instanceof MouseEvent ? { x: event.clientX, y: event.clientY } : undefined;
       cancelAnimationFrame(frame.current);
       frame.current = requestAnimationFrame(() => showSelection(release));
     }
@@ -145,7 +146,8 @@ export function useSelectionAction({
     document.addEventListener("focusin", onFocus);
     document.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", clearSelection);
-    if (readSelection === readTextSelection) document.addEventListener("selectionchange", onSelectionChange);
+    if (readSelection === readTextSelection)
+      document.addEventListener("selectionchange", onSelectionChange);
     return () => {
       cancelAnimationFrame(frame.current);
       document.removeEventListener("mousedown", onMouseDown);

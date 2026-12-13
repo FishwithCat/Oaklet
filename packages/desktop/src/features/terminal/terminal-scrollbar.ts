@@ -19,14 +19,8 @@ export function scrollbarGeometry(
   track: number,
 ): ScrollbarGeometry {
   if (track <= 0 || total <= rows) return { hidden: true, top: 0, height: 0 };
-  const height = Math.min(
-    track,
-    Math.max(MIN_THUMB, Math.round((rows / total) * track)),
-  );
+  const height = Math.min(track, Math.max(MIN_THUMB, Math.round((rows / total) * track)));
   const maxTop = track - height;
-  const top = Math.min(
-    Math.max(Math.round((viewportY / (total - rows)) * maxTop), 0),
-    maxTop,
-  );
+  const top = Math.min(Math.max(Math.round((viewportY / (total - rows)) * maxTop), 0), maxTop);
   return { hidden: false, top, height };
 }

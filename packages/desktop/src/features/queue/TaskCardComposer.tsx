@@ -40,23 +40,14 @@ export function TaskCardComposer({
         disabled={sending}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
-          if (
-            event.key !== "Enter" ||
-            event.shiftKey ||
-            event.nativeEvent.isComposing ||
-            sending
-          ) {
+          if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || sending) {
             return;
           }
           event.preventDefault();
           void submit();
         }}
       />
-      <button
-        type="submit"
-        className="primary"
-        disabled={sending || !text.trim()}
-      >
+      <button type="submit" className="primary" disabled={sending || !text.trim()}>
         {sending ? "Sending…" : "Send"}
       </button>
     </form>

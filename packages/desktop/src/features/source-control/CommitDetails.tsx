@@ -58,11 +58,14 @@ export function CommitDetails({ commit }: { commit: CommitInfo }) {
       className="sc-commit-meta"
       ref={root}
       onBlur={(event) => {
-        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget))
+          setOpen(false);
       }}
     >
       <code title={commit.hash}>{commit.shortHash}</code>
-      <time dateTime={commit.date} title={fullDate(commit.date)}>{relativeDate(commit.date)}</time>
+      <time dateTime={commit.date} title={fullDate(commit.date)}>
+        {relativeDate(commit.date)}
+      </time>
       <button
         type="button"
         ref={trigger}
@@ -94,7 +97,9 @@ export function CommitDetails({ commit }: { commit: CommitInfo }) {
           </div>
           <footer className="sc-commit-details-footer">
             <div className="sc-commit-byline">
-              <span>{commit.author} &lt;{commit.email}&gt;</span>
+              <span>
+                {commit.author} &lt;{commit.email}&gt;
+              </span>
               <time dateTime={commit.date}>{fullDate(commit.date)}</time>
             </div>
             <div className="sc-commit-hash-row">
@@ -106,13 +111,22 @@ export function CommitDetails({ commit }: { commit: CommitInfo }) {
                 title={copyStatus === "copied" ? "Commit hash copied" : "Copy commit hash"}
                 onClick={() => void copyHash()}
               >
-                {copyStatus === "copied"
-                  ? <CheckRegular size={14} aria-hidden="true" />
-                  : <CopyRegular size={14} aria-hidden="true" />}
+                {copyStatus === "copied" ? (
+                  <CheckRegular size={14} aria-hidden="true" />
+                ) : (
+                  <CopyRegular size={14} aria-hidden="true" />
+                )}
               </button>
             </div>
-            <span className={copyStatus === "failed" ? "sc-commit-copy-error" : "sr-only"} role="status">
-              {copyStatus === "copied" ? "Commit hash copied." : copyStatus === "failed" ? "Could not copy the commit hash." : ""}
+            <span
+              className={copyStatus === "failed" ? "sc-commit-copy-error" : "sr-only"}
+              role="status"
+            >
+              {copyStatus === "copied"
+                ? "Commit hash copied."
+                : copyStatus === "failed"
+                  ? "Could not copy the commit hash."
+                  : ""}
             </span>
           </footer>
         </div>

@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  findMatches,
-  locateOffset,
-  stepMatch,
-} from "../src/features/chat/find-model.ts";
+import { findMatches, locateOffset, stepMatch } from "../src/features/chat/find-model.ts";
 
 test("findMatches is case-insensitive and returns every occurrence", () => {
   assert.deepEqual(findMatches("Favicon and favicon.svg", "favicon"), [

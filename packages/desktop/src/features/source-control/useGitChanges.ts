@@ -16,7 +16,11 @@ export function useGitChanges({
   refreshToken: number;
 }) {
   const [loaded, setLoaded] = useState<LoadedChanges | null>(null);
-  const [failure, setFailure] = useState<{ workspace: string; revision: number; message: string } | null>(null);
+  const [failure, setFailure] = useState<{
+    workspace: string;
+    revision: number;
+    message: string;
+  } | null>(null);
   // Keep the previous result while a refresh is in flight so the badge does not
   // unmount between polls; a different workspace still reads as unknown.
   const changes = loaded?.workspace === workspace ? loaded.changes : null;
@@ -32,7 +36,8 @@ export function useGitChanges({
         }
       })
       .catch((error) => {
-        if (!cancelled) setFailure({ workspace, revision: refreshToken, message: errorText(error) });
+        if (!cancelled)
+          setFailure({ workspace, revision: refreshToken, message: errorText(error) });
       });
     return () => {
       cancelled = true;
@@ -40,6 +45,7 @@ export function useGitChanges({
   }, [enabled, workspace, refreshToken]);
 
   const changesReady = !!changes && loaded?.revision === refreshToken;
-  const changesError = failure?.workspace === workspace && failure.revision === refreshToken ? failure.message : "";
+  const changesError =
+    failure?.workspace === workspace && failure.revision === refreshToken ? failure.message : "";
   return { changes, changesError, changesReady };
 }

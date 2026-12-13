@@ -37,16 +37,10 @@ export function SkillsSettings({ workspace }: { workspace: string }) {
       <div className="skills-heading">
         {skills && skills.skills.length > 0 && !error && (
           <p className="field-hint">
-            {skills.skills.length}{" "}
-            {skills.skills.length === 1 ? "skill" : "skills"} found
+            {skills.skills.length} {skills.skills.length === 1 ? "skill" : "skills"} found
           </p>
         )}
-        <button
-          type="button"
-          onClick={refresh}
-          disabled={loading}
-          aria-label="Refresh skills"
-        >
+        <button type="button" onClick={refresh} disabled={loading} aria-label="Refresh skills">
           {loading ? "Scanning..." : "Refresh"}
         </button>
       </div>
@@ -62,10 +56,7 @@ export function SkillsSettings({ workspace }: { workspace: string }) {
       ) : (
         <>
           {skills.warnings.length > 0 && (
-            <details
-              className="skills-warnings"
-              open={skills.skills.length === 0}
-            >
+            <details className="skills-warnings" open={skills.skills.length === 0}>
               <summary>
                 {skills.warnings.length} warning
                 {skills.warnings.length === 1 ? "" : "s"}
@@ -89,9 +80,7 @@ export function SkillsSettings({ workspace }: { workspace: string }) {
                 <article className="skill-row" key={skill.name}>
                   <div className="skill-row-head">
                     <span className="skill-name">{skill.name}</span>
-                    <span className="skill-source">
-                      {sourceLabel(skill.source)}
-                    </span>
+                    <span className="skill-source">{sourceLabel(skill.source)}</span>
                   </div>
                   <p className="skill-description">{skill.description}</p>
                   <div className="skill-meta">

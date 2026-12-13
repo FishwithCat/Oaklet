@@ -166,17 +166,11 @@ test("Project preserves state across views and Queue hands failed merges to a ne
   assert.equal(find(`${tab("Changes")} .sc-tab-count`).textContent, "2");
 
   await act(async () => {
-    window.dispatchEvent(
-      new window.KeyboardEvent("keydown", { key: "p", metaKey: true }),
-    );
+    window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "p", metaKey: true }));
   });
   await click('.files-search-row[title="alpha.txt"]');
-  const editor = EditorView.findFromDOM(
-    await until(() => container.querySelector(".cm-editor")),
-  );
-  await act(() =>
-    editor.dispatch({ changes: { from: 0, insert: "unsaved " } }),
-  );
+  const editor = EditorView.findFromDOM(await until(() => container.querySelector(".cm-editor")));
+  await act(() => editor.dispatch({ changes: { from: 0, insert: "unsaved " } }));
   await click(tab("Changes"));
   assertTab("Changes");
   await click('section[aria-label="Changes"] .change[title="beta.txt"]');
@@ -196,19 +190,13 @@ test("Project preserves state across views and Queue hands failed merges to a ne
   );
   newLine = "updated patch";
   await click('button[aria-label="Refresh project"]');
-  assert.match(
-    find('section[aria-label="Changes"] .diff-scroll').textContent,
-    /updated patch/,
-  );
+  assert.match(find('section[aria-label="Changes"] .diff-scroll').textContent, /updated patch/);
 
   await click(tab("Commits"));
   await click('.sidebar button[aria-label="Chat"]');
   await click('.sidebar button[aria-label="Project"]');
   assertTab("Commits");
-  assert.match(
-    find(".sc-commit-trigger").getAttribute("aria-label"),
-    /Earlier/,
-  );
+  assert.match(find(".sc-commit-trigger").getAttribute("aria-label"), /Earlier/);
 
   await click('.sidebar button[aria-label="Chat"]');
   await click('a.file-link[href="beta.txt"]');
@@ -216,17 +204,11 @@ test("Project preserves state across views and Queue hands failed merges to a ne
   const linkedEditor = EditorView.findFromDOM(
     find('[aria-label="File contents: beta.txt"] .cm-editor'),
   );
-  assert.equal(
-    linkedEditor.state.doc.lineAt(linkedEditor.state.selection.main.from)
-      .number,
-    2,
-  );
+  assert.equal(linkedEditor.state.doc.lineAt(linkedEditor.state.selection.main.from).number, 2);
   assert.ok(
     requests.some(
       ([command, args]) =>
-        command === "files_read" &&
-        args.workspace === worktree &&
-        args.path === "beta.txt",
+        command === "files_read" && args.workspace === worktree && args.path === "beta.txt",
     ),
   );
   assert.ok(
@@ -240,16 +222,19 @@ test("Project preserves state across views and Queue hands failed merges to a ne
 
   await click('.sidebar button[aria-label="Queue Task"]');
   await click('.queue-actions [aria-haspopup="dialog"]');
-  const dialog = find('.queue-merge-modal');
-  const action = dialog.querySelector('button.primary');
+  const dialog = find(".queue-merge-modal");
+  const action = dialog.querySelector("button.primary");
   assert.equal(action.textContent, "Merge");
   await act(() => action.click());
   assert.equal(dialog.querySelector('[role="alert"]').textContent, mergeError);
-  assert.deepEqual([...dialog.querySelectorAll("button")].map((button) => button.textContent), ["Cancel", "Merge by Agent"]);
+  assert.deepEqual(
+    [...dialog.querySelectorAll("button")].map((button) => button.textContent),
+    ["Cancel", "Merge by Agent"],
+  );
   await act(() => action.click());
 
-  assert.equal(container.querySelector('.queue-merge-modal'), null);
-  assert.equal(find('.chat-pane').hidden, false);
+  assert.equal(container.querySelector(".queue-merge-modal"), null);
+  assert.equal(find(".chat-pane").hidden, false);
   assert.equal(sessionCount, 2);
   const [sent] = requests.filter(([command]) => command === "session_send");
   assert.equal(sent[1].sessionId, mergeChat.id);

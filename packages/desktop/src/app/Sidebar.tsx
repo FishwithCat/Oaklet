@@ -39,9 +39,7 @@ export function Sidebar({
     <aside className="sidebar">
       <button
         type="button"
-        className={`ghost icon-button new-chat${
-          view === "chat" ? " active" : ""
-        }`}
+        className={`ghost icon-button new-chat${view === "chat" ? " active" : ""}`}
         onClick={() => onSelectView("chat")}
         aria-label="Chat"
         title="Chat"
@@ -50,9 +48,7 @@ export function Sidebar({
       </button>
       <button
         type="button"
-        className={`ghost icon-button terminal-toggle${
-          view === "terminal" ? " active" : ""
-        }`}
+        className={`ghost icon-button terminal-toggle${view === "terminal" ? " active" : ""}`}
         onClick={() => onSelectView("terminal")}
         aria-label="Terminal"
         aria-pressed={view === "terminal"}
@@ -72,9 +68,7 @@ export function Sidebar({
       </button>
       <button
         type="button"
-        className={`ghost icon-button arch-toggle${
-          view === "architecture" ? " active" : ""
-        }`}
+        className={`ghost icon-button arch-toggle${view === "architecture" ? " active" : ""}`}
         onClick={() => onSelectView("architecture")}
         aria-label="Architecture"
         aria-pressed={view === "architecture"}
@@ -84,9 +78,7 @@ export function Sidebar({
       </button>
       <button
         type="button"
-        className={`ghost icon-button queue-toggle${
-          view === "queue" ? " active" : ""
-        }`}
+        className={`ghost icon-button queue-toggle${view === "queue" ? " active" : ""}`}
         onClick={() => onSelectView("queue")}
         aria-label="Queue Task"
         aria-pressed={view === "queue"}
@@ -97,14 +89,10 @@ export function Sidebar({
       <div className="sidebar-foot">
         <button
           type="button"
-          className={`ghost icon-button allow-all-chip${
-            allowAll ? " allow-all-on" : ""
-          }`}
+          className={`ghost icon-button allow-all-chip${allowAll ? " allow-all-on" : ""}`}
           onClick={onToggleAllowAll}
           aria-label={
-            allowAll
-              ? "Require approval for all commands"
-              : "Allow all commands without approval"
+            allowAll ? "Require approval for all commands" : "Allow all commands without approval"
           }
           aria-pressed={allowAll}
           title={

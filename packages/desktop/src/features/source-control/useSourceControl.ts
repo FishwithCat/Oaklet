@@ -1,7 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { errorText } from "../../shared/error-text";
-import { chooseReviewPath, sortReviewFiles, type ChangeInfo, type CommitInfo, type ReviewFile } from "./git-model";
+import {
+  chooseReviewPath,
+  sortReviewFiles,
+  type ChangeInfo,
+  type CommitInfo,
+  type ReviewFile,
+} from "./git-model";
 
 type RequestArgs = Record<string, unknown>;
 
@@ -15,9 +21,18 @@ export type ReviewTarget = {
   status: string;
 };
 
-function useRequest<T>(command: string, args: RequestArgs | null, revision: number, enabled: boolean) {
+function useRequest<T>(
+  command: string,
+  args: RequestArgs | null,
+  revision: number,
+  enabled: boolean,
+) {
   const [result, setResult] = useState<{
-    args: RequestArgs; revision: number; valueRevision: number; value: T | null; error: string;
+    args: RequestArgs;
+    revision: number;
+    valueRevision: number;
+    value: T | null;
+    error: string;
   } | null>(null);
   const current = result?.args === args ? result : null;
   const ready = current?.revision === revision;
@@ -28,20 +43,40 @@ function useRequest<T>(command: string, args: RequestArgs | null, revision: numb
     let cancelled = false;
     invoke<T>(command, args)
       .then((value) => {
-        if (!cancelled) setResult((previous) => ({
-          args, revision, value, error: "",
-          // A refresh with identical content keeps the current diff position.
-          valueRevision: previous?.args === args && Object.is(previous.value, value)
-            ? previous.valueRevision : revision,
-        }));
+        if (!cancelled)
+          setResult((previous) => ({
+            args,
+            revision,
+            value,
+            error: "",
+            // A refresh with identical content keeps the current diff position.
+            valueRevision:
+              previous?.args === args && Object.is(previous.value, value)
+                ? previous.valueRevision
+                : revision,
+          }));
       })
       .catch((error) => {
-        if (!cancelled) setResult({ args, revision, valueRevision: revision, value: null, error: errorText(error) });
+        if (!cancelled)
+          setResult({
+            args,
+            revision,
+            valueRevision: revision,
+            value: null,
+            error: errorText(error),
+          });
       });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [command, args, revision, enabled, loaded]);
 
-  return { value: current?.value ?? null, valueRevision: current?.valueRevision, error: ready ? current.error : "", ready };
+  return {
+    value: current?.value ?? null,
+    valueRevision: current?.valueRevision,
+    error: ready ? current.error : "",
+    ready,
+  };
 }
 
 function useSelection(files: ReviewFile[] | null) {
@@ -67,10 +102,10 @@ function useReviewPatch(
   const oldPath = file?.oldPath ?? null;
   const status = file?.status;
   const target = useMemo<ReviewTarget | null>(
-    () => path && status ? { path, hash, oldPath, status, workspace } : null,
+    () => (path && status ? { path, hash, oldPath, status, workspace } : null),
     [path, hash, oldPath, status, workspace],
   );
-  const args = useMemo(() => target ? { target, workspace } : null, [target, workspace]);
+  const args = useMemo(() => (target ? { target, workspace } : null), [target, workspace]);
   const patch = useRequest<string>("git_review_diff", args, revision, enabled);
   return { target, patch: patch.value, diffError: patch.error, diffRevision: patch.valueRevision };
 }
@@ -103,18 +138,33 @@ export function useSourceControl({
   useLayoutEffect(() => {
     if (commitHash && commitHash !== selectedCommit) setSelectedCommit(commitHash);
   }, [commitHash, selectedCommit]);
-  const commitArgs = useMemo(() => commitHash ? { hash: commitHash, workspace } : null, [commitHash, workspace]);
-  const commitFiles = useRequest<ReviewFile[]>("git_commit_files", commitArgs, commitRevision, commitsActive);
+  const commitArgs = useMemo(
+    () => (commitHash ? { hash: commitHash, workspace } : null),
+    [commitHash, workspace],
+  );
+  const commitFiles = useRequest<ReviewFile[]>(
+    "git_commit_files",
+    commitArgs,
+    commitRevision,
+    commitsActive,
+  );
   const entries = isHistory ? commitFiles.value : changes;
   const files = useMemo(() => entries && sortReviewFiles(entries), [entries]);
   const selection = useSelection(files);
   const review = useReviewPatch(
-    workspace, selection.file, commitHash ?? null,
-    isHistory ? commitRevision : refreshToken, active && (isHistory || changesReady),
+    workspace,
+    selection.file,
+    commitHash ?? null,
+    isHistory ? commitRevision : refreshToken,
+    active && (isHistory || changesReady),
   );
 
   return {
-    commits, commit, setSelectedCommit, files, selection,
+    commits,
+    commit,
+    setSelectedCommit,
+    files,
+    selection,
     ...review,
     error: log.error,
     loading: isHistory && !log.ready,

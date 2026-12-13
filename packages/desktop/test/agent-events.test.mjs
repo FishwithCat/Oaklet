@@ -30,23 +30,26 @@ test("registers every agent event and releases all listeners", async () => {
 
   const release = await subscribeAgentEvents(handlers(), register);
 
-  assert.deepEqual([...registered.keys()], [
-    "agent:delta",
-    "agent:reasoning",
-    "agent:stream_reset",
-    "agent:tool_start",
-    "agent:tool_result",
-    "agent:approval",
-    "agent:approval_resolved",
-    "agent:done",
-    "agent:context",
-    "agent:usage",
-    "agent:error",
-    "agent:stopped",
-    "agent:pending",
-    "agent:steered",
-    "agent:recorded",
-  ]);
+  assert.deepEqual(
+    [...registered.keys()],
+    [
+      "agent:delta",
+      "agent:reasoning",
+      "agent:stream_reset",
+      "agent:tool_start",
+      "agent:tool_result",
+      "agent:approval",
+      "agent:approval_resolved",
+      "agent:done",
+      "agent:context",
+      "agent:usage",
+      "agent:error",
+      "agent:stopped",
+      "agent:pending",
+      "agent:steered",
+      "agent:recorded",
+    ],
+  );
 
   release();
   assert.deepEqual(released, [...registered.keys()]);
@@ -90,10 +93,7 @@ test("a failed registration releases the listeners that already succeeded", asyn
     return () => released.push(event);
   };
 
-  await assert.rejects(
-    subscribeAgentEvents(handlers(), register),
-    /listen failed/,
-  );
+  await assert.rejects(subscribeAgentEvents(handlers(), register), /listen failed/);
   assert.deepEqual(released, ["agent:delta", "agent:reasoning"]);
 });
 

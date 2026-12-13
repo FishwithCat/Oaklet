@@ -4,7 +4,15 @@ import { errorText } from "../../shared/error-text";
 
 type PreviewLink = { id: string; url: string };
 
-export function HtmlPreview({ workspace, path, content }: { workspace: string; path: string; content: string }) {
+export function HtmlPreview({
+  workspace,
+  path,
+  content,
+}: {
+  workspace: string;
+  path: string;
+  content: string;
+}) {
   const [url, setUrl] = useState<string>();
   const [error, setError] = useState("");
 
@@ -12,8 +20,12 @@ export function HtmlPreview({ workspace, path, content }: { workspace: string; p
     let closed = false;
     const preview = invoke<PreviewLink>("files_preview_start", { workspace, path, content });
     void preview.then(
-      ({ url }) => { if (!closed) setUrl(url); },
-      (err) => { if (!closed) setError(errorText(err)); },
+      ({ url }) => {
+        if (!closed) setUrl(url);
+      },
+      (err) => {
+        if (!closed) setError(errorText(err));
+      },
     );
     return () => {
       closed = true;
@@ -21,7 +33,24 @@ export function HtmlPreview({ workspace, path, content }: { workspace: string; p
     };
   }, [workspace, path, content]);
 
-  if (error) return <p className="files-error" role="alert">{error}</p>;
-  if (!url) return <div className="files-empty files-placeholder" role="status">Loading preview…</div>;
-  return <iframe className="files-html-preview" title={`Preview of ${path}`} src={url} sandbox="allow-scripts" />;
+  if (error)
+    return (
+      <p className="files-error" role="alert">
+        {error}
+      </p>
+    );
+  if (!url)
+    return (
+      <div className="files-empty files-placeholder" role="status">
+        Loading preview…
+      </div>
+    );
+  return (
+    <iframe
+      className="files-html-preview"
+      title={`Preview of ${path}`}
+      src={url}
+      sandbox="allow-scripts"
+    />
+  );
 }

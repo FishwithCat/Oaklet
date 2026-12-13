@@ -30,7 +30,9 @@ export function ContextMenu({
     if (!element) return;
     element.style.left = `${Math.max(4, Math.min(x, window.innerWidth - element.offsetWidth - 4))}px`;
     element.style.top = `${Math.max(4, Math.min(y, window.innerHeight - element.offsetHeight - 4))}px`;
-    element.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+    element
+      .querySelector<HTMLButtonElement>("button:not(:disabled)")
+      ?.focus({ preventScroll: true });
   }, [x, y]);
 
   useEffect(() => {
@@ -67,11 +69,20 @@ export function ContextMenu({
     const last = buttons.length - 1;
     let next: number;
     switch (event.key) {
-      case "ArrowDown": next = index === last ? 0 : index + 1; break;
-      case "ArrowUp": next = index <= 0 ? last : index - 1; break;
-      case "Home": next = 0; break;
-      case "End": next = last; break;
-      default: return;
+      case "ArrowDown":
+        next = index === last ? 0 : index + 1;
+        break;
+      case "ArrowUp":
+        next = index <= 0 ? last : index - 1;
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = last;
+        break;
+      default:
+        return;
     }
     event.preventDefault();
     buttons[next]?.focus();
