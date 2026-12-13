@@ -68,16 +68,6 @@ export function Sidebar({
       </button>
       <button
         type="button"
-        className={`ghost icon-button arch-toggle${view === "architecture" ? " active" : ""}`}
-        onClick={() => onSelectView("architecture")}
-        aria-label="Architecture"
-        aria-pressed={view === "architecture"}
-        title="Architecture"
-      >
-        <LighthouseRegular size={18} />
-      </button>
-      <button
-        type="button"
         className={`ghost icon-button queue-toggle${view === "queue" ? " active" : ""}`}
         onClick={() => onSelectView("queue")}
         aria-label="Queue Task"
@@ -85,6 +75,16 @@ export function Sidebar({
         title="Queue Task"
       >
         <RocketRegular size={18} />
+      </button>
+      <button
+        type="button"
+        className={`ghost icon-button arch-toggle${view === "architecture" ? " active" : ""}`}
+        onClick={() => onSelectView("architecture")}
+        aria-label="Architecture"
+        aria-pressed={view === "architecture"}
+        title="Architecture"
+      >
+        <LighthouseRegular size={18} />
       </button>
       <div className="sidebar-foot">
         <button
