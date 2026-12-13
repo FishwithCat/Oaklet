@@ -2,6 +2,9 @@ node_modules
 dist
 .data
 .grill
+.agents
+.worktrees
 .pnpm-store
 pnpm-lock.yaml
 packages/core/target
+packages/core/gen
