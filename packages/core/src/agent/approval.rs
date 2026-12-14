@@ -140,15 +140,44 @@ pub(crate) fn approve_tool(
     allow: bool,
     always: bool,
 ) -> Result<(), String> {
+    resolve(&state, &request_id, allow, always, Some(window.label()))
+}
+
+/// Resolve an approval from the headless TUI, which has no webview window.
+pub(crate) fn resolve_headless(
+    state: &SharedState,
+    request_id: &str,
+    allow: bool,
+    always: bool,
+) -> Result<(), String> {
+    resolve(state, request_id, allow, always, None)
+}
+
+/// The first approval waiting for `window`, with the run that requested it.
+pub(crate) fn pending_for(state: &SharedState, window: &str) -> Option<(String, String)> {
+    let approvals = state.approvals.lock().ok()?;
+    approvals
+        .iter()
+        .find(|(_, pending)| pending.window == window)
+        .map(|(id, pending)| (id.clone(), pending.run_id.clone()))
+}
+
+fn resolve(
+    state: &SharedState,
+    request_id: &str,
+    allow: bool,
+    always: bool,
+    window: Option<&str>,
+) -> Result<(), String> {
     let mut approvals = state
         .approvals
         .lock()
         .map_err(|_| "Agent state is unavailable.".to_string())?;
-    let Some(pending) = approvals.remove(&request_id) else {
+    let Some(pending) = approvals.remove(request_id) else {
         return Err("This approval request has expired.".into());
     };
-    if pending.window != window.label() {
-        approvals.insert(request_id, pending);
+    if window.is_some_and(|window| pending.window != window) {
+        approvals.insert(request_id.to_string(), pending);
         return Err("This approval request belongs to another window.".into());
     }
     drop(approvals);
@@ -219,6 +248,30 @@ mod tests {
     use super::*;
     use crate::store::Store;
     use crate::workspace::worktrees::{Checkout, SessionWorktree};
+
+    #[test]
+    fn resolves_a_headless_approval() {
+        let (state, _store, root) = crate::chat::test_support::state(crate::AppConfig::default());
+        let (sender, receiver) = oneshot::channel();
+        state.approvals.lock().unwrap().insert(
+            "request".into(),
+            PendingApproval {
+                run_id: "run".into(),
+                window: "tui".into(),
+                workspace: root.clone(),
+                sender,
+            },
+        );
+        assert_eq!(
+            pending_for(&state, "tui"),
+            Some(("request".into(), "run".into()))
+        );
+        resolve_headless(&state, "request", true, true).unwrap();
+        assert!(receiver.blocking_recv().unwrap());
+        assert!(pending_for(&state, "tui").is_none());
+        assert!(state.command_allow_all.lock().unwrap().contains(&root));
+        std::fs::remove_dir_all(root).ok();
+    }
 
     #[test]
     fn auto_approves_only_commands_in_the_granted_workspace_or_its_worktrees() {

@@ -431,7 +431,7 @@ async fn verify_confirmation(
     let model = verify_baseline(workspace, validation).await?;
     let node = architecture::find_node()
         .ok_or("LikeC4 requires the bundled Node.js runtime to recheck this architecture draft.")?;
-    let helper = architecture::find_helper(app)
+    let helper = architecture::find_helper(Some(app))
         .ok_or("The LikeC4 compiler helper is missing. Reinstall Oaklet.")?;
     let draft = crate::tools::draft_path(&model.root, &model.sources);
     let request = json!({

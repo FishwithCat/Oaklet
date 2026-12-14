@@ -229,7 +229,7 @@ pub async fn load(
     };
 
     let node = find_node();
-    let helper = find_helper(&app);
+    let helper = find_helper(Some(&app));
     let runtime = runtime_status_for(node.as_deref(), helper.as_deref());
     if !runtime.ready {
         return Ok(fallback_result(
@@ -452,7 +452,7 @@ pub(crate) async fn plan_compare(
                 .into(),
         );
     };
-    let Some(helper) = find_helper(app) else {
+    let Some(helper) = find_helper(Some(app)) else {
         return Err("The LikeC4 compiler helper is missing. Reinstall Oaklet.".into());
     };
     let model_root = model.root.clone();

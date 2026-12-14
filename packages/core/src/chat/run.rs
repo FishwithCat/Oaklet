@@ -83,6 +83,38 @@ pub(super) fn start_run(
     Ok(view)
 }
 
+/// Start a user turn for the headless TUI, which owns no window.
+pub(crate) fn start_headless_run(
+    state: &SharedState,
+    session_id: &str,
+    config: crate::AppConfig,
+    turn: NewUserTurn,
+) -> Result<SessionView, String> {
+    let (cancel_handle, cancel) = CancelHandle::new();
+    let run = prepare_run(
+        state,
+        super::headless::WINDOW,
+        session_id,
+        RunTrigger::User,
+        config,
+        RunInput::Direct(turn),
+        cancel,
+        cancel_handle,
+        None,
+        None,
+        None,
+    )?
+    .expect("A direct run always has an input");
+    let view = run
+        .ctx
+        .view
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    run.spawn_headless();
+    Ok(view)
+}
+
 /// Start the execution run for a queued task.
 ///
 /// Task id travels beside the `Copy` trigger so `RunContext` can settle the
@@ -371,6 +403,27 @@ fn prepare_run(
 }
 
 impl PreparedRun {
+    /// Run without a Tauri app handle: no window events, approvals resolve
+    /// through the shared approval map, and job notices queue for the next turn.
+    fn spawn_headless(self) {
+        let Self {
+            ctx,
+            config,
+            messages,
+            cancel,
+        } = self;
+        let recovery_ctx = ctx.clone();
+        let recovery_messages = messages.clone();
+        tauri::async_runtime::spawn(async move {
+            settle_on_panic(
+                crate::agent::run(config, messages, cancel, ctx),
+                recovery_ctx,
+                recovery_messages,
+            )
+            .await;
+        });
+    }
+
     fn spawn(self, app: AppHandle) {
         let Self {
             mut ctx,
@@ -591,8 +644,9 @@ impl PartialReply {
 }
 
 impl RunContext {
-    pub fn app(&self) -> &AppHandle {
-        self.app.as_ref().expect("Desktop runs have an app handle")
+    /// The desktop app handle, or `None` for a headless TUI run.
+    pub fn app(&self) -> Option<&AppHandle> {
+        self.app.as_ref()
     }
 
     pub fn state(&self) -> &SharedState {

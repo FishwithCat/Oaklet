@@ -4,25 +4,39 @@ use std::path::Path;
 
 use tauri::{AppHandle, Manager};
 
+/// Shell commands the app installs side by side.
+const COMMANDS: [&str; 2] = ["oak", "oak-tui"];
+
 #[tauri::command]
 pub(crate) fn install_cli(app: AppHandle) -> Result<(), String> {
-    let launcher = app
+    let binaries = app
         .path()
         .resource_dir()
         .map_err(|error| error.to_string())?
-        .join("../MacOS/oak");
-    if !launcher.is_file() {
-        return Err("Open the installed Oaklet.app to install the shell command.".into());
-    }
-    let link = app
+        .join("../MacOS");
+    let link_dir = app
         .path()
         .home_dir()
         .map_err(|error| error.to_string())?
-        .join(".local/bin/oak");
-    // shortcut: the link targets this bundle path, reinstall it if the app moves.
-    let launcher = launcher.canonicalize().map_err(|error| error.to_string())?;
-    install_link(&launcher, &link)
-        .map_err(|error| format!("Could not install {}: {error}", link.display()))
+        .join(".local/bin");
+    install_commands(&binaries, &link_dir)
+        .map_err(|error| format!("Could not install the Oaklet commands: {error}"))
+}
+
+fn install_commands(binaries: &Path, link_dir: &Path) -> io::Result<()> {
+    for name in COMMANDS {
+        let launcher = binaries.join(name);
+        if !launcher.is_file() {
+            return Err(io::Error::new(
+                ErrorKind::NotFound,
+                "Open the installed Oaklet.app to install the shell commands.",
+            ));
+        }
+        // shortcut: the link targets this bundle path, reinstall it if the app moves.
+        let launcher = launcher.canonicalize()?;
+        install_link(&launcher, &link_dir.join(name))?;
+    }
+    Ok(())
 }
 
 fn install_link(launcher: &Path, link: &Path) -> io::Result<()> {
@@ -36,7 +50,10 @@ fn install_link(launcher: &Path, link: &Path) -> io::Result<()> {
             }
             Err(io::Error::new(
                 ErrorKind::AlreadyExists,
-                "Move or remove the existing command before installing.",
+                format!(
+                    "Move or remove the existing command at {} before installing.",
+                    link.display()
+                ),
             ))
         }
         result => result,
@@ -45,24 +62,50 @@ fn install_link(launcher: &Path, link: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
+
     use super::*;
 
-    #[test]
-    fn installs_idempotently_without_replacing_an_existing_command() {
-        let root = crate::tools::test_support::temp_root("cli");
-        let launcher = root.join("Oaklet Test.app/Contents/MacOS/oak");
-        let link = root.join(".local/bin/oak");
-        install_link(&launcher, &link).unwrap();
-        install_link(&launcher, &link).unwrap();
-        assert_eq!(std::fs::read_link(&link).unwrap(), launcher);
+    fn binaries(root: &Path) -> PathBuf {
+        let binaries = root.join("Oaklet Test.app/Contents/MacOS");
+        std::fs::create_dir_all(&binaries).unwrap();
+        for name in COMMANDS {
+            std::fs::write(binaries.join(name), name).unwrap();
+        }
+        binaries
+    }
 
-        std::fs::remove_file(&link).unwrap();
-        std::fs::write(&link, "existing command").unwrap();
+    #[test]
+    fn installs_both_commands_idempotently() {
+        let root = crate::tools::test_support::temp_root("cli");
+        let binaries = binaries(&root);
+        let link_dir = root.join(".local/bin");
+        install_commands(&binaries, &link_dir).unwrap();
+        install_commands(&binaries, &link_dir).unwrap();
+        for name in COMMANDS {
+            assert_eq!(
+                std::fs::read_link(link_dir.join(name)).unwrap(),
+                binaries.join(name).canonicalize().unwrap()
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn refuses_to_replace_an_existing_command() {
+        let root = crate::tools::test_support::temp_root("cli-existing");
+        let binaries = binaries(&root);
+        let link_dir = root.join(".local/bin");
+        std::fs::create_dir_all(&link_dir).unwrap();
+        std::fs::write(link_dir.join("oak-tui"), "existing command").unwrap();
         assert_eq!(
-            install_link(&launcher, &link).unwrap_err().kind(),
+            install_commands(&binaries, &link_dir).unwrap_err().kind(),
             ErrorKind::AlreadyExists
         );
-        assert_eq!(std::fs::read_to_string(link).unwrap(), "existing command");
+        assert_eq!(
+            std::fs::read_to_string(link_dir.join("oak-tui")).unwrap(),
+            "existing command"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 }

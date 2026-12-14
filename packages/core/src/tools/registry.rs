@@ -27,13 +27,15 @@ impl ToolRegistry {
     /// Tools that need host state beyond the workspace: MCP servers (including
     /// LikeC4) and, when a search key is configured, web search.
     pub async fn with_host_tools(
-        app: &tauri::AppHandle,
+        app: Option<&tauri::AppHandle>,
         config: &crate::AppConfig,
         cancel: &Cancel,
     ) -> Self {
         let mut registry = Self::new();
         let workspace = PathBuf::from(&config.workspace);
-        let home = app.path().home_dir().ok();
+        let home = app
+            .and_then(|app| app.path().home_dir().ok())
+            .or_else(crate::shared::paths::home_dir);
         let catalog = tauri::async_runtime::spawn_blocking(move || {
             skill::SkillCatalog::discover(&workspace, home.as_deref())
         })

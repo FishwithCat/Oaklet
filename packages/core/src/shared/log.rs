@@ -8,9 +8,12 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 static PATH: OnceLock<PathBuf> = OnceLock::new();
+/// The terminal UI owns the screen, so its in-process logs go only to the file.
+static CONSOLE: AtomicBool = AtomicBool::new(true);
 
 /// Send key logs to `path`, creating its directory. Call once at startup.
 pub fn init(path: PathBuf) {
@@ -20,9 +23,16 @@ pub fn init(path: PathBuf) {
     let _ = PATH.set(path);
 }
 
+/// Stop or resume writing key lines to stderr.
+pub fn set_console(enabled: bool) {
+    CONSOLE.store(enabled, Ordering::Relaxed);
+}
+
 /// Record one key line on stderr and, once initialized, in the log file.
 pub fn key(message: fmt::Arguments<'_>) {
-    eprintln!("{message}");
+    if CONSOLE.load(Ordering::Relaxed) {
+        eprintln!("{message}");
+    }
     if let Some(path) = PATH.get() {
         append(path, message);
     }

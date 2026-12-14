@@ -1,5 +1,69 @@
 use std::path::{Path, PathBuf};
 
+/// The user's home directory, used when no Tauri app handle is available.
+pub(crate) fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+/// Base directory for Oaklet's database, spill files and other user data.
+///
+/// Mirrors Tauri's `app_data_dir` for headless runs. `OAKLET_HOME` overrides it
+/// for tests and portable setups.
+pub(crate) fn app_data_dir() -> PathBuf {
+    if let Some(root) = std::env::var_os("OAKLET_HOME") {
+        return PathBuf::from(root);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        home_dir()
+            .unwrap_or_default()
+            .join("Library")
+            .join("Application Support")
+            .join("com.oaklet.desktop")
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .or_else(|| home_dir().map(|home| home.join("AppData").join("Roaming")))
+            .unwrap_or_default()
+            .join("com.oaklet.desktop")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| home_dir().map(|home| home.join(".local").join("share")))
+            .unwrap_or_default()
+            .join("com.oaklet.desktop")
+    }
+}
+
+/// Base directory for Oaklet's settings file, matching `app_config_dir`.
+pub(crate) fn app_config_dir() -> PathBuf {
+    if std::env::var_os("OAKLET_HOME").is_some() {
+        return app_data_dir();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        app_data_dir()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        app_data_dir()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| home_dir().map(|home| home.join(".config")))
+            .unwrap_or_default()
+            .join("com.oaklet.desktop")
+    }
+}
+
 pub(crate) fn workspace_identity(path: &Path) -> PathBuf {
     #[cfg(windows)]
     {

@@ -8,6 +8,7 @@ mod store;
 mod tasks;
 mod terminal;
 mod tools;
+pub mod tui;
 mod workspace;
 
 pub use agent::approval::PendingApproval;

@@ -6,6 +6,7 @@
 //! the user turn is appended when the run starts and the rest when it ends.
 
 pub(crate) mod commands;
+pub(crate) mod headless;
 mod input;
 mod manual_compaction;
 mod mentions;
@@ -16,7 +17,7 @@ pub(crate) mod worktree;
 
 pub use input::IncomingAttachment;
 pub use notices::JobNotice;
-pub(crate) use notices::job_settled;
+pub(crate) use notices::{job_settled, job_settled_headless};
 pub use run::RunContext;
 pub(crate) use run::include_card_steers;
 #[cfg(test)]
@@ -359,6 +360,17 @@ impl ChatState {
 
     pub fn open(path: &Path) -> Result<Self, String> {
         Self::from_store(Store::open(path)?)
+    }
+
+    /// Open the store without interrupting runs owned by another process.
+    ///
+    /// The TUI shares the desktop database; recovering stale runs on launch
+    /// would mark a live desktop reply as interrupted.
+    pub(crate) fn open_shared(path: &Path) -> Result<Self, String> {
+        Ok(Self {
+            store: Store::open(path)?,
+            live: Mutex::new(ChatLive::default()),
+        })
     }
 
     pub(crate) fn from_store(store: Store) -> Result<Self, String> {

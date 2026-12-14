@@ -152,7 +152,7 @@ fn scan(
 
 async fn registry_tools(app: &AppHandle, config: &crate::AppConfig) -> ToolRegistry {
     let (_handle, cancel) = CancelHandle::new();
-    ToolRegistry::with_host_tools(app, config, &cancel).await
+    ToolRegistry::with_host_tools(Some(app), config, &cancel).await
 }
 
 #[tauri::command]

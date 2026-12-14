@@ -430,11 +430,15 @@ async fn workspace_tools(ctx: &RunContext, config: &AppConfig, cancel: &Cancel) 
     tools.set_access(ctx.access().clone());
     tools.set_planning_scope(ctx.planning_scope().cloned());
     tools.set_approved_plan(ctx.confirmed_plan());
-    if ctx.task_id().is_none() {
+    // Worktrees need the desktop app state to generate names and emit change
+    // events; a headless TUI leaves the two tools out.
+    if ctx.task_id().is_none()
+        && let Some(app) = ctx.app()
+    {
         for exiting in [false, true] {
             tools.push(Box::new(crate::tools::worktree::WorktreeTool {
                 store: ctx.store(),
-                app: ctx.app().clone(),
+                app: app.clone(),
                 exiting,
             }));
         }
@@ -445,7 +449,7 @@ async fn workspace_tools(ctx: &RunContext, config: &AppConfig, cancel: &Cancel) 
             run: Some(ctx.clone()),
             task_id: task_id.to_string(),
             step,
-            app: Some(ctx.app().clone()),
+            app: ctx.app().cloned(),
             window: ctx.window_label().to_string(),
         }));
     }

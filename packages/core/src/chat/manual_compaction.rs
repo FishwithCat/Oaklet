@@ -53,7 +53,7 @@ pub(super) async fn compact_session(
     if base.is_empty() {
         return Ok((load_window(state, session_id).await?, 0, 0, false));
     }
-    let mut tools = crate::tools::ToolRegistry::with_host_tools(app, &config, cancel).await;
+    let mut tools = crate::tools::ToolRegistry::with_host_tools(Some(app), &config, cancel).await;
     let history = crate::tools::history::HistoryRead::new(
         state.chat.store.clone(),
         session_id.into(),

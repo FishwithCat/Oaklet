@@ -139,15 +139,16 @@ function ShellCommandSettings() {
   return (
     <div className="shell-command-settings">
       <button type="button" onClick={install} disabled={status === "installing"}>
-        {status === "installing" ? "Installing..." : "Install oak command"}
+        {status === "installing" ? "Installing..." : "Install oak commands"}
       </button>
       <p className="field-hint">
-        Installs to <code>~/.local/bin</code>. Add that directory to your shell's PATH if needed,
-        then run <code>oak .</code> from a project folder.
+        Installs <code>oak</code> and <code>oak-tui</code> to <code>~/.local/bin</code>. Add that
+        directory to your shell's PATH if needed. Run <code>oak .</code> to open the desktop app, or{" "}
+        <code>oak-tui .</code> to chat in the terminal.
       </p>
       {status === "installed" && (
         <p className="field-hint" role="status">
-          Command installed.
+          Commands installed.
         </p>
       )}
       {status && typeof status === "object" && (

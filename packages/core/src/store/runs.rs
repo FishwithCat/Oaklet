@@ -261,6 +261,17 @@ impl Store {
         })
     }
 
+    /// Whether another process left a run marked running for this session.
+    pub fn has_running_run(&self, session_id: &str) -> Result<bool, String> {
+        let conn = self.connection()?;
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM runs WHERE session_id = ?1 AND status = 'running')",
+            [session_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| format!("Could not read the session run: {error}"))
+    }
+
     /// Runs cannot resume after a restart; mark them and leave a visible notice
     /// instead of a transcript that stops without explanation.
     pub fn interrupt_stale_runs(&self, now: i64, notice: &Value) -> Result<usize, String> {

@@ -27,17 +27,26 @@ If macOS or Windows blocks the installer or first launch, see
 
 ### Open a workspace from the terminal
 
-- **macOS** — In **Settings → Commands**, click **Install oak command**.
-  The command is installed in `~/.local/bin`. If that directory is missing from
-  your `PATH`, add `export PATH="$HOME/.local/bin:$PATH"` to your shell's startup
-  file (`~/.zshrc` for zsh), then open a new terminal. If you move Oaklet.app,
-  remove the old link at `~/.local/bin/oak` and install the command again.
-- **Windows** — Add the folder containing `oak.exe` to your user `Path` in
-  **Edit environment variables for your account**, then open a new terminal.
-- **Ubuntu** — The `.deb` package puts `oak` on your `PATH`.
+- **macOS** — In **Settings → Commands**, click **Install oak commands**.
+  `oak` and `oak-tui` are installed in `~/.local/bin`. If that directory is
+  missing from your `PATH`, add `export PATH="$HOME/.local/bin:$PATH"` to your
+  shell's startup file (`~/.zshrc` for zsh), then open a new terminal. If you
+  move Oaklet.app, remove the old links in `~/.local/bin` and install the
+  commands again.
+- **Windows** — Add the folder containing `oak.exe` and `oak-tui.exe` to your
+  user `Path` in **Edit environment variables for your account**, then open a
+  new terminal.
+- **Ubuntu** — The `.deb` package puts `oak` and `oak-tui` on your `PATH`.
 
 Run `oak .` in your project, or run `oak "/path/to/My Project"` to open
-another folder. Oaklet focuses the workspace window if it's already open.
+another folder in the desktop app. Oaklet focuses the workspace window if it's
+already open.
+
+Run `oak-tui .` to work with the same agent, sessions, and settings in a
+terminal instead: a full-screen transcript, a composer, and tool approvals.
+It starts a new chat by default; use `/sessions` or `/resume <id>` to reopen a
+stored one, and `/help` for the keys and commands. The terminal UI is
+chat-only — use the desktop app for Files, Source Control, Terminal, and Queue.
 
 ## Start your first chat
 

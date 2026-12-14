@@ -143,6 +143,7 @@ jobs:
           bundle="packages/core/target/$TARGET/release/bundle"
           app="$bundle/macos/Oaklet.app"
           test -x "$app/Contents/MacOS/oak"
+          test -x "$app/Contents/MacOS/oak-tui"
           actual_arch="$(lipo -archs "$app/Contents/MacOS/oaklet")"
           echo "Expected $ARCH, built $actual_arch"
           test "$actual_arch" = "$ARCH"

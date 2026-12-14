@@ -125,6 +125,23 @@ pub(super) fn record_card_job(
     Ok(item)
 }
 
+/// Queue a settled job for the next headless turn.
+///
+/// The TUI has no window to wake, so the notice waits in the session's queue
+/// and joins the model history at the next turn's first step.
+pub(crate) fn job_settled_headless(state: &SharedState, job: crate::tools::jobs::JobSettled) {
+    let notice = JobNotice {
+        message: job_notice(&job),
+    };
+    let session_id = job.owner.session_id;
+    if matches!(
+        state.chat.store.session_kind(&session_id),
+        Ok(Some(SessionKind::Chat))
+    ) {
+        queue_notice(&state.chat, &session_id, notice);
+    }
+}
+
 /// Open one turn on an idle session so it reads a settled job's result.
 fn wake_notice(
     app: &AppHandle,
@@ -211,8 +228,14 @@ pub(super) fn resume_notices(ctx: &RunContext) {
     let notice = JobNotice {
         message: json!({ "role": "user", "content": [{ "type": "text", "text": text }] }),
     };
+    let Some(app) = ctx.app() else {
+        // A headless TUI has no window to wake; the next user turn drains the
+        // queued notice at its first step.
+        queue_notice(chat, ctx.session_id(), notice);
+        return;
+    };
     if let Err(error) = wake_notice(
-        ctx.app(),
+        app,
         ctx.state(),
         ctx.window_label(),
         ctx.session_id(),

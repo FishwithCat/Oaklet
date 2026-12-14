@@ -151,6 +151,10 @@ jobs:
           if (-not (Test-Path $cli -PathType Leaf)) {
             throw "No oak command was built."
           }
+          $tui = Join-Path "packages/core/target/$env:TARGET/release" "oak-tui.exe"
+          if (-not (Test-Path $tui -PathType Leaf)) {
+            throw "No oak-tui command was built."
+          }
 
           if ($env:WINDOWS_CERTIFICATE) {
             if (-not $env:WINDOWS_CERTIFICATE_THUMBPRINT) {
@@ -160,6 +164,7 @@ jobs:
             $binaries = @(
               (Join-Path "packages/core/target/$env:TARGET/release" "oaklet.exe"),
               $cli,
+              $tui,
               (Join-Path "packages/core/target/$env:TARGET/release" "oaklet-node.exe")
             )
             foreach ($file in @($installer.FullName) + $binaries) {

@@ -171,7 +171,7 @@ pub(super) fn helper_ready(helper: &Path) -> bool {
             .is_file()
 }
 
-pub(crate) fn find_helper(app: &AppHandle) -> Option<PathBuf> {
+pub(crate) fn find_helper(app: Option<&AppHandle>) -> Option<PathBuf> {
     if let Some(path) = env::var_os("OAKLET_ARCHITECTURE_HELPER") {
         let path = PathBuf::from(path);
         if helper_ready(&path) {
@@ -180,7 +180,7 @@ pub(crate) fn find_helper(app: &AppHandle) -> Option<PathBuf> {
     }
 
     let mut candidates = Vec::new();
-    if let Ok(resource_directory) = app.path().resource_dir() {
+    if let Some(resource_directory) = app.and_then(|app| app.path().resource_dir().ok()) {
         candidates.push(resource_directory.join("architecture-helper"));
     }
     #[cfg(debug_assertions)]
@@ -204,7 +204,7 @@ pub(crate) fn find_helper(app: &AppHandle) -> Option<PathBuf> {
 
 pub(super) fn runtime_status(app: &AppHandle) -> RuntimeStatus {
     let node = find_node();
-    let helper = find_helper(app);
+    let helper = find_helper(Some(app));
     runtime_status_for(node.as_deref(), helper.as_deref())
 }
 
