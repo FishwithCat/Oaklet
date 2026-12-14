@@ -18,7 +18,7 @@ import { BranchMenu } from "../features/source-control/BranchMenu";
 import { SourceControl } from "../features/source-control/SourceControl";
 import { useGitBranch } from "../features/source-control/useGitBranch";
 import { useGitChanges } from "../features/source-control/useGitChanges";
-import { Terminal, type TerminalHandle } from "../features/terminal/Terminal";
+import type { TerminalHandle } from "../features/terminal/Terminal";
 import Files, { type FilesHandle } from "../features/files/Files";
 import { Queue } from "../features/queue/Queue";
 import type { TaskMergeResult } from "../features/queue/queue-model";
@@ -33,6 +33,10 @@ import type { AppConfig } from "../features/settings/config";
 import "../styles/index.css";
 
 const Architecture = lazy(() => import("../features/architecture/Architecture"));
+// xterm is heavy and the terminal starts hidden; keep it out of the initial bundle.
+const Terminal = lazy(() =>
+  import("../features/terminal/Terminal").then((module) => ({ default: module.Terminal })),
+);
 const projectTabs = { files: "Files", changes: "Changes", commits: "Commits" } as const;
 type ProjectTab = keyof typeof projectTabs;
 
@@ -558,19 +562,21 @@ function App() {
           }}
         />
 
-        {terminalWorkspaces.map((directory) => (
-          <Terminal
-            key={directory}
-            ref={(handle) => {
-              if (handle) terminalRefs.current.set(directory, handle);
-              else terminalRefs.current.delete(directory);
-            }}
-            workspace={directory}
-            active={view === "terminal" && directory === viewWorkspace && !worktreeInfo?.missing}
-            onClose={() => selectView("chat")}
-            onQuote={quoteInChat}
-          />
-        ))}
+        <Suspense fallback={null}>
+          {terminalWorkspaces.map((directory) => (
+            <Terminal
+              key={directory}
+              ref={(handle) => {
+                if (handle) terminalRefs.current.set(directory, handle);
+                else terminalRefs.current.delete(directory);
+              }}
+              workspace={directory}
+              active={view === "terminal" && directory === viewWorkspace && !worktreeInfo?.missing}
+              onClose={() => selectView("chat")}
+              onQuote={quoteInChat}
+            />
+          ))}
+        </Suspense>
 
         {view === "project" && (
           <>
