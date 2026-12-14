@@ -39,11 +39,17 @@ sudo apt install build-essential pkg-config git curl wget file \
 
 ## Setup
 
-From the repository root, install the commit hooks and commitlint:
+From the repository root, install commitlint:
 
 ```sh
 pnpm install
 ```
+
+Any of the three `pnpm install` steps below also enables the commit hooks: their
+`prepare` script points `core.hooksPath` at `.githooks`, so a clone that only
+installs `packages/desktop` still gets the `commit-msg` check. Git has no hook
+for checkout itself, so the hooks arrive with the first install, not with the
+clone.
 
 Then install frontend dependencies and start the desktop app from the repository
 root:
