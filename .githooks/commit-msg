@@ -1,3 +1,11 @@
 #!/bin/sh
-# Conventional Commits check. `pnpm install` at the repo root sets core.hooksPath.
-pnpm exec commitlint --edit "$1"
+# Conventional Commits check. `prepare` points core.hooksPath at this directory;
+# the root `pnpm install` is what provides commitlint. Say so plainly instead of
+# letting a missing binary look like a bad message.
+if [ -x node_modules/.bin/commitlint ]; then
+  exec node_modules/.bin/commitlint --edit "$1"
+fi
+
+echo "commit-msg: commitlint is not installed." >&2
+echo "commit-msg: run \`pnpm install\` at the repository root, or use --no-verify." >&2
+exit 1
