@@ -13,7 +13,10 @@ use std::time::{Duration, Instant};
 
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
+    KeyModifiers, MouseEventKind,
+};
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -54,6 +57,7 @@ pub fn run(directory: PathBuf) -> Result<(), String> {
         let _ = execute!(
             io::stdout(),
             LeaveAlternateScreen,
+            DisableMouseCapture,
             ratatui::crossterm::cursor::Show
         );
     };
@@ -65,7 +69,8 @@ pub fn run(directory: PathBuf) -> Result<(), String> {
 
     let result = (|| -> Result<(), String> {
         enable_raw_mode().map_err(|error| error.to_string())?;
-        execute!(io::stdout(), EnterAlternateScreen).map_err(|error| error.to_string())?;
+        execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)
+            .map_err(|error| error.to_string())?;
         let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))
             .map_err(|error| error.to_string())?;
         let outcome = app.event_loop(&mut terminal);
@@ -238,6 +243,7 @@ impl Tui {
             if event::poll(POLL).map_err(|error| error.to_string())? {
                 match event::read().map_err(|error| error.to_string())? {
                     Event::Key(key) if key.kind != KeyEventKind::Release => self.key(key),
+                    Event::Mouse(mouse) => self.mouse_wheel(mouse.kind),
                     Event::Resize(_, _) => {}
                     _ => {}
                 }
@@ -528,6 +534,15 @@ impl Tui {
         }
     }
 
+    /// A wheel notch scrolls the transcript instead of the terminal buffer.
+    fn mouse_wheel(&mut self, kind: MouseEventKind) {
+        match kind {
+            MouseEventKind::ScrollUp => self.scroll_up(3),
+            MouseEventKind::ScrollDown => self.scroll_down(3),
+            _ => {}
+        }
+    }
+
     fn scroll_up(&mut self, lines: u16) {
         self.scroll_from_bottom = self.scroll_from_bottom.saturating_add(lines);
     }
@@ -680,6 +695,16 @@ mod tests {
         assert_eq!(tui.input, "second");
         tui.history_next();
         assert!(tui.input.is_empty());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn the_wheel_scrolls_the_transcript() {
+        let (mut tui, root) = app();
+        tui.mouse_wheel(MouseEventKind::ScrollUp);
+        assert_eq!(tui.scroll_from_bottom, 3);
+        tui.mouse_wheel(MouseEventKind::ScrollDown);
+        assert_eq!(tui.scroll_from_bottom, 0);
         std::fs::remove_dir_all(root).ok();
     }
 
