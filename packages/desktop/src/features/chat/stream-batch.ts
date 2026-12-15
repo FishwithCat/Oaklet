@@ -3,6 +3,7 @@ type Delta = {
   sessionId: string;
   runId: string;
   text: string;
+  tokensPerSecond?: number | null;
 };
 
 export function createStreamBatch(consume: (deltas: Delta[]) => void) {
@@ -26,6 +27,9 @@ export function createStreamBatch(consume: (deltas: Delta[]) => void) {
       const last = pending[pending.length - 1];
       if (last?.kind === delta.kind && last.runId === delta.runId) {
         last.text += delta.text;
+        if (delta.tokensPerSecond !== undefined) {
+          last.tokensPerSecond = delta.tokensPerSecond;
+        }
       } else {
         pending.push({ ...delta });
       }

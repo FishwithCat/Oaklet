@@ -83,6 +83,17 @@ export function formatUsageTokens(tokens: number): string {
   return `${millions < 10 ? millions.toFixed(1) : Math.round(millions)}M`;
 }
 
+/** Compact output throughput for the composer/footer: 42.3 -> "42.3 tok/s". */
+export function formatTokenRate(rate: number | null | undefined): string | null {
+  if (rate === null || rate === undefined || !Number.isFinite(rate) || rate <= 0) return null;
+  if (rate >= 1000) {
+    const thousands = rate / 1000;
+    return `${thousands < 10 ? thousands.toFixed(1) : Math.round(thousands)}k tok/s`;
+  }
+  if (rate >= 100) return `${Math.round(rate)} tok/s`;
+  return `${rate.toFixed(1)} tok/s`;
+}
+
 /** Eased token total for the composer count-up; progress is clamped to 0..1. */
 export function countUpValue(from: number, to: number, progress: number): number {
   const remaining = 1 - Math.min(1, Math.max(0, progress));

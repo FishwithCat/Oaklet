@@ -295,7 +295,10 @@ export function useAgentSession({
             }
           : { kind: "user", text: trimmed };
       putSession(
-        withItems({ ...tab, running: true, activeRunId: null }, [...tab.items, optimisticItem]),
+        withItems(
+          { ...tab, running: true, activeRunId: null, tokensPerSecond: null },
+          [...tab.items, optimisticItem],
+        ),
       );
     } else if (!compacting) {
       // No optimistic bubble: the backend's pending list is authoritative.
@@ -399,7 +402,15 @@ export function useAgentSession({
     const workspaceAtStart = workspaceRef.current;
     putSession(
       withItems(
-        { ...tab, running: true, activeRunId: null, pending: [], context: null, lastUsage: null },
+        {
+          ...tab,
+          running: true,
+          activeRunId: null,
+          pending: [],
+          context: null,
+          lastUsage: null,
+          tokensPerSecond: null,
+        },
         [
           ...tab.items.filter((item) => item.seq !== undefined && item.seq < seq),
           { ...message, text },
@@ -467,7 +478,12 @@ export function useAgentSession({
     }
     const workspaceAtStart = workspaceRef.current;
     const previous = tab;
-    putSession({ ...withItems(tab, tab.items), running: true, activeRunId: null });
+    putSession({
+      ...withItems(tab, tab.items),
+      running: true,
+      activeRunId: null,
+      tokensPerSecond: null,
+    });
     try {
       const { session } = await invoke<SendResult>("session_confirm_plan", {
         sessionId: tab.id,
@@ -700,6 +716,7 @@ export function useAgentSession({
     context: activeTab?.context ?? null,
     usage: activeUsage ? totalUsage(activeUsage) : null,
     stepUsage: activeUsage?.lastStep ?? activeTab?.lastUsage ?? null,
+    tokensPerSecond: activeTab?.tokensPerSecond ?? null,
     busy,
     allowAll,
     history,

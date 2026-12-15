@@ -201,6 +201,8 @@ pub(super) struct Tui {
     pub(super) running: bool,
     needs_reload: bool,
     pub(super) spinner: usize,
+    /// Latest output throughput, kept after the stream settles.
+    pub(super) last_rate: Option<f64>,
     pub(super) notice: Option<Notice>,
     pub(super) approval: Option<ApprovalPrompt>,
     pub(super) overlay: Option<Overlay>,
@@ -212,6 +214,7 @@ impl Tui {
         let view = headless::view(&backend.state, &backend.session_id)
             .unwrap_or_else(|_| empty_view(&backend));
         let running = view.running;
+        let last_rate = view.tokens_per_second;
         Self {
             backend,
             view,
@@ -223,6 +226,7 @@ impl Tui {
             running,
             needs_reload: false,
             spinner: 0,
+            last_rate,
             notice: None,
             approval: None,
             overlay: None,
@@ -269,6 +273,9 @@ impl Tui {
             && let Ok(view) = headless::view(&self.backend.state, &self.backend.session_id)
         {
             self.running = view.running;
+            if let Some(rate) = view.tokens_per_second {
+                self.last_rate = Some(rate);
+            }
             self.view = view;
             if !self.running {
                 self.needs_reload = false;
@@ -417,6 +424,7 @@ impl Tui {
             Ok(view) => {
                 self.view = view;
                 self.running = true;
+                self.last_rate = None;
                 self.scroll_from_bottom = 0;
             }
             Err(error) => self.message(error, true),
@@ -439,6 +447,7 @@ impl Tui {
                         Ok(view) => {
                             self.backend.session_id = view.id.clone();
                             self.view = view;
+                            self.last_rate = None;
                             self.scroll_from_bottom = 0;
                             self.needs_reload = false;
                             self.message("New chat.", false);
@@ -499,6 +508,7 @@ impl Tui {
             Ok(view) => {
                 self.backend.session_id = id.to_string();
                 self.running = view.running;
+                self.last_rate = view.tokens_per_second;
                 self.view = view;
                 self.scroll_from_bottom = 0;
                 self.needs_reload = false;
@@ -641,6 +651,7 @@ fn empty_view(backend: &Backend) -> SessionView {
         has_more: false,
         context: None,
         last_usage: None,
+        tokens_per_second: None,
         running: false,
         blocked: false,
         compacting: false,
@@ -823,6 +834,19 @@ mod tests {
         assert!(screen.contains("fix it"));
         assert!(screen.contains("cargo test"));
         assert!(screen.contains("steering"));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn draws_token_throughput_in_the_usage_line() {
+        let (mut tui, root) = app();
+        tui.last_rate = Some(42.34);
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|frame| render::draw(frame, &mut tui))
+            .unwrap();
+        let screen = terminal.backend().to_string();
+        assert!(screen.contains("42.3 tok/s"), "{screen}");
         std::fs::remove_dir_all(root).ok();
     }
 

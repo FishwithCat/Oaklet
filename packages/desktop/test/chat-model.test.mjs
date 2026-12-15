@@ -11,6 +11,7 @@ import {
   formatModelId,
   formatRequestTitle,
   formatTokens,
+  formatTokenRate,
   formatUsageTokens,
   formatUsageTitle,
   formatWorkdir,
@@ -141,6 +142,17 @@ test("the gauge tooltip pairs the percent with compact token counts", () => {
   assert.equal(formatTokens(999), "999");
   assert.equal(formatTokens(1024), "1.0k");
   assert.equal(formatTokens(1_572_864), "1.5M");
+});
+
+test("token throughput formats compactly", () => {
+  assert.equal(formatTokenRate(null), null);
+  assert.equal(formatTokenRate(undefined), null);
+  assert.equal(formatTokenRate(0), null);
+  assert.equal(formatTokenRate(Number.NaN), null);
+  assert.equal(formatTokenRate(42.34), "42.3 tok/s");
+  assert.equal(formatTokenRate(123.4), "123 tok/s");
+  assert.equal(formatTokenRate(1234), "1.2k tok/s");
+  assert.equal(formatTokenRate(12345), "12k tok/s");
 });
 
 test("the context label reports the context size against the window", () => {

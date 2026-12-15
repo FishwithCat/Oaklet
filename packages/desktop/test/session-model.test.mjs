@@ -393,6 +393,35 @@ test("applyDeltas merges adjacent assistant output and sets the active run", () 
   assert.equal(next.running, true);
 });
 
+test("applyDeltas carries the latest token throughput", () => {
+  const first = applyDeltas(
+    session(),
+    "run-1",
+    [{ ...delta("assistant", "Hel"), tokensPerSecond: 40.5 }],
+    1000,
+  );
+  assert.equal(first.tokensPerSecond, 40.5);
+
+  const second = applyDeltas(
+    first,
+    "run-1",
+    [
+      { ...delta("assistant", "lo"), tokensPerSecond: 42.25 },
+      delta("assistant", "!"),
+    ],
+    2000,
+  );
+  assert.equal(second.tokensPerSecond, 42.25);
+});
+
+test("mergeWindow preserves throughput when the terminal snapshot omits it", () => {
+  const current = session({ tokensPerSecond: 42.5 });
+  const merged = mergeWindow(current, session({ tokensPerSecond: null }));
+  assert.equal(merged.tokensPerSecond, 42.5);
+  const live = mergeWindow(current, session({ tokensPerSecond: 30.25 }));
+  assert.equal(live.tokensPerSecond, 30.25);
+});
+
 test("applyDeltas settles a stream at a kind or run boundary", () => {
   const first = applyDeltas(session(), "run-1", [
     delta("reasoning", "first"),

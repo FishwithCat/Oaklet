@@ -2,6 +2,28 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createStreamBatch } from "../src/features/chat/stream-batch.ts";
 
+test("stream batching keeps the latest throughput on a merged delta", () => {
+  let callback;
+  globalThis.requestAnimationFrame = (next) => {
+    callback = next;
+    return 1;
+  };
+  globalThis.cancelAnimationFrame = () => {};
+  try {
+    const updates = [];
+    const batch = createStreamBatch((deltas) => updates.push(deltas));
+    batch.push({ kind: "assistant", text: "a", runId: "r", sessionId: "s", tokensPerSecond: 10 });
+    batch.push({ kind: "assistant", text: "b", runId: "r", sessionId: "s", tokensPerSecond: 12.5 });
+    batch.push({ kind: "assistant", text: "c", runId: "r", sessionId: "s" });
+    callback();
+    assert.equal(updates[0][0].text, "abc");
+    assert.equal(updates[0][0].tokensPerSecond, 12.5);
+  } finally {
+    delete globalThis.requestAnimationFrame;
+    delete globalThis.cancelAnimationFrame;
+  }
+});
+
 test("stream batching merges adjacent deltas, preserves order and flushes at boundaries", () => {
   const frames = new Map();
   let id = 0;

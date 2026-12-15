@@ -16,6 +16,8 @@ struct DeltaEvent {
     session_id: String,
     run_id: String,
     text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tokens_per_second: Option<f64>,
 }
 
 #[derive(Clone, Serialize)]
@@ -87,6 +89,8 @@ struct UsageEvent {
     run_id: String,
     #[serde(flatten)]
     usage: store::RunUsage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tokens_per_second: Option<f64>,
 }
 
 impl RunContext {
@@ -96,8 +100,12 @@ impl RunContext {
             partial.settle_reasoning(store::now_ms() as u64);
             partial.content.push_str(text);
         }
+        let rate = self.observe_output(text);
         self.update_view(|view| {
             merge_stream(&mut view.items, &self.run_id, "assistant", text);
+            if let Some(rate) = rate {
+                view.tokens_per_second = Some(rate);
+            }
             view.active_run_id = Some(self.run_id.clone());
         });
         self.emit(
@@ -106,6 +114,7 @@ impl RunContext {
                 session_id: self.session_id.clone(),
                 run_id: self.run_id.clone(),
                 text: text.to_string(),
+                tokens_per_second: rate,
             },
         );
     }
@@ -118,8 +127,12 @@ impl RunContext {
                 .get_or_insert_with(|| store::now_ms() as u64);
             partial.reasoning.push_str(text);
         }
+        let rate = self.observe_output(text);
         self.update_view(|view| {
             merge_stream(&mut view.items, &self.run_id, "reasoning", text);
+            if let Some(rate) = rate {
+                view.tokens_per_second = Some(rate);
+            }
             view.active_run_id = Some(self.run_id.clone());
         });
         self.emit(
@@ -128,6 +141,7 @@ impl RunContext {
                 session_id: self.session_id.clone(),
                 run_id: self.run_id.clone(),
                 text: text.to_string(),
+                tokens_per_second: rate,
             },
         );
     }
@@ -142,6 +156,7 @@ impl RunContext {
             partial.reasoning_started_at = None;
             partial.reasoning_duration_ms = None;
         }
+        self.reset_output_rate();
         self.update_view(|view| {
             view.items.retain(|item| {
                 let kind = item.get("kind").and_then(Value::as_str);
@@ -407,13 +422,14 @@ impl RunContext {
         );
     }
 
-    pub(crate) fn emit_usage(&self, usage: store::RunUsage) {
+    pub(crate) fn emit_usage(&self, usage: store::RunUsage, tokens_per_second: Option<f64>) {
         self.emit(
             "agent:usage",
             UsageEvent {
                 session_id: self.session_id.clone(),
                 run_id: self.run_id.clone(),
                 usage,
+                tokens_per_second,
             },
         );
     }

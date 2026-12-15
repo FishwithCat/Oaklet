@@ -252,6 +252,17 @@
   gap: 4px;
 }
 
+.composer-rate {
+  flex: none;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
 .composer-model {
   max-width: 200px;
   overflow: hidden;

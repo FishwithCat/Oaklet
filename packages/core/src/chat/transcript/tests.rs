@@ -46,6 +46,7 @@ fn serializes_views_and_items_in_the_frontend_shape() {
         has_more: false,
         context: None,
         last_usage: None,
+        tokens_per_second: None,
         running: false,
         blocked: false,
         compacting: false,
@@ -58,6 +59,7 @@ fn serializes_views_and_items_in_the_frontend_shape() {
     assert_eq!(value["activeRunId"], serde_json::Value::Null);
     assert_eq!(value["context"], serde_json::Value::Null);
     assert_eq!(value["lastUsage"], serde_json::Value::Null);
+    assert_eq!(value["tokensPerSecond"], serde_json::Value::Null);
     assert_eq!(value["firstSeq"], serde_json::Value::Null);
     assert_eq!(value["hasMore"], false);
 

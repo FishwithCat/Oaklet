@@ -149,6 +149,8 @@ export type SessionView = {
   context: ContextUsage | null;
   /** Newest model request; the composer shows its cache share on reopen. */
   lastUsage: StepUsage | null;
+  /** Output tokens per second for the current or latest model request. */
+  tokensPerSecond?: number | null;
   running: boolean;
   blocked: boolean;
   compacting: boolean;
@@ -179,6 +181,7 @@ export type StreamDelta = {
   sessionId: string;
   runId: string;
   text: string;
+  tokensPerSecond?: number | null;
 };
 
 /** Replace items and keep the blocked flag consistent with them. */
@@ -226,7 +229,12 @@ export function mergeWindow(current: SessionView, incoming: SessionView): Sessio
       : current.firstSeq !== null && current.firstSeq < first
         ? current.hasMore
         : incoming.hasMore;
-  return preserveNewerPending(current, { ...withItems(incoming, items), firstSeq, hasMore });
+  return preserveNewerPending(current, {
+    ...withItems(incoming, items),
+    firstSeq,
+    hasMore,
+    tokensPerSecond: incoming.tokensPerSecond ?? current.tokensPerSecond ?? null,
+  });
 }
 
 /** Prepend an older page; returns the same view when it is not older. */
@@ -383,7 +391,11 @@ export function applyDeltas(
   now = Date.now(),
 ): SessionView {
   let items = tab.items;
+  let tokensPerSecond = tab.tokensPerSecond ?? null;
   for (const delta of deltas) {
+    if (delta.tokensPerSecond !== undefined) {
+      tokensPerSecond = delta.tokensPerSecond;
+    }
     const last = items[items.length - 1];
     if (
       last &&
@@ -406,7 +418,12 @@ export function applyDeltas(
       ];
     }
   }
-  return { ...withItems(tab, items), running: true, activeRunId: runId };
+  return {
+    ...withItems(tab, items),
+    running: true,
+    activeRunId: runId,
+    tokensPerSecond,
+  };
 }
 
 /** Drop the partial reply a failed stream attempt showed before its retry. */

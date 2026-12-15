@@ -186,6 +186,7 @@ fn live_runs_override_the_persisted_view() {
         has_more: false,
         context: None,
         last_usage: None,
+        tokens_per_second: None,
         pending: Vec::new(),
         pending_revision: 0,
         running: true,

@@ -506,6 +506,7 @@ function App() {
           context={session.context}
           usage={session.usage}
           stepUsage={session.stepUsage}
+          tokensPerSecond={session.tokensPerSecond}
           model={config.model}
           onSend={send}
           onEditMessage={session.editMessage}

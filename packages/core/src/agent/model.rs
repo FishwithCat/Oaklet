@@ -340,6 +340,7 @@ pub(super) async fn stream_step(
     });
 
     let request_started = std::time::Instant::now();
+    ctx.begin_model_step();
     let mut request = client.post(&url).json(&body);
     if !config.api_key.is_empty() {
         request = request.bearer_auth(&config.api_key);

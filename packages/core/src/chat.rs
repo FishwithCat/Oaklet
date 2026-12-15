@@ -123,6 +123,8 @@ pub struct SessionView {
     pub context: Option<ContextUsage>,
     /// Newest model request; the composer shows its cache share on reopen.
     pub last_usage: Option<StepUsage>,
+    /// Output tokens per second for the current or latest model request.
+    pub tokens_per_second: Option<f64>,
     pub running: bool,
     pub blocked: bool,
     pub compacting: bool,

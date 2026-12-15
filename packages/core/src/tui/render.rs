@@ -153,6 +153,9 @@ fn usage_line(tui: &Tui, width: u16) -> Line<'static> {
         ));
     }
     let mut parts = Vec::new();
+    if let Some(rate) = format_token_rate(tui.last_rate) {
+        parts.push(rate);
+    }
     if let Some(usage) = &tui.view.last_usage {
         parts.push(format!(
             "↑{} ↓{}",
@@ -755,6 +758,23 @@ fn centered(area: Rect, percent_x: u16, percent_y: u16) -> Rect {
     .split(vertical[1])[1]
 }
 
+fn format_token_rate(rate: Option<f64>) -> Option<String> {
+    let rate = rate.filter(|rate| rate.is_finite() && *rate > 0.0)?;
+    let label = if rate >= 1_000.0 {
+        let thousands = rate / 1_000.0;
+        if thousands < 10.0 {
+            format!("{thousands:.1}k tok/s")
+        } else {
+            format!("{thousands:.0}k tok/s")
+        }
+    } else if rate >= 100.0 {
+        format!("{rate:.0} tok/s")
+    } else {
+        format!("{rate:.1} tok/s")
+    };
+    Some(label)
+}
+
 fn compact_tokens(tokens: usize) -> String {
     if tokens < 1_000 {
         return tokens.to_string();
@@ -776,6 +796,16 @@ mod tests {
         assert_eq!(compact_tokens(999), "999");
         assert_eq!(compact_tokens(1_500), "1.5k");
         assert_eq!(compact_tokens(15_000), "15k");
+    }
+
+    #[test]
+    fn formats_token_throughput() {
+        assert_eq!(format_token_rate(None), None);
+        assert_eq!(format_token_rate(Some(0.0)), None);
+        assert_eq!(format_token_rate(Some(42.34)), Some("42.3 tok/s".into()));
+        assert_eq!(format_token_rate(Some(123.4)), Some("123 tok/s".into()));
+        assert_eq!(format_token_rate(Some(1_234.0)), Some("1.2k tok/s".into()));
+        assert_eq!(format_token_rate(Some(12_345.0)), Some("12k tok/s".into()));
     }
 
     #[test]

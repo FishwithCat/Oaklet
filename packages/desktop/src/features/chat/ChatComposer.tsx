@@ -24,7 +24,7 @@ import {
   mentionOptions,
   type ActiveMention,
 } from "./mentions";
-import { formatModelId } from "./chat-model";
+import { formatModelId, formatTokenRate } from "./chat-model";
 import { ComposerContext } from "./ComposerContext";
 import { ComposerShortcuts } from "./ComposerShortcuts";
 import type { ContextUsage, RunUsage, StepUsage } from "./session-model";
@@ -59,6 +59,7 @@ export function ChatComposer({
   context,
   usage,
   stepUsage,
+  tokensPerSecond,
   showContextGauge,
   model,
   welcome,
@@ -81,6 +82,7 @@ export function ChatComposer({
   context: ContextUsage | null;
   usage: RunUsage | null;
   stepUsage: StepUsage | null;
+  tokensPerSecond: number | null;
   showContextGauge: boolean;
   model: string;
   welcome?: boolean;
@@ -106,6 +108,7 @@ export function ChatComposer({
   const compositionRef = useRef(createCompositionGuard());
   const submittingRef = useRef(new Set<string>());
   const modelLabel = formatModelId(model);
+  const rateLabel = formatTokenRate(tokensPerSecond);
   const fileMention = mention?.trigger === "@";
   const lookup = fileLookup?.workspace === workspace ? fileLookup : null;
   const query = mention?.query ?? "";
@@ -474,6 +477,11 @@ export function ChatComposer({
               <span className="sr-only">Model: </span>
               {modelLabel}
             </span>
+            {rateLabel && (
+              <span className="composer-rate" title={`Output speed: ${rateLabel}`}>
+                {rateLabel}
+              </span>
+            )}
             <ComposerShortcuts activeTabId={activeTabId} running={running} welcome={welcome} />
           </span>
           {welcome && stopButton}

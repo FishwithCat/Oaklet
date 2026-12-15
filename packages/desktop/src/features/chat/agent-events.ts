@@ -3,7 +3,12 @@ import type { ContextUsage, PendingQueueSnapshot, RunUsage, SessionView } from "
 import type { Item } from "./chat-model.ts";
 import type { FileDiff, ProcessOutcome } from "./process-model.ts";
 
-export type DeltaEvent = { sessionId: string; runId: string; text: string };
+export type DeltaEvent = {
+  sessionId: string;
+  runId: string;
+  text: string;
+  tokensPerSecond?: number | null;
+};
 export type ReasoningEvent = DeltaEvent;
 export type StreamResetEvent = { sessionId: string; runId: string };
 export type ToolStartEvent = {
@@ -47,6 +52,7 @@ export type ContextEvent = { sessionId: string; runId: string } & ContextUsage;
 export type UsageEvent = {
   sessionId: string;
   runId: string;
+  tokensPerSecond?: number | null;
 } & RunUsage;
 export type ErrorEvent = {
   sessionId: string;

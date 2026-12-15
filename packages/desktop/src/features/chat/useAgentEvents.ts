@@ -118,6 +118,9 @@ export function useAgentEvents({
       },
       onUsage: (event) => {
         if (disposed) return;
+        // Pending deltas may carry an older live estimate; flush them before
+        // applying the provider's final counts and throughput.
+        batch.flush();
         recordUsage(event.sessionId, event.runId, {
           promptTokens: event.promptTokens,
           completionTokens: event.completionTokens,
@@ -125,6 +128,10 @@ export function useAgentEvents({
           cacheMissTokens: event.cacheMissTokens,
           steps: event.steps,
         });
+        if (typeof event.tokensPerSecond === "number") {
+          const tokensPerSecond = event.tokensPerSecond;
+          updateSession(event.sessionId, (tab) => ({ ...tab, tokensPerSecond }));
+        }
       },
       onError: (event) => {
         if (disposed) return;

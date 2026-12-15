@@ -382,6 +382,7 @@ fn prepare_run(
         compacted: Arc::new(AtomicBool::new(false)),
         compaction_sizes: Arc::new(Mutex::new(None)),
         usage: Arc::new(Mutex::new(store::RunUsage::default())),
+        output_rate: Arc::new(Mutex::new(OutputRate::default())),
         access,
         planning,
         confirmed_plan: plan_version,
@@ -602,6 +603,8 @@ pub struct RunContext {
     compaction_sizes: Arc<Mutex<Option<(usize, usize)>>>,
     /// Provider-reported tokens accumulated across this run's model steps.
     usage: Arc<Mutex<store::RunUsage>>,
+    /// Live output-token throughput for the model request streaming now.
+    output_rate: Arc<Mutex<OutputRate>>,
     /// Capability gate shared with the tool registry.
     access: Arc<Access>,
     /// Architecture model selected when the run started.
@@ -624,6 +627,74 @@ pub struct RunContext {
     task_id: Option<String>,
     /// Card this run may report through `task_step`.
     task_step: Option<u64>,
+}
+
+/// Minimum time before a live estimate is published, so the first chunk does
+/// not flash an absurd rate before the stream has settled into a pace.
+const MIN_LIVE_RATE_MS: u64 = 250;
+
+/// Output-token throughput of the model request currently streaming.
+///
+/// Live updates use the same local heuristic as context sizing; a provider's
+/// reported completion count replaces the estimate when the step finishes.
+#[derive(Default)]
+struct OutputRate {
+    request_started_at: Option<u64>,
+    first_output_at: Option<u64>,
+    ascii_chars: usize,
+    wide_chars: usize,
+}
+
+impl OutputRate {
+    fn begin(&mut self, now: u64) {
+        self.request_started_at = Some(now);
+        self.first_output_at = None;
+        self.ascii_chars = 0;
+        self.wide_chars = 0;
+    }
+
+    fn reset(&mut self) {
+        self.request_started_at = None;
+        self.first_output_at = None;
+        self.ascii_chars = 0;
+        self.wide_chars = 0;
+    }
+
+    fn estimated_tokens(&self) -> usize {
+        let ascii = self.ascii_chars.div_ceil(4);
+        ascii + self.wide_chars
+    }
+
+    fn observe(&mut self, text: &str, now: u64) -> Option<f64> {
+        for character in text.chars() {
+            if character.is_ascii() {
+                self.ascii_chars += 1;
+            } else {
+                self.wide_chars += 1;
+            }
+        }
+        let first = *self.first_output_at.get_or_insert(now);
+        let elapsed = now.saturating_sub(first);
+        if elapsed < MIN_LIVE_RATE_MS {
+            return None;
+        }
+        let tokens = self.estimated_tokens();
+        if tokens == 0 {
+            return None;
+        }
+        Some(tokens as f64 * 1000.0 / elapsed as f64)
+    }
+
+    fn finish(&mut self, reported_tokens: Option<usize>, now: u64) -> Option<f64> {
+        let started = self.first_output_at.or(self.request_started_at)?;
+        let elapsed = now.saturating_sub(started).max(1);
+        let tokens = reported_tokens
+            .filter(|tokens| *tokens > 0)
+            .or_else(|| Some(self.estimated_tokens()).filter(|tokens| *tokens > 0))?;
+        let rate = tokens as f64 * 1000.0 / elapsed as f64;
+        self.reset();
+        Some(rate)
+    }
 }
 
 #[derive(Default)]
@@ -750,6 +821,31 @@ impl RunContext {
         *recorded = Some((first, after));
     }
 
+    /// Arm the output-rate meter for a new model request.
+    pub(crate) fn begin_model_step(&self) {
+        let mut rate = self
+            .output_rate
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        rate.begin(store::now_ms() as u64);
+    }
+
+    fn observe_output(&self, text: &str) -> Option<f64> {
+        let mut rate = self
+            .output_rate
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        rate.observe(text, store::now_ms() as u64)
+    }
+
+    fn reset_output_rate(&self) {
+        let mut rate = self
+            .output_rate
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        rate.reset();
+    }
+
     /// Accumulate one successful model step and publish the new total.
     pub fn record_usage(&self, usage: Option<Usage>) {
         let mut total = self
@@ -759,7 +855,20 @@ impl RunContext {
         total.add(usage);
         let snapshot = *total;
         drop(total);
-        self.emit_usage(snapshot);
+        let rate = {
+            let mut output = self
+                .output_rate
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            output.finish(
+                usage.map(|usage| usage.completion_tokens),
+                store::now_ms() as u64,
+            )
+        };
+        if let Some(rate) = rate {
+            self.update_view(|view| view.tokens_per_second = Some(rate));
+        }
+        self.emit_usage(snapshot, rate);
     }
 
     pub(crate) fn usage(&self) -> store::RunUsage {
@@ -868,6 +977,7 @@ impl RunContext {
             compacted: Arc::new(AtomicBool::new(false)),
             compaction_sizes: Arc::new(Mutex::new(None)),
             usage: Arc::new(Mutex::new(store::RunUsage::default())),
+            output_rate: Arc::new(Mutex::new(OutputRate::default())),
             access: access_for(RunTrigger::User, started.plan.pending),
             planning: None,
             confirmed_plan: None,
@@ -1145,5 +1255,21 @@ mod tests {
             ToolAccess::ReadOnly
         );
         assert!(task.assessment().is_some_and(Assessment::needs_plan));
+    }
+
+    #[test]
+    fn estimates_live_output_rate_and_prefers_provider_counts() {
+        let mut rate = OutputRate::default();
+        rate.begin(1_000);
+        assert_eq!(rate.observe("abcd", 1_050), None);
+        assert_eq!(rate.observe("abcd", 1_300), Some(8.0));
+        assert_eq!(rate.finish(Some(20), 1_550), Some(40.0));
+        assert_eq!(rate.finish(Some(20), 1_550), None);
+
+        let mut rate = OutputRate::default();
+        rate.begin(1_000);
+        assert_eq!(rate.observe("你好", 1_500), None);
+        assert_eq!(rate.observe("世界", 2_000), Some(8.0));
+        assert_eq!(rate.finish(Some(12), 2_500), Some(12.0));
     }
 }

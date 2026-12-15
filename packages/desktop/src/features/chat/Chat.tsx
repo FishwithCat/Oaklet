@@ -69,6 +69,7 @@ export function Chat({
   context,
   usage,
   stepUsage,
+  tokensPerSecond,
   model,
   onSend,
   onEditMessage,
@@ -112,6 +113,7 @@ export function Chat({
   context: ContextUsage | null;
   usage: RunUsage | null;
   stepUsage: StepUsage | null;
+  tokensPerSecond: number | null;
   model: string;
   onSend: (
     text: string,
@@ -454,6 +456,7 @@ export function Chat({
       context={context}
       usage={usage}
       stepUsage={stepUsage}
+      tokensPerSecond={tokensPerSecond}
       showContextGauge={shouldShowContextGauge(context, items.length > 0)}
       model={model}
       welcome={welcome}
