@@ -233,6 +233,7 @@ struct PreparedPush {
     workspace: String,
     source_session_id: String,
     source_title: String,
+    plan_is_current: bool,
     input: DecomposeInput,
     config: AppConfig,
 }
@@ -264,9 +265,9 @@ fn prepare_push(
         .lock()
         .map_err(|_| "Agent state is unavailable.".to_string())?
         .clone();
-    let messages = store.context_snapshot(session_id)?.0;
-    let snapshot = snapshot(&messages, transcript_budget(&config));
-    let plan = store.latest_plan(session_id)?;
+    let chat = store.task_snapshot(session_id)?;
+    let snapshot = snapshot(&chat.messages, transcript_budget(&config));
+    let plan = chat.plan;
     if plan.is_none() && snapshot.assistant_messages == 0 {
         return Err("This chat has no plan or assistant reply to decompose yet.".into());
     }
@@ -282,14 +283,36 @@ fn prepare_push(
         workspace: meta.workspace,
         source_session_id: meta.id,
         source_title: meta.title,
+        plan_is_current: chat.plan_is_current,
         input,
         config,
     })
 }
 
+async fn reusable_plan(prepared: &PreparedPush) -> Option<PlanDetails> {
+    if !prepared.plan_is_current || !prepared.input.note.is_empty() {
+        return None;
+    }
+    let plan = prepared.input.plan.as_ref()?;
+    let details = crate::tools::validated_plan(plan.details.as_ref()?)?;
+    if let Some(validation) = &plan.validation
+        && (validation.status != crate::store::PlanValidationStatus::Verified
+            || !validation.valid
+            || crate::chat::commands::baseline_changed(&prepared.workspace, validation)
+                .await
+                .ok()?)
+    {
+        return None;
+    }
+    Some(details)
+}
+
 async fn finish_push(state: &AppState, prepared: PreparedPush) -> Result<TaskView, String> {
     let store = state.chat.store();
-    let details = decompose(&prepared.config, &prepared.input).await?;
+    let details = match reusable_plan(&prepared).await {
+        Some(details) => details,
+        None => decompose(&prepared.config, &prepared.input).await?,
+    };
     let id = state.next_id();
     let created_at = crate::store::now_ms();
     store.create_task(NewTask {
@@ -418,8 +441,10 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    use crate::store::{EventPayload, NewUserTurn, PlanStep, RunEnd, RunUsage};
-    use crate::tasks::test_support::{config, plan_body, planner_response, seed_chat, server};
+    use crate::store::{EventPayload, NewUserTurn, PlanStatus, RunEnd, RunUsage};
+    use crate::tasks::test_support::{
+        config, plan_body, planner_response, seed_chat, server, two_card_plan,
+    };
     use crate::tools::test_support::temp_root;
     use crate::workspace::worktrees::{Checkout, SessionWorktree};
 
@@ -584,13 +609,8 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
-    #[tokio::test]
-    async fn push_uses_the_latest_plan_even_without_an_assistant_reply() {
-        let response = planner_response(&plan_body());
-        let (base_url, seen, handle) = server(&response);
-        let (state, store, root) = crate::chat::test_support::state(config(base_url));
-        let workspace = root.to_string_lossy().into_owned();
-        store.create_session("s", &workspace, 1).unwrap();
+    fn seed_plan(store: &crate::store::Store, workspace: &str, status: PlanStatus) {
+        store.create_session("s", workspace, 1).unwrap();
         let turn = NewUserTurn {
             message: json!({ "role": "user", "content": "Plan it" }),
             display: None,
@@ -606,22 +626,9 @@ mod tests {
                 finished_at: 3,
                 appended: vec![EventPayload::Plan {
                     version: 1,
-                    status: crate::store::PlanStatus::Pending,
+                    status,
                     steps: "1. Preserve the plan order".into(),
-                    details: Some(Box::new(PlanDetails {
-                        objective: "Ship the queue".into(),
-                        changes: "Keep the discussion order".into(),
-                        steps: vec![PlanStep {
-                            title: "Keep it".into(),
-                            outcome: "The plan survives".into(),
-                            files: Vec::new(),
-                            components: Vec::new(),
-                            depends_on: Vec::new(),
-                            verification: "cargo test".into(),
-                        }],
-                        risks: Vec::new(),
-                        questions: Vec::new(),
-                    })),
+                    details: Some(Box::new(two_card_plan())),
                     validation: None,
                 }],
                 compaction: None,
@@ -630,22 +637,76 @@ mod tests {
                 error: None,
             })
             .unwrap();
+    }
 
-        let task = push_task(state.as_ref(), Path::new(&workspace), "s", "/task")
-            .await
-            .unwrap();
+    #[tokio::test]
+    async fn current_plan_queues_offline_with_original_dependencies_and_stays_pending() {
+        let (state, store, root) = crate::chat::test_support::state(config(String::new()));
+        seed_plan(&store, &root.to_string_lossy(), PlanStatus::Pending);
+        let original = store.latest_plan("s").unwrap();
+        let task = push_task(&state, &root, "s", "/task").await.unwrap();
         assert_eq!(task.status, crate::store::TaskStatus::Ready);
-        let request = seen.lock().unwrap().clone();
-        let body: Value = serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap();
-        let prompt = body["messages"][1]["content"].as_str().unwrap();
-        assert!(prompt.contains("# Latest plan"), "{prompt}");
-        assert!(prompt.contains("1. Preserve the plan order"), "{prompt}");
-        assert!(prompt.contains("Ship the queue"), "{prompt}");
-        handle.join().unwrap();
+        assert_eq!(task.objective, "Ship it");
+        assert_eq!(task.steps[1].depends_on, vec![1]);
+        assert_eq!(store.latest_plan("s").unwrap(), original);
+        std::fs::remove_dir_all(root).ok();
+    }
 
-        drop(store);
-        drop(state);
-        std::fs::remove_dir_all(&root).ok();
+    #[tokio::test]
+    async fn a_note_or_later_user_message_requires_replanning() {
+        for command in ["/task focus on the board", "/task"] {
+            let (base_url, seen, handle) = server(&planner_response(&plan_body()));
+            let (state, store, root) = crate::chat::test_support::state(config(base_url));
+            seed_plan(&store, &root.to_string_lossy(), PlanStatus::Pending);
+            if command == "/task" {
+                let turn = NewUserTurn {
+                    message: json!({"role":"user","content":"focus on the board"}),
+                    display: None,
+                    title: None,
+                };
+                let start = store.begin_run("s", "later", &turn, 4).unwrap();
+                store
+                    .finish_run(&RunEnd {
+                        session_id: "s".into(),
+                        run_id: "later".into(),
+                        start_seq: start.start_seq,
+                        status: "done",
+                        finished_at: 5,
+                        appended: Vec::new(),
+                        compaction: None,
+                        context: None,
+                        usage: RunUsage::default(),
+                        error: None,
+                    })
+                    .unwrap();
+            }
+            let task = push_task(&state, &root, "s", command).await.unwrap();
+            assert_eq!(task.objective, "Implement the Queue view");
+            let request = seen.lock().unwrap().clone();
+            assert!(request.contains("# Latest plan"));
+            assert!(request.contains("1. Preserve the plan order"));
+            assert!(request.contains("focus on the board"));
+            handle.join().unwrap();
+            std::fs::remove_dir_all(root).ok();
+        }
+    }
+
+    #[tokio::test]
+    async fn consumed_unverified_and_invalid_plans_are_not_reused() {
+        let (state, store, root) = crate::chat::test_support::state(config(String::new()));
+        seed_plan(&store, &root.to_string_lossy(), PlanStatus::Accepted);
+        let mut prepared = prepare_push(&state, &root, "s", "/task").unwrap();
+        assert!(reusable_plan(&prepared).await.is_none());
+        prepared.plan_is_current = true;
+        let plan = prepared.input.plan.as_mut().unwrap();
+        plan.status = PlanStatus::Pending;
+        plan.validation = Some(crate::store::PlanValidation::default());
+        assert!(reusable_plan(&prepared).await.is_none());
+        let plan = prepared.input.plan.as_mut().unwrap();
+        plan.validation = None;
+        plan.details.as_mut().unwrap().steps[1].depends_on = vec![2];
+        assert!(reusable_plan(&prepared).await.is_none());
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[tokio::test]

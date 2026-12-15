@@ -40,7 +40,39 @@ fn latest_compaction(conn: &Connection, session_id: &str) -> Result<Option<(Valu
     }
 }
 
+pub(crate) struct TaskSnapshot {
+    pub messages: Vec<Value>,
+    pub plan: Option<super::PlanRecord>,
+    pub plan_is_current: bool,
+}
+
 impl Store {
+    /// Compare event positions under the same lock as the model surface.
+    /// Compaction may have removed a follow-up from the visible messages.
+    pub(crate) fn task_snapshot(&self, session_id: &str) -> Result<TaskSnapshot, String> {
+        let conn = self.connection()?;
+        let messages = surface_messages_with(&conn, session_id)?
+            .ok_or_else(|| "This session no longer exists.".to_string())?;
+        let latest = super::events::latest_plan_event(&conn, session_id)?;
+        let plan_is_current = match &latest {
+            Some((seq, plan)) if plan.status == super::PlanStatus::Pending => conn
+                .query_row(
+                    "SELECT NOT EXISTS (SELECT 1 FROM session_events WHERE session_id = ?1 \
+                 AND seq > ?2 AND json_extract(payload, '$.type') = 'message' \
+                 AND json_extract(payload, '$.message.role') = 'user')",
+                    params![session_id, seq],
+                    |row| row.get(0),
+                )
+                .map_err(|error| format!("Could not check for plan revisions: {error}"))?,
+            _ => false,
+        };
+        Ok(TaskSnapshot {
+            messages,
+            plan: latest.map(|(_, plan)| plan),
+            plan_is_current,
+        })
+    }
+
     /// Read the surface and its version under one database lock.
     pub fn context_snapshot(&self, session_id: &str) -> Result<(Vec<Value>, i64), String> {
         let conn = self.connection()?;

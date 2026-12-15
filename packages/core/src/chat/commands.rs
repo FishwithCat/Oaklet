@@ -580,7 +580,7 @@ async fn verify_baseline(
     }
 }
 
-async fn baseline_changed(
+pub(crate) async fn baseline_changed(
     workspace: &str,
     validation: &store::PlanValidation,
 ) -> Result<bool, String> {

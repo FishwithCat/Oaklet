@@ -87,9 +87,10 @@ queue task instead of implementing it in the same chat:
 
 1. In **Chat**, start a message with `/task`. You can add a note to guide
    the breakdown, for example `/task start with the backend`.
-2. Oaklet asks the model to break down the discussion in the background,
-   with up to three attempts for recoverable errors. You can keep chatting
-   or click **Cancel** to stop task creation.
+2. With no note or follow-up message, Oaklet can queue a valid pending
+   structured plan directly. Otherwise it asks the model to break down the
+   discussion in the background, with up to three attempts for recoverable
+   errors. You can keep chatting or click **Cancel** to stop task creation.
    The task appears in **Queue Task** in the sidebar. Review the objective,
    steps, files, verification, risks, and open questions before running it.
 3. Select the task and click **Execute**. Oaklet creates a separate Git

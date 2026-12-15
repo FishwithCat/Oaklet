@@ -30,6 +30,12 @@ pub(crate) fn details_from_json(value: Value) -> Result<PlanDetails, String> {
     normalize(args, true).map_err(|error| error.to_string())
 }
 
+/// Recheck a saved plan using its existing one-based dependency numbers.
+pub(crate) fn validated_plan(details: &PlanDetails) -> Option<PlanDetails> {
+    let args = serde_json::from_value(serde_json::to_value(details).ok()?).ok()?;
+    normalize(args, false).ok()
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Args {

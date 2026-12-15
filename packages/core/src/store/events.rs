@@ -189,32 +189,42 @@ pub(super) fn latest_plan(
     conn: &Connection,
     session_id: &str,
 ) -> Result<Option<PlanRecord>, String> {
-    let raw: Option<String> = conn
+    Ok(latest_plan_event(conn, session_id)?.map(|(_, plan)| plan))
+}
+
+pub(super) fn latest_plan_event(
+    conn: &Connection,
+    session_id: &str,
+) -> Result<Option<(i64, PlanRecord)>, String> {
+    let raw: Option<(i64, String)> = conn
         .query_row(
-            "SELECT payload FROM session_events WHERE session_id = ?1 \
+            "SELECT seq, payload FROM session_events WHERE session_id = ?1 \
              AND json_extract(payload, '$.type') = 'plan' ORDER BY seq DESC LIMIT 1",
             [session_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
         .map_err(|error| format!("Could not read the plan: {error}"))?;
-    let Some(raw) = raw else {
+    let Some((seq, raw)) = raw else {
         return Ok(None);
     };
-    match decode_event(0, &raw, 0)?.payload {
+    match decode_event(seq, &raw, 0)?.payload {
         EventPayload::Plan {
             version,
             status,
             steps,
             details,
             validation,
-        } => Ok(Some(PlanRecord {
-            version,
-            status,
-            steps,
-            details: details.map(|details| *details),
-            validation: validation.map(|validation| *validation),
-        })),
+        } => Ok(Some((
+            seq,
+            PlanRecord {
+                version,
+                status,
+                steps,
+                details: details.map(|details| *details),
+                validation: validation.map(|validation| *validation),
+            },
+        ))),
         _ => Ok(None),
     }
 }
