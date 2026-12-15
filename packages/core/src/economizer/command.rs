@@ -90,7 +90,7 @@ pub(crate) fn intent(form: &str) -> Option<&'static str> {
         .rsplit_once('/')
         .map(|(_, name)| name)
         .unwrap_or(program);
-    let rest = &words[index.saturating_add(1)..];
+    let rest = words.get(index.saturating_add(1)..).unwrap_or_default();
     let has = |needle: &str| rest.contains(&needle);
     let position = |needle: &str| rest.iter().position(|word| *word == needle);
 
@@ -369,6 +369,12 @@ mod tests {
         assert_eq!(intent("go test ./..."), Some("test"));
         assert_eq!(intent("npx tsc --noEmit"), Some("typecheck"));
         assert_eq!(intent("ls -la"), None);
+    }
+
+    #[test]
+    fn empty_command_form_has_no_intent() {
+        assert_eq!(intent(""), None);
+        assert_eq!(intent("   "), None);
     }
 
     #[test]

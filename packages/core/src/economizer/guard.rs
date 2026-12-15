@@ -413,6 +413,15 @@ mod tests {
     }
 
     #[test]
+    fn malformed_or_empty_command_arguments_do_not_panic() {
+        let mut guard = TurnGuard::new(None);
+        let failure = test_outcome(false, "Invalid tool arguments: Invalid \\escape");
+        let malformed = guard.record("run_command", &json!("{\"command\":"), &failure);
+        assert!(malformed.redirect.is_none());
+        let _ = guard.record("run_command", &json!({"command": ""}), &failure);
+    }
+
+    #[test]
     fn a_successful_edit_also_resets_error_density() {
         let mut guard = TurnGuard::new(None);
         let failure = test_outcome(false, "error: one");
