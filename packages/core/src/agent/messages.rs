@@ -290,13 +290,7 @@ mod tests {
 
         assert!(prompt.contains("Available skills"));
         assert!(prompt.contains("`review`: Review a change."));
-        assert!(prompt.contains("`oaklet-principle-model-the-domain`"));
-        assert!(prompt.contains(crate::tools::principles::ATTACK_THE_PREMISE_CUE));
-        assert!(prompt.contains(crate::tools::principles::EXPLAIN_THE_NUMBER_CUE));
-        assert_eq!(
-            principle_index_entries(&prompt),
-            crate::tools::principles::PRINCIPLES.len()
-        );
+        assert_principle_index_once(&prompt);
         assert!(
             !prompt.contains("Fix the fault, not the place where it surfaced."),
             "the initial prompt should carry only the index, not principle bodies"
@@ -304,11 +298,9 @@ mod tests {
         std::fs::remove_dir_all(&workspace).ok();
     }
 
-    fn principle_index_entries(prompt: &str) -> usize {
-        prompt
-            .lines()
-            .filter(|line| line.trim_start().starts_with("- `oaklet-principle-"))
-            .count()
+    fn assert_principle_index_once(prompt: &str) {
+        let index = crate::tools::principles::index_guidance();
+        assert_eq!(prompt.matches(&index).count(), 1);
     }
 
     #[test]
@@ -321,13 +313,7 @@ mod tests {
 
         let prompt = prompt_text(&AppConfig::default(), &tools, &[], None);
         assert!(prompt.contains("architecture planning turn"));
-        assert!(prompt.contains("`oaklet-principle-model-the-domain`"));
-        assert!(prompt.contains(crate::tools::principles::ATTACK_THE_PREMISE_CUE));
-        assert!(prompt.contains(crate::tools::principles::EXPLAIN_THE_NUMBER_CUE));
-        assert_eq!(
-            principle_index_entries(&prompt),
-            crate::tools::principles::PRINCIPLES.len()
-        );
+        assert_principle_index_once(&prompt);
         std::fs::remove_dir_all(&workspace).ok();
     }
 
@@ -340,10 +326,7 @@ mod tests {
 
         let first = prompt_text(&AppConfig::default(), &tools, &[], None);
         let rebuilt = prompt_text(&AppConfig::default(), &tools, &[], None);
-        assert_eq!(
-            principle_index_entries(&first),
-            crate::tools::principles::PRINCIPLES.len()
-        );
+        assert_principle_index_once(&first);
         assert_eq!(first, rebuilt);
         std::fs::remove_dir_all(&workspace).ok();
     }

@@ -208,7 +208,7 @@ impl SkillCatalog {
 
         format!(
             "Available skills:\n{}\n\
-Load named or clearly applicable skills with `skill` before acting. \
+Load named or clearly applicable skills from this list by exact name with `skill` before acting. \
 Follow the full instructions and reuse any <skill_content> already in context.",
             lines.join("\n")
         )
@@ -278,10 +278,6 @@ impl LoadSkill {
             guidance.push_str("\n\n");
             guidance.push_str(&local);
         }
-        guidance.push_str("\n\n");
-        guidance.push_str(principles::ATTACK_THE_PREMISE_CUE);
-        guidance.push_str("\n\n");
-        guidance.push_str(principles::EXPLAIN_THE_NUMBER_CUE);
         Self { catalog, guidance }
     }
 }
@@ -305,7 +301,7 @@ impl Tool for LoadSkill {
             "properties": {
                 "name": {
                     "type": "string",
-                    "description": "Exact skill or principle name from the guidance list."
+                    "description": "Exact skill name or full prefixed principle name."
                 }
             },
             "required": ["name"]
@@ -810,13 +806,6 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
-    fn principle_entries(guidance: &str) -> usize {
-        guidance
-            .lines()
-            .filter(|line| line.trim_start().starts_with("- `oaklet-principle-"))
-            .count()
-    }
-
     #[test]
     fn built_in_principles_are_available_without_installed_skills() {
         let root = temp_root("principle-empty");
@@ -825,10 +814,7 @@ mod tests {
         assert!(catalog.skills.is_empty());
         let load = LoadSkill::new(catalog);
         let guidance = load.guidance();
-        assert_eq!(
-            principle_entries(guidance),
-            super::principles::PRINCIPLES.len()
-        );
+        assert_eq!(guidance, super::principles::index_guidance());
         assert!(guidance.contains("read-only guidance"));
         assert!(!guidance.contains("Available skills"));
 
@@ -858,7 +844,7 @@ mod tests {
         for principle in super::principles::PRINCIPLES {
             let name = format!("{}{}", super::principles::PREFIX, principle.slug);
             let output = load.execute(&ctx, json!({ "name": name })).await.unwrap();
-            assert!(output.text.contains(principle.title), "{name}");
+            assert!(output.text.contains(principle.body.trim()), "{name}");
         }
 
         assert!(
@@ -894,11 +880,8 @@ mod tests {
         );
         let load = LoadSkill::new(catalog);
         let guidance = load.guidance();
-        assert_eq!(
-            principle_entries(guidance),
-            super::principles::PRINCIPLES.len()
-        );
-        assert_eq!(guidance.matches(reserved).count(), 1);
+        assert!(guidance.starts_with(&super::principles::index_guidance()));
+        assert!(!guidance.contains(reserved));
         assert!(!guidance.contains("A local override."));
         assert!(guidance.contains("`demo`: A normal local skill."));
 
