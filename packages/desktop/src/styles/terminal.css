@@ -51,14 +51,16 @@
   display: none;
 }
 
-.terminal-screen .xterm-viewport {
+/* xterm.css loads in the lazy Terminal chunk, after this stylesheet, so match
+   its `.xterm .xterm-viewport` with an extra class to win on specificity. */
+.terminal-screen .xterm .xterm-viewport {
   background-color: transparent;
   /* xterm 6 draws its own scrollbar; hide the native one so it does not
      reserve a gutter and push the custom scrollbar off the right edge. */
   scrollbar-width: none;
 }
 
-.terminal-screen .xterm-viewport::-webkit-scrollbar {
+.terminal-screen .xterm .xterm-viewport::-webkit-scrollbar {
   display: none;
 }
 
