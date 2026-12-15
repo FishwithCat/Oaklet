@@ -674,6 +674,23 @@ async fn a_direct_implementation_turn_records_no_plan() {
     std::fs::remove_dir_all(root).ok();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_live_view_stays_running_until_the_transcript_write_completes() {
+    let (mut ctx, _store, root) = live_run();
+    let gate = Arc::new(super::super::FinishGate::default());
+    ctx.finish_gate = Some(gate.clone());
+    let finishing = {
+        let ctx = ctx.clone();
+        tokio::spawn(async move { ctx.finish_done(Vec::new()).await })
+    };
+    gate.wait_until_reached();
+    assert!(ctx.view.lock().unwrap().running);
+    gate.release();
+    finishing.await.unwrap();
+    assert!(!ctx.view.lock().unwrap().running);
+    std::fs::remove_dir_all(root).ok();
+}
+
 #[tokio::test]
 async fn finishing_twice_saves_the_reply_and_settles_the_run_only_once() {
     let (ctx, store, root) = live_run();

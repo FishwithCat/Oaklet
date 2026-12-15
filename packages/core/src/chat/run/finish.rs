@@ -186,7 +186,7 @@ impl RunContext {
 
         let messages = trim_incomplete_tool_block(messages);
 
-        let final_view = {
+        let context = {
             let mut view = self
                 .view
                 .lock()
@@ -208,10 +208,7 @@ impl RunContext {
                 }
                 _ => {}
             }
-            view.running = false;
-            view.active_run_id = None;
-            view.blocked = false;
-            view.clone()
+            view.context.clone()
         };
 
         let sizes = *self
@@ -239,13 +236,37 @@ impl RunContext {
                     .unwrap_or_else(|poisoned| poisoned.into_inner()),
             ),
             compaction,
-            context: final_view.context.clone(),
+            context,
             usage: self.usage(),
             error: error.clone(),
         });
         let store = self.state.chat.store.clone();
         let saving = end.clone();
-        let saved = tauri::async_runtime::spawn_blocking(move || store.finish_run(&saving)).await;
+        #[cfg(test)]
+        let finish_gate = self.finish_gate.clone();
+        let saved = tauri::async_runtime::spawn_blocking(move || {
+            let saved = store.finish_run(&saving);
+            #[cfg(test)]
+            if let Some(gate) = finish_gate {
+                gate.pass();
+            }
+            saved
+        })
+        .await;
+
+        // Keep the live view marked running until the write completes: pollers
+        // treat `running == false` as proof the transcript is durable and may
+        // immediately begin another run on a second connection.
+        let final_view = {
+            let mut view = self
+                .view
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            view.running = false;
+            view.active_run_id = None;
+            view.blocked = false;
+            view.clone()
+        };
 
         let (session, save_error) = match saved {
             Ok(Ok(session)) => (Some(self.state.chat.view(session)), None),

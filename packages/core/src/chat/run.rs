@@ -383,6 +383,8 @@ fn prepare_run(
         compaction_sizes: Arc::new(Mutex::new(None)),
         usage: Arc::new(Mutex::new(store::RunUsage::default())),
         output_rate: Arc::new(Mutex::new(OutputRate::default())),
+        #[cfg(test)]
+        finish_gate: None,
         access,
         planning,
         confirmed_plan: plan_version,
@@ -605,6 +607,9 @@ pub struct RunContext {
     usage: Arc<Mutex<store::RunUsage>>,
     /// Live output-token throughput for the model request streaming now.
     output_rate: Arc<Mutex<OutputRate>>,
+    /// Test-only pause after the finished run's transcript write returns.
+    #[cfg(test)]
+    pub(crate) finish_gate: Option<Arc<FinishGate>>,
     /// Capability gate shared with the tool registry.
     access: Arc<Access>,
     /// Architecture model selected when the run started.
@@ -694,6 +699,47 @@ impl OutputRate {
         let rate = tokens as f64 * 1000.0 / elapsed as f64;
         self.reset();
         Some(rate)
+    }
+}
+
+/// Test-only barrier at the end of the blocking transcript write, so the
+/// finish ordering can be asserted without racing SQLite.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct FinishGate {
+    state: Mutex<FinishGateState>,
+    changed: std::sync::Condvar,
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct FinishGateState {
+    reached: bool,
+    released: bool,
+}
+
+#[cfg(test)]
+impl FinishGate {
+    fn pass(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.reached = true;
+        self.changed.notify_all();
+        while !state.released {
+            state = self.changed.wait(state).unwrap_or_else(|p| p.into_inner());
+        }
+    }
+
+    pub(crate) fn wait_until_reached(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        while !state.reached {
+            state = self.changed.wait(state).unwrap_or_else(|p| p.into_inner());
+        }
+    }
+
+    pub(crate) fn release(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.released = true;
+        self.changed.notify_all();
     }
 }
 
@@ -978,6 +1024,8 @@ impl RunContext {
             compaction_sizes: Arc::new(Mutex::new(None)),
             usage: Arc::new(Mutex::new(store::RunUsage::default())),
             output_rate: Arc::new(Mutex::new(OutputRate::default())),
+            #[cfg(test)]
+            finish_gate: None,
             access: access_for(RunTrigger::User, started.plan.pending),
             planning: None,
             confirmed_plan: None,
