@@ -43,7 +43,7 @@ export function DiffCard({ diffs }: { diffs: readonly FileDiff[] }) {
         })}
       </div>
       {pages > 1 && (
-        <nav aria-label="Diff pages">
+        <nav className="tool-diff-pages" aria-label="Diff pages">
           <button
             type="button"
             className="ghost"

@@ -324,24 +324,20 @@
   text-align: center;
 }
 
-.tool-diff-more {
-  display: block;
-  width: 100%;
-  height: 26px;
-  padding: 0 6px;
-  border: 0;
-  border-top: 1px solid var(--border);
-  border-radius: 0;
-  background: var(--panel);
-  color: var(--accent);
-  font-size: 11.5px;
-  font-weight: 500;
-  line-height: 26px;
-  text-align: center;
+.tool-diff-pages {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 2px 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
-.tool-diff-more:hover:not(:disabled) {
-  background: var(--accent-soft);
+.tool-diff-pages button {
+  padding: 5px 6px;
+  font-size: inherit;
 }
 
 .approval {
