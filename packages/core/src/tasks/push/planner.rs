@@ -5,14 +5,24 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::app::config::AppConfig;
+use crate::shared::context::{estimate_tokens, output_reserve};
 use crate::store::{PlanDetails, PlanRecord, PlanStep};
 use crate::tools::cap;
 
-const PLANNER_TIMEOUT: Duration = Duration::from_secs(150);
-const MAX_OUTPUT_TOKENS: usize = 8_192;
+mod response;
+#[cfg(test)]
+mod tests;
+use response::{Failure, Recovery, request_plan};
 
-const PLANNER_SYSTEM: &str = "\
-You are Oaklet's task planner. The user has queued a discussion for execution.
+const PLANNER_TIMEOUT: Duration = Duration::from_secs(150);
+const MAX_ATTEMPTS: usize = 3;
+const DEFAULT_OUTPUT: usize = 8_192;
+const DEEPSEEK_OUTPUT: usize = 16_384;
+const MAX_OUTPUT: usize = 32_768;
+// At this point even a full transcript and document are down to 512 characters each.
+const MAX_REDUCTION: usize = 7;
+
+const PLANNER_SYSTEM: &str = r#"You are Oaklet's task planner. The user has queued a discussion for execution.
 Turn the discussion into a task a coding agent can execute one step at a time.
 Return exactly one JSON object with no Markdown fences or explanation.
 
@@ -21,17 +31,20 @@ objective (string), changes (string),
 steps (array of objects with title, outcome, and verification strings, files and components arrays of strings, and a dependsOn array of numbers),
 risks (array of strings), questions (array of strings)
 
+Example JSON:
+{"objective":"Show queued work","changes":"Add a task list","steps":[{"title":"Render tasks","outcome":"Queued tasks appear in order","files":["src/queue.tsx"],"components":[],"dependsOn":[],"verification":"Run the queue view tests"}],"risks":[],"questions":[]}
+
 Rules:
 - Choose the number of steps based on the work discussed and list them in execution order.
 - Make each step small enough for one focused change and independently verifiable.
 - Use zero-based step indices in dependsOn. Reference only earlier steps and use [] when there are no dependencies.
 - Use workspace-relative paths in files.
 - Keep the scope to the work requested in the discussion. Exclude additional refactors, optimizations, and speculative features.
-- Preserve the order and scope of any existing plan in the discussion.
+- Preserve the order and scope of an existing plan unless later user messages or the queue note change them. The queue note takes precedence.
 - Put unresolved decisions in questions for the user.
 - Provide non-empty objective and changes strings and non-empty title, outcome, and verification strings for each step.
 - Keep steps, files, components, dependsOn, risks, and questions as arrays, even for a single item.
-- Keep objective, changes, title, outcome, and verification as single strings. Join multiple points with newlines.";
+- Keep objective, changes, title, outcome, and verification as single strings. Join multiple points with newlines."#;
 
 pub(super) struct DecomposeInput {
     pub(super) note: String,
@@ -106,7 +119,7 @@ fn depends_on(step: &PlanStep) -> String {
     }
 }
 
-fn decompose_prompt(input: &DecomposeInput) -> String {
+fn decompose_prompt(input: &DecomposeInput, reduction: usize) -> String {
     let mut prompt = String::new();
     if !input.note.is_empty() {
         prompt.push_str("# Queue note\n");
@@ -127,13 +140,119 @@ fn decompose_prompt(input: &DecomposeInput) -> String {
             prompt.push_str("## ");
             prompt.push_str(path);
             prompt.push('\n');
-            prompt.push_str(text.trim());
+            let limit = (super::MAX_DOCUMENT_BYTES >> reduction).max(512);
+            prompt.push_str(&cap(text.trim().to_owned(), limit));
             prompt.push_str("\n\n");
         }
     }
     prompt.push_str("# Conversation\n");
-    prompt.push_str(&input.transcript);
+    let limit = (super::MAX_TRANSCRIPT_CHARS >> reduction).max(512);
+    if let Some((index, ch)) = input.transcript.char_indices().rev().nth(limit) {
+        prompt.push_str(super::TRUNCATED_HEADER);
+        prompt.push_str(&input.transcript[index + ch.len_utf8()..]);
+    } else {
+        prompt.push_str(&input.transcript);
+    }
     prompt
+}
+
+/// Only the official endpoint gets DeepSeek-specific parameters. Compatible
+/// endpoints can reject JSON mode and fall back to the schema in the prompt.
+struct PlanningRequest {
+    thinking_off: bool,
+    json_mode: bool,
+    output: usize,
+    reduction: usize,
+    correction: Option<String>,
+}
+
+impl PlanningRequest {
+    fn new(url: &reqwest::Url) -> Self {
+        let deepseek = url.host_str() == Some("api.deepseek.com");
+        Self {
+            thinking_off: deepseek,
+            json_mode: true,
+            output: if deepseek {
+                DEEPSEEK_OUTPUT
+            } else {
+                DEFAULT_OUTPUT
+            },
+            reduction: 0,
+            correction: None,
+        }
+    }
+
+    fn body(&mut self, config: &AppConfig, input: &DecomposeInput) -> Result<Value, String> {
+        // Reserve room for a complete response. Never cut the queue note or
+        // the plan itself to make a request appear to fit.
+        let window = config.context_window;
+        let reserve = self.output.min(output_reserve(window));
+        loop {
+            let mut prompt = decompose_prompt(input, self.reduction);
+            if let Some(correction) = &self.correction {
+                prompt.push_str("\n\n# Retry instructions\n");
+                prompt.push_str(correction);
+            }
+            let messages = [
+                json!({ "role": "system", "content": PLANNER_SYSTEM }),
+                json!({ "role": "user", "content": prompt }),
+            ];
+            let remaining = window.saturating_sub(estimate_tokens(&messages) + 128);
+            if remaining < reserve.max(1) {
+                if self.reduction >= MAX_REDUCTION {
+                    return Err("The plan and queue note exceed the model context window. Shorten them or choose a larger window.".into());
+                }
+                self.reduction += 1;
+                continue;
+            }
+            let mut body = json!({
+                "model": config.model.trim(),
+                "messages": messages,
+                "stream": false,
+                "max_tokens": self.output.min(remaining).min(window / 2),
+            });
+            if self.thinking_off {
+                body["thinking"] = json!({"type": "disabled"});
+            }
+            if self.json_mode {
+                body["response_format"] = json!({"type": "json_object"});
+            }
+            return Ok(body);
+        }
+    }
+
+    fn recover(&mut self, failure: &Failure, attempt: usize) -> Option<Duration> {
+        match failure.recovery {
+            Recovery::Stop => return None,
+            Recovery::Backoff(delay) => {
+                return Some(delay.unwrap_or(Duration::from_secs(1 << (attempt - 1))));
+            }
+            Recovery::Compatibility if self.json_mode || self.thinking_off => {
+                self.json_mode = false;
+                self.thinking_off = false;
+            }
+            Recovery::Compatibility => return None,
+            Recovery::Length | Recovery::Context | Recovery::Empty => {
+                self.reduction = (self.reduction + 1).min(MAX_REDUCTION);
+                match failure.recovery {
+                    Recovery::Length => self.output = (self.output * 2).min(MAX_OUTPUT),
+                    Recovery::Context => self.output /= 2,
+                    // A provider may replace invalid JSON with whitespace.
+                    // On repeated empty replies, use just the prompt schema.
+                    Recovery::Empty if attempt > 1 => self.json_mode = false,
+                    _ => {}
+                }
+                self.correction = Some("Return one concise, complete JSON plan. Keep each field brief and include every requested change.".into());
+            }
+            Recovery::Repair => {
+                self.correction = Some(format!(
+                    "Regenerate the complete JSON plan. Fix this validation error from the last attempt: {}",
+                    cap(failure.message.clone(), 500)
+                ));
+            }
+        }
+        Some(Duration::ZERO)
+    }
 }
 
 pub(super) async fn decompose(
@@ -144,177 +263,50 @@ pub(super) async fn decompose(
     if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
         return Err("Base URL must start with http:// or https://.".into());
     }
-    let model = config.model.trim();
-    if model.is_empty() {
+    if config.model.trim().is_empty() {
         return Err("Model is required.".into());
     }
-    let max_tokens = MAX_OUTPUT_TOKENS.min((config.context_window / 4).max(1));
-    let body = json!({
-        "model": model,
-        "messages": [
-            { "role": "system", "content": PLANNER_SYSTEM },
-            { "role": "user", "content": decompose_prompt(input) },
-        ],
-        "stream": false,
-        "max_tokens": max_tokens,
-    });
+    let url = reqwest::Url::parse(&format!("{base_url}/chat/completions"))
+        .map_err(|error| format!("Invalid planning URL: {error}"))?;
     let client = crate::shared::http::builder_for(config.proxy_mode)
-        .timeout(PLANNER_TIMEOUT)
+        .connect_timeout(Duration::from_secs(30))
         .build()
         .map_err(|error| format!("Could not prepare the planning request: {error}"))?;
-    let url = format!("{base_url}/chat/completions");
-    let mut request = client.post(&url).json(&body);
-    let api_key = config.api_key.trim();
-    if !api_key.is_empty() {
-        request = request.bearer_auth(api_key);
-    }
-    let response = request
-        .send()
-        .await
-        .map_err(|error| format!("Could not reach {base_url}: {error}"))?;
-    let status = response.status();
-    let payload = response
-        .text()
-        .await
-        .map_err(|error| format!("Could not read the planning response: {error}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "Task planning failed ({status}): {}",
-            cap(payload, 2_000)
-        ));
-    }
-    let value: Value = serde_json::from_str(&payload)
-        .map_err(|error| format!("Malformed planning response: {error}"))?;
-    if let Some(error) = value.get("error").filter(|error| !error.is_null()) {
-        return Err(format!(
-            "Task planning failed: {}",
-            cap(error.to_string(), 2_000)
-        ));
-    }
-    let content = response_content(&value)
-        .ok_or_else(|| "The planner returned no plan content.".to_string())?;
-    let object = json_object(&content)
-        .ok_or_else(|| "The planner did not return a JSON object.".to_string())?;
-    let json: Value = serde_json::from_str(object)
-        .map_err(|error| format!("The planner returned invalid JSON: {error}"))?;
-    crate::tools::details_from_json(json)
-}
-
-fn response_content(value: &Value) -> Option<String> {
-    let content = value
-        .pointer("/choices/0/message/content")
-        .or_else(|| value.pointer("/choices/0/text"))?;
-    let text = match content {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| {
-                part.get("text")
-                    .and_then(Value::as_str)
-                    .or_else(|| part.as_str())
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
-        Value::Object(object) => object.get("text")?.as_str()?.to_string(),
-        _ => return None,
-    };
-    (!text.trim().is_empty()).then_some(text)
-}
-
-fn json_object(raw: &str) -> Option<&str> {
-    let start = raw.find('{')?;
-    let end = raw.rfind('}')?;
-    (end > start).then(|| &raw[start..=end])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tasks::test_support::{config, plan_body, planner_response, server};
-
-    #[test]
-    fn prompt_includes_notes_plans_documents_and_the_transcript_in_order() {
-        let plan = PlanRecord {
-            version: 2,
-            status: crate::store::PlanStatus::Pending,
-            steps: "1. Keep the order".into(),
-            details: Some(PlanDetails {
-                objective: "Ship the queue".into(),
-                changes: "Add a board".into(),
-                steps: vec![PlanStep {
-                    title: "Add cards".into(),
-                    outcome: "Cards render".into(),
-                    files: vec!["src/queue.tsx".into()],
-                    components: Vec::new(),
-                    depends_on: vec![1],
-                    verification: "pnpm test".into(),
-                }],
-                risks: vec!["Large plans".into()],
-                questions: vec!["Read-only?".into()],
-            }),
-            validation: None,
-        };
-        let input = DecomposeInput {
-            note: "focus on the board".into(),
-            plan: Some(plan),
-            transcript: "User: hello\n\nAssistant: hi".into(),
-            documents: vec![("docs/queue.md".into(), "Document body".into())],
-        };
-        let prompt = decompose_prompt(&input);
-        let note = prompt.find("# Queue note").unwrap();
-        let plan = prompt.find("# Latest plan").unwrap();
-        let documents = prompt.find("# Plan documents").unwrap();
-        let chat = prompt.find("# Conversation").unwrap();
-        assert!(note < plan && plan < documents && documents < chat);
-        assert!(prompt.contains("focus on the board"));
-        assert!(prompt.contains("Keep the order"));
-        assert!(prompt.contains("Document body"));
-        assert!(prompt.contains("Steps (numbered from 0)"));
-        assert!(prompt.contains("0. Add cards"));
-        assert!(prompt.contains("Depends on: 0"));
-    }
-
-    #[tokio::test]
-    async fn planner_request_uses_the_configured_model_and_parses_fenced_json() {
-        let fenced = format!("```json\n{}\n```", plan_body());
-        let (base_url, seen, handle) = server(&planner_response(&fenced));
-        let config = config(base_url);
-        let input = DecomposeInput {
-            note: "focus on the board".into(),
-            plan: None,
-            transcript: "User: build it".into(),
-            documents: Vec::new(),
-        };
-        let details = decompose(&config, &input).await.unwrap();
-        assert_eq!(details.objective, "Implement the Queue view");
-        assert_eq!(details.steps.len(), 2);
-        assert_eq!(details.steps[1].depends_on, vec![1]);
-
-        let request = seen.lock().unwrap().clone();
-        assert!(request.starts_with("POST /chat/completions"));
-        assert!(
-            request
-                .to_ascii_lowercase()
-                .contains("authorization: bearer secret")
-        );
-        let body: Value = serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap();
-        assert_eq!(body["model"], "planner");
-        assert_eq!(body["stream"], false);
-        assert_eq!(body["max_tokens"], MAX_OUTPUT_TOKENS);
-        assert!(body.get("tools").is_none());
-        assert_eq!(body["messages"][0]["role"], "system");
-        assert!(
-            body["messages"][0]["content"]
-                .as_str()
-                .unwrap()
-                .starts_with("You are Oaklet's task planner.")
-        );
-        assert!(
-            body["messages"][1]["content"]
-                .as_str()
-                .unwrap()
-                .contains("focus on the board")
-        );
-        handle.join().unwrap();
-    }
+    let mut plan = PlanningRequest::new(&url);
+    // Dropping this future on cancellation also stops a pending backoff.
+    tokio::time::timeout(PLANNER_TIMEOUT, async {
+        let mut attempt = 1;
+        loop {
+            let body = plan.body(config, input)?;
+            let mut request = client.post(url.clone()).json(&body);
+            let key = config.api_key.trim();
+            if !key.is_empty() {
+                request = request.bearer_auth(key);
+            }
+            let failure = match request_plan(request).await {
+                Ok(details) => return Ok(details),
+                Err(failure) => failure,
+            };
+            if attempt == MAX_ATTEMPTS {
+                return Err(format!(
+                    "Task planning failed after {attempt} attempts. {}",
+                    failure.message
+                ));
+            }
+            let Some(delay) = plan.recover(&failure, attempt) else {
+                return Err(failure.message);
+            };
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+            attempt += 1;
+        }
+    })
+    .await
+    .map_err(|_| {
+        format!(
+            "Task planning timed out after {} seconds.",
+            PLANNER_TIMEOUT.as_secs()
+        )
+    })?
 }

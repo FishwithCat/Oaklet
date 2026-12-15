@@ -25,7 +25,7 @@ use crate::workspace::instructions::WorkspaceInstructions;
 pub(crate) use messages::initial_messages;
 pub(crate) use messages::{SystemPrompt, system_prompt};
 use messages::{assistant_message, image_message, strip_system};
-pub(crate) use model::Usage;
+pub(crate) use model::{Usage, is_context_overflow, is_transient_status, retry_after};
 
 #[derive(Default)]
 struct ToolCall {

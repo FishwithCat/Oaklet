@@ -64,7 +64,7 @@ fn snapshot(messages: &[Value], budget: usize) -> Snapshot {
         if !matches!(role, Some("user" | "assistant")) {
             continue;
         }
-        let Some(text) = message_text(message) else {
+        let Some(text) = content_text(&message["content"]) else {
             continue;
         };
         let role = role.unwrap_or_default();
@@ -104,8 +104,7 @@ fn snapshot(messages: &[Value], budget: usize) -> Snapshot {
     }
 }
 
-fn message_text(message: &Value) -> Option<String> {
-    let content = message.get("content")?;
+fn content_text(content: &Value) -> Option<String> {
     let text = match content {
         Value::String(text) => text.clone(),
         Value::Array(parts) => parts
@@ -647,6 +646,36 @@ mod tests {
         drop(store);
         drop(state);
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[tokio::test]
+    async fn retries_only_insert_a_task_on_success() {
+        use crate::compaction::test_support::summary_server_with;
+        for success in [false, true] {
+            let empty = planner_response(" ");
+            let last = if success {
+                planner_response(&plan_body())
+            } else {
+                empty.clone()
+            };
+            let (url, seen, handle) =
+                summary_server_with(vec![(200, &empty), (200, &empty), (200, &last)]);
+            let (state, store, root) = crate::chat::test_support::state(config(url));
+            let workspace = root.to_string_lossy();
+            seed_chat(&store, &workspace);
+            let result = push_task(&state, &root, "s", "/task").await;
+            assert_eq!(result.is_ok(), success, "{result:?}");
+            if let Err(error) = result {
+                assert!(error.contains("3 attempts"), "{error}");
+            }
+            assert_eq!(
+                store.list_tasks(&workspace).unwrap().len(),
+                usize::from(success)
+            );
+            assert_eq!(seen.lock().unwrap().len(), 3);
+            handle.join().unwrap();
+            std::fs::remove_dir_all(&root).ok();
+        }
     }
 
     #[tokio::test]

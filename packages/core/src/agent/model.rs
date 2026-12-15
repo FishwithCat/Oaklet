@@ -171,7 +171,7 @@ impl std::error::Error for RequestError {}
 /// this differently, so require either an explicit context phrase with an
 /// exceed verb, or wording that directly names the model context bound. A miss
 /// is safe: the run reports the original provider error instead of compacting.
-fn is_context_overflow(body: &str) -> bool {
+pub(crate) fn is_context_overflow(body: &str) -> bool {
     let text = body.to_ascii_lowercase();
     if [
         "rate limit",
@@ -277,13 +277,13 @@ fn is_context_overflow(body: &str) -> bool {
 /// Statuses where the same request may succeed after a short wait. A 4xx
 /// other than a timeout or rate limit describes the request itself and will
 /// fail the same way on every attempt.
-fn is_transient_status(status: reqwest::StatusCode) -> bool {
+pub(crate) fn is_transient_status(status: reqwest::StatusCode) -> bool {
     status.as_u16() == 408 || status.as_u16() == 429 || status.is_server_error()
 }
 
 /// `Retry-After` in delta-seconds form. HTTP-date values are ignored; the
 /// exponential fallback is still a safe delay.
-fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+pub(crate) fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
     let seconds = headers
         .get(reqwest::header::RETRY_AFTER)?
         .to_str()
