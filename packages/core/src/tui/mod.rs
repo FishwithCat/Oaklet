@@ -1,6 +1,11 @@
 //! Interactive terminal surface for Oaklet: one session, a scrolling
 //! transcript, a composer and a status footer, driven in-process by the same
 //! agent and store the desktop app uses.
+//!
+//! The wheel scrolls the transcript, so the terminal reports mouse events and
+//! holding Shift hands the drag back to the terminal's own selection. Apple's
+//! Terminal.app has no such modifier, so it starts with the mouse left to the
+//! terminal; `/mouse` switches either way at runtime.
 
 mod render;
 
@@ -78,9 +83,9 @@ pub fn run(directory: PathBuf) -> Result<(), String> {
 
     let result = (|| -> Result<(), String> {
         enable_raw_mode().map_err(|error| error.to_string())?;
-        execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)
-            .map_err(|error| error.to_string())?;
+        execute!(io::stdout(), EnterAlternateScreen).map_err(|error| error.to_string())?;
         enable_modified_keys();
+        app.sync_mouse();
         let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))
             .map_err(|error| error.to_string())?;
         let outcome = app.event_loop(&mut terminal);
@@ -107,6 +112,15 @@ fn enable_modified_keys() {
     {
         ENHANCED_KEYS.store(true, Ordering::Relaxed);
     }
+}
+
+/// Terminals that cannot hand a drag back with a modifier key keep the mouse
+/// for themselves, so text can still be selected and copied there.
+fn default_mouse() -> bool {
+    !matches!(
+        std::env::var("TERM_PROGRAM").as_deref(),
+        Ok("Apple_Terminal")
+    )
 }
 
 fn canonical_workspace(directory: &Path) -> Result<PathBuf, String> {
@@ -237,6 +251,9 @@ pub(super) struct Tui {
     pub(super) notice: Option<Notice>,
     pub(super) approval: Option<ApprovalPrompt>,
     pub(super) overlay: Option<Overlay>,
+    /// Whether the terminal reports mouse events for the wheel instead of
+    /// keeping the mouse for its own selection.
+    mouse: bool,
     pub(super) quit: bool,
 }
 
@@ -263,6 +280,7 @@ impl Tui {
             notice: None,
             approval: None,
             overlay: None,
+            mouse: default_mouse(),
             quit: false,
         }
     }
@@ -280,7 +298,7 @@ impl Tui {
             if event::poll(POLL).map_err(|error| error.to_string())? {
                 match event::read().map_err(|error| error.to_string())? {
                     Event::Key(key) if key.kind != KeyEventKind::Release => self.key(key),
-                    Event::Mouse(mouse) => self.mouse_wheel(mouse.kind),
+                    Event::Mouse(mouse) if self.mouse => self.mouse_wheel(mouse.kind),
                     Event::Resize(_, _) => {}
                     _ => {}
                 }
@@ -535,6 +553,15 @@ impl Tui {
                 }
             }
             "/stop" => self.stop(),
+            "/mouse" => {
+                self.mouse = !self.mouse;
+                self.sync_mouse();
+                if self.mouse {
+                    self.message("Mouse on: the wheel scrolls, Shift+drag selects.", false);
+                } else {
+                    self.message("Mouse off: drag to select, PgUp/PgDn scroll.", false);
+                }
+            }
             _ => return false,
         }
         true
@@ -622,6 +649,19 @@ impl Tui {
             MouseEventKind::ScrollDown => self.scroll_down(3),
             _ => {}
         }
+    }
+
+    /// Tell the terminal whether the wheel or its own selection owns the mouse.
+    fn sync_mouse(&self) {
+        if !io::stdout().is_terminal() {
+            return;
+        }
+        let sent = if self.mouse {
+            execute!(io::stdout(), EnableMouseCapture)
+        } else {
+            execute!(io::stdout(), DisableMouseCapture)
+        };
+        let _ = sent;
     }
 
     fn scroll_up(&mut self, lines: u16) {
@@ -916,6 +956,17 @@ mod tests {
         assert!(screen.contains("first line"), "{screen}");
         assert!(screen.contains("second line"), "{screen}");
         assert!(screen.contains("Oaklet"), "{screen}");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn the_mouse_command_toggles_wheel_scrolling() {
+        let (mut tui, root) = app();
+        let before = tui.mouse;
+        assert!(tui.command("/mouse"));
+        assert_eq!(tui.mouse, !before);
+        assert!(tui.command("/mouse"));
+        assert_eq!(tui.mouse, before);
         std::fs::remove_dir_all(root).ok();
     }
 

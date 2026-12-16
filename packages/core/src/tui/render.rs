@@ -715,6 +715,7 @@ fn draw_help(frame: &mut Frame, area: Rect) {
         command_line("/sessions", "Choose a stored chat"),
         command_line("/resume <id>", "Resume a stored chat"),
         command_line("/stop", "Stop the running reply"),
+        command_line("/mouse", "Toggle mouse wheel scrolling"),
         command_line("/quit", "Leave Oaklet"),
         Line::raw(""),
         Line::from("Other slash text is sent to the agent."),
@@ -730,6 +731,7 @@ fn draw_help(frame: &mut Frame, area: Rect) {
         command_line("Ctrl+C", "Stop, then quit when idle"),
         command_line("Ctrl+D", "Quit"),
         command_line("PgUp/PgDn", "Scroll the transcript"),
+        command_line("Shift+drag", "Select transcript text (mouse off: drag)"),
         command_line("↑/↓", "Recall earlier prompts"),
     ];
     let paragraph = Paragraph::new(Text::from(lines))
