@@ -168,7 +168,7 @@ struct PlanningRequest {
 
 impl PlanningRequest {
     fn new(url: &reqwest::Url) -> Self {
-        let deepseek = url.host_str() == Some("api.deepseek.com");
+        let deepseek = crate::shared::http::is_deepseek(url);
         Self {
             thinking_off: deepseek,
             json_mode: true,

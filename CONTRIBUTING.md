@@ -594,7 +594,9 @@ and older messages unchanged, then appends one instruction so the provider can
 reuse its prefix cache. If that request is too large, it tries trimmed tool
 results and then omits tool schemas before falling back to a mechanical
 checkpoint. Summary requests reserve 512–4,096 output tokens according to the
-window; truncated or oversized summaries are rejected. The system prompt and
+window and disable thinking on the official DeepSeek endpoint, so reasoning
+tokens cannot consume that budget; truncated or oversized summaries are
+rejected. The system prompt and
 current user request stay verbatim; overflow recovery may summarize completed
 tool work inside the current turn. The
 composer shows the estimated size of the next request against the window as a

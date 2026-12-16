@@ -76,6 +76,33 @@ pub(super) fn prefix_fits(
     )
 }
 
+pub(super) fn summary_body(
+    config: &AppConfig,
+    prefix: &[Value],
+    tools: Option<&ToolRegistry>,
+) -> Result<Value, String> {
+    let mut body = json!({
+        "model": summary_model(config),
+        "messages": summary_messages(prefix),
+        "stream": false,
+        "max_tokens": output_limit(window(config)?),
+    });
+    if reqwest::Url::parse(config.base_url.trim())
+        .is_ok_and(|url| crate::shared::http::is_deepseek(&url))
+    {
+        // Unlike a chat turn, a checkpoint is plain text with nothing to think
+        // through. Without this, a reasoning model can spend the whole output
+        // budget before writing the summary and finish with `length`.
+        body["thinking"] = json!({"type": "disabled"});
+    }
+    if let Some(tools) = tools.filter(|tools| !tools.schemas().as_array().is_none_or(Vec::is_empty))
+    {
+        body["tools"] = tools.schemas();
+        body["tool_choice"] = json!("none");
+    }
+    Ok(body)
+}
+
 pub(super) async fn summarize(
     client: &reqwest::Client,
     config: &AppConfig,
@@ -84,17 +111,7 @@ pub(super) async fn summarize(
     cancel: &Cancel,
 ) -> Result<String, String> {
     let output_limit = output_limit(window(config)?);
-    let mut body = json!({
-        "model": summary_model(config),
-        "messages": summary_messages(prefix),
-        "stream": false,
-        "max_tokens": output_limit,
-    });
-    if let Some(tools) = tools.filter(|tools| !tools.schemas().as_array().is_none_or(Vec::is_empty))
-    {
-        body["tools"] = tools.schemas();
-        body["tool_choice"] = json!("none");
-    }
+    let mut body = summary_body(config, prefix, tools)?;
 
     let (mut status, mut payload) = post_summary(client, config, &body, cancel).await?;
     if !status.is_success() && body.get("tools").is_some() && tool_params_rejected(status, &payload)

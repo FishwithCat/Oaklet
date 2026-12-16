@@ -26,6 +26,11 @@ pub(crate) fn set_proxy_mode(mode: ProxyMode) {
     *write(&MODE) = mode;
 }
 
+/// Only the official endpoint accepts DeepSeek-specific request options.
+pub(crate) fn is_deepseek(url: &reqwest::Url) -> bool {
+    url.host_str() == Some("api.deepseek.com")
+}
+
 pub(crate) fn builder() -> reqwest::ClientBuilder {
     builder_for(*read(&MODE))
 }

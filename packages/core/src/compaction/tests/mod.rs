@@ -404,6 +404,20 @@ async fn summary_budget_omits_schemas_when_only_the_replay_fits() {
     );
 }
 
+#[test]
+fn deepseek_summary_requests_disable_thinking() {
+    let local = config("http://127.0.0.1:1".into());
+    let body = summary::summary_body(&local, &[system(), user("old")], None).unwrap();
+    assert!(body.get("thinking").is_none());
+
+    let deepseek = AppConfig {
+        base_url: "https://api.deepseek.com/v1".into(),
+        ..local
+    };
+    let body = summary::summary_body(&deepseek, &[system(), user("old")], None).unwrap();
+    assert_eq!(body["thinking"]["type"], "disabled");
+}
+
 #[tokio::test]
 async fn normal_finish_reasons_are_accepted_and_oversized_output_is_rejected() {
     for reason in ["stop", "end_turn", "stop_sequence"] {
