@@ -20,14 +20,17 @@ const OK: Color = Color::Green;
 
 const HINTS_IDLE: &str = "Enter send · Ctrl+D quit · ↑↓ history · PgUp/PgDn scroll · /help";
 const HINTS_RUNNING: &str = "Enter steer · Esc stop · PgUp/PgDn scroll · /help";
+/// The draft grows with its lines up to this many, then scrolls.
+const MAX_COMPOSER_LINES: usize = 8;
 
 pub(super) fn draw(frame: &mut Frame, tui: &mut Tui) {
     let area = frame.area();
     let notice = tui.notice_text();
+    let notice_rows = if notice.is_some() { 1 } else { 0 };
     let rows = Layout::vertical([
         Constraint::Min(3),
-        Constraint::Length(if notice.is_some() { 1 } else { 0 }),
-        Constraint::Length(3),
+        Constraint::Length(notice_rows),
+        Constraint::Length(composer_height(tui, area.height, notice_rows)),
         Constraint::Length(2),
     ])
     .split(area);
@@ -60,10 +63,19 @@ fn draw_transcript(frame: &mut Frame, tui: &Tui, area: Rect) {
     frame.render_widget(paragraph.scroll((scroll, 0)), area);
 }
 
+/// Composer rows: one rule above and below, plus one row per draft line up to
+/// [`MAX_COMPOSER_LINES`], never crowding out the transcript, notice or footer.
+fn composer_height(tui: &Tui, height: u16, notice_rows: u16) -> u16 {
+    let lines = tui.input.split('\n').count().min(MAX_COMPOSER_LINES) as u16;
+    let room = height.saturating_sub(notice_rows + 3 + 2 + 2).max(1);
+    lines.min(room) + 2
+}
+
 fn draw_composer(frame: &mut Frame, tui: &Tui, area: Rect) {
+    let body_height = area.height.saturating_sub(2).max(1);
     let rows = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Length(1),
+        Constraint::Length(body_height),
         Constraint::Length(1),
     ])
     .split(area);
@@ -74,13 +86,14 @@ fn draw_composer(frame: &mut Frame, tui: &Tui, area: Rect) {
 
     // Keep one column of padding on each side so text never touches the edge.
     let inner_width = area.width.saturating_sub(2).max(1) as usize;
-    let (paragraph, cursor_column) = if tui.input.is_empty() {
+    let body = rows[1];
+    let (cursor_column, cursor_row) = if tui.input.is_empty() {
         let hints = if tui.running || tui.view.compacting {
             HINTS_RUNNING
         } else {
             HINTS_IDLE
         };
-        (
+        frame.render_widget(
             Paragraph::new(Line::from(vec![
                 Span::raw(" "),
                 Span::styled(
@@ -88,27 +101,63 @@ fn draw_composer(frame: &mut Frame, tui: &Tui, area: Rect) {
                     Style::default().fg(MUTED),
                 ),
             ])),
-            0usize,
-        )
+            body,
+        );
+        (0usize, body.y)
     } else {
-        let prefix: String = tui.input.chars().take(tui.cursor).collect();
-        let column = UnicodeWidthStr::width(prefix.as_str());
-        let hscroll = column.saturating_sub(inner_width.saturating_sub(1));
-        (
-            Paragraph::new(Line::from(Span::raw(format!(" {}", tui.input))))
-                .scroll((0, hscroll.min(u16::MAX as usize) as u16)),
-            column.saturating_sub(hscroll),
-        )
+        draw_draft(frame, tui, body, inner_width)
     };
-    frame.render_widget(paragraph, rows[1]);
-    if tui.overlay.is_none() && tui.approval.is_none() && rows[1].height > 0 {
+    if tui.overlay.is_none() && tui.approval.is_none() && body.height > 0 {
         let x = area
             .x
             .saturating_add(1)
             .saturating_add(cursor_column.min(u16::MAX as usize) as u16)
             .min(area.right().saturating_sub(1));
-        frame.set_cursor_position((x, rows[1].y));
+        frame.set_cursor_position((x, cursor_row));
     }
+}
+
+/// Draw the draft lines that fit, scrolled to keep the cursor visible, and
+/// report the cursor's column and row.
+fn draw_draft(frame: &mut Frame, tui: &Tui, body: Rect, inner_width: usize) -> (usize, u16) {
+    let lines: Vec<&str> = tui.input.split('\n').collect();
+    let (cursor_line, cursor_column) = draft_cursor(tui);
+    let height = body.height.max(1) as usize;
+    let first = (cursor_line + 1).saturating_sub(height);
+    let mut at = (0usize, body.y);
+    for (offset, index) in (first..lines.len()).take(height).enumerate() {
+        let area = Rect {
+            y: body.y + offset as u16,
+            height: 1,
+            ..body
+        };
+        let text = lines[index];
+        let mut paragraph = Paragraph::new(Line::from(Span::raw(format!(" {text}"))));
+        if index == cursor_line {
+            let prefix: String = text.chars().take(cursor_column).collect();
+            let width = UnicodeWidthStr::width(prefix.as_str());
+            let hscroll = width.saturating_sub(inner_width.saturating_sub(1));
+            paragraph = paragraph.scroll((0, hscroll.min(u16::MAX as usize) as u16));
+            at = (width.saturating_sub(hscroll), area.y);
+        }
+        frame.render_widget(paragraph, area);
+    }
+    at
+}
+
+/// Line and column of the cursor inside the draft.
+fn draft_cursor(tui: &Tui) -> (usize, usize) {
+    let mut line = 0;
+    let mut column = 0;
+    for ch in tui.input.chars().take(tui.cursor) {
+        if ch == '\n' {
+            line += 1;
+            column = 0;
+        } else {
+            column += 1;
+        }
+    }
+    (line, column)
 }
 
 fn draw_footer(frame: &mut Frame, tui: &Tui, area: Rect) {
@@ -676,6 +725,7 @@ fn draw_help(frame: &mut Frame, area: Rect) {
         )),
         Line::raw(""),
         command_line("Enter", "Send the draft or steer the running turn"),
+        command_line("Shift/Cmd+Enter", "New line in the draft (Ctrl+J)"),
         command_line("Esc", "Stop the running turn"),
         command_line("Ctrl+C", "Stop, then quit when idle"),
         command_line("Ctrl+D", "Quit"),

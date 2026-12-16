@@ -7,7 +7,7 @@ mod render;
 use std::collections::HashSet;
 use std::io::{self, IsTerminal, Stdout};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -15,11 +15,13 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
-    KeyModifiers, MouseEventKind,
+    KeyModifiers, KeyboardEnhancementFlags, MouseEventKind, PopKeyboardEnhancementFlags,
+    PushKeyboardEnhancementFlags,
 };
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    supports_keyboard_enhancement,
 };
 
 use crate::agent::approval;
@@ -32,6 +34,8 @@ use crate::{AppState, SharedState, chat::headless};
 const POLL: Duration = Duration::from_millis(60);
 /// A transient footer message stays visible this long.
 const NOTICE_TTL: Duration = Duration::from_secs(8);
+/// Whether the terminal accepted modifier reporting, so exit can pop it.
+static ENHANCED_KEYS: AtomicBool = AtomicBool::new(false);
 
 /// Run the terminal UI against `directory`.
 pub fn run(directory: PathBuf) -> Result<(), String> {
@@ -54,6 +58,9 @@ pub fn run(directory: PathBuf) -> Result<(), String> {
 
     let restore = || {
         let _ = disable_raw_mode();
+        if ENHANCED_KEYS.swap(false, Ordering::Relaxed) {
+            let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
+        }
         let _ = execute!(
             io::stdout(),
             LeaveAlternateScreen,
@@ -71,6 +78,7 @@ pub fn run(directory: PathBuf) -> Result<(), String> {
         enable_raw_mode().map_err(|error| error.to_string())?;
         execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)
             .map_err(|error| error.to_string())?;
+        enable_modified_keys();
         let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))
             .map_err(|error| error.to_string())?;
         let outcome = app.event_loop(&mut terminal);
@@ -80,6 +88,23 @@ pub fn run(directory: PathBuf) -> Result<(), String> {
     })();
     restore();
     result
+}
+
+/// Ask the terminal to report modified keys separately, so Cmd+Enter and
+/// Shift+Enter can be told apart from Enter. Terminals without the protocol
+/// ignore the request and keep sending plain Enter.
+fn enable_modified_keys() {
+    if !matches!(supports_keyboard_enhancement(), Ok(true)) {
+        return;
+    }
+    if execute!(
+        io::stdout(),
+        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+    )
+    .is_ok()
+    {
+        ENHANCED_KEYS.store(true, Ordering::Relaxed);
+    }
 }
 
 fn canonical_workspace(directory: &Path) -> Result<PathBuf, String> {
@@ -329,6 +354,7 @@ impl Tui {
             return;
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let command = key.modifiers.contains(KeyModifiers::SUPER);
         if ctrl && matches!(key.code, KeyCode::Char('c' | 'C')) {
             if self.running {
                 self.stop();
@@ -341,8 +367,14 @@ impl Tui {
             self.quit = true;
             return;
         }
+        let modified = key
+            .modifiers
+            .intersects(KeyModifiers::SUPER | KeyModifiers::SHIFT | KeyModifiers::ALT);
         match key.code {
+            KeyCode::Enter if modified => self.newline(),
             KeyCode::Enter => self.submit(),
+            // Ctrl+J is the line break every terminal can send.
+            KeyCode::Char('j' | 'J') if ctrl => self.newline(),
             KeyCode::Esc => {
                 if self.running {
                     self.stop();
@@ -350,15 +382,23 @@ impl Tui {
             }
             KeyCode::PageUp => self.scroll_up(10),
             KeyCode::PageDown => self.scroll_down(10),
-            KeyCode::Up => self.history_previous(),
-            KeyCode::Down => self.history_next(),
+            KeyCode::Up => {
+                if !self.move_line(true) {
+                    self.history_previous();
+                }
+            }
+            KeyCode::Down => {
+                if !self.move_line(false) {
+                    self.history_next();
+                }
+            }
             KeyCode::Left => self.cursor = self.cursor.saturating_sub(1),
             KeyCode::Right => self.cursor = (self.cursor + 1).min(self.input.chars().count()),
-            KeyCode::Home => self.cursor = 0,
-            KeyCode::End => self.cursor = self.input.chars().count(),
+            KeyCode::Home => self.cursor = self.line_bounds().0,
+            KeyCode::End => self.cursor = self.line_bounds().1,
             KeyCode::Backspace => self.backspace(),
             KeyCode::Delete => self.delete(),
-            KeyCode::Char(ch) if !ctrl => self.insert(ch),
+            KeyCode::Char(ch) if !ctrl && !command => self.insert(ch),
             _ => {}
         }
     }
@@ -597,6 +637,59 @@ impl Tui {
         self.cursor += 1;
     }
 
+    /// Break the draft at the cursor instead of sending it.
+    fn newline(&mut self) {
+        let byte = self.byte_index(self.cursor);
+        self.input.insert(byte, '\n');
+        self.cursor += 1;
+    }
+
+    /// Char indices of the draft line that holds the cursor.
+    fn line_bounds(&self) -> (usize, usize) {
+        let chars: Vec<char> = self.input.chars().collect();
+        let cursor = self.cursor.min(chars.len());
+        let start = chars[..cursor]
+            .iter()
+            .rposition(|ch| *ch == '\n')
+            .map_or(0, |index| index + 1);
+        let end = chars[cursor..]
+            .iter()
+            .position(|ch| *ch == '\n')
+            .map_or(chars.len(), |index| cursor + index);
+        (start, end)
+    }
+
+    /// Move one draft line up or down, keeping the column. False when there is
+    /// no line that way, so history keeps the key.
+    fn move_line(&mut self, up: bool) -> bool {
+        let chars: Vec<char> = self.input.chars().collect();
+        let cursor = self.cursor.min(chars.len());
+        let (start, end) = self.line_bounds();
+        let column = cursor - start;
+        if up {
+            if start == 0 {
+                return false;
+            }
+            let newline = start - 1;
+            let previous = chars[..newline]
+                .iter()
+                .rposition(|ch| *ch == '\n')
+                .map_or(0, |index| index + 1);
+            self.cursor = previous + column.min(newline - previous);
+        } else {
+            if end >= chars.len() {
+                return false;
+            }
+            let next = end + 1;
+            let limit = chars[next..]
+                .iter()
+                .position(|ch| *ch == '\n')
+                .map_or(chars.len(), |index| next + index);
+            self.cursor = next + column.min(limit - next);
+        }
+        true
+    }
+
     fn backspace(&mut self) {
         if self.cursor == 0 {
             return;
@@ -728,6 +821,50 @@ mod tests {
         assert!(tui.command("/quit"));
         assert!(tui.quit);
         assert!(!tui.command("/unknown stays with the agent"));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn modified_enter_breaks_the_line() {
+        let (mut tui, root) = app();
+        tui.insert('a');
+        tui.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SUPER));
+        tui.insert('b');
+        assert_eq!(tui.input, "a\nb");
+        assert!(tui.history.is_empty(), "a line break must not send");
+        tui.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL));
+        assert_eq!(tui.input, "a\nb\n");
+        assert!(tui.history.is_empty(), "Ctrl+J must not send either");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn arrow_keys_stay_inside_a_multiline_draft() {
+        let (mut tui, root) = app();
+        tui.history = vec!["earlier".into()];
+        tui.input = "one\ntwo".into();
+        tui.cursor = 7;
+        tui.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(tui.cursor, 3, "the column carries to the line above");
+        assert_eq!(tui.input, "one\ntwo", "history waits for the first line");
+        tui.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(tui.input, "earlier");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn draws_every_line_of_a_multiline_draft() {
+        let (mut tui, root) = app();
+        tui.input = "first line\nsecond line".into();
+        tui.cursor = tui.input.chars().count();
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|frame| render::draw(frame, &mut tui))
+            .unwrap();
+        let screen = terminal.backend().to_string();
+        assert!(screen.contains("first line"), "{screen}");
+        assert!(screen.contains("second line"), "{screen}");
+        assert!(screen.contains("Oaklet"), "{screen}");
         std::fs::remove_dir_all(root).ok();
     }
 
