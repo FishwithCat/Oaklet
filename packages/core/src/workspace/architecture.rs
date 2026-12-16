@@ -260,7 +260,7 @@ pub async fn load(
             cached_match,
             Vec::new(),
             Some(
-                "The LikeC4 compiler helper is missing. Reinstall Oaklet or set OAKLET_ARCHITECTURE_HELPER."
+                "The LikeC4 compiler helper is missing. Reinstall Oaklet or set OAKLET_NODE_HELPER."
                     .into(),
             ),
         ));

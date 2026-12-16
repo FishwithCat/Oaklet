@@ -96,7 +96,7 @@ impl Tool for LikeC4 {
                 "LikeC4 MCP requires the bundled Node.js runtime. Reinstall Oaklet, or set OAKLET_NODE."
                     .to_string(),
             )?;
-            let helper = self.helper.as_ref().ok_or("LikeC4 MCP helper is missing. Install architecture-helper dependencies or reinstall Oaklet.".to_string())?;
+            let helper = self.helper.as_ref().ok_or("LikeC4 MCP helper is missing. Install node-helper dependencies or reinstall Oaklet.".to_string())?;
             let track_baseline = query.tool.is_some() && ctx.access.mode() == ToolAccess::ReadOnly;
             if track_baseline {
                 check_plan_baseline(ctx).await?;
@@ -211,7 +211,7 @@ mod tests {
         let node = crate::workspace::architecture::find_node()
             .expect("Node is required for MCP integration tests");
         let helper = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../architecture-helper")
+            .join("../node-helper")
             .canonicalize()
             .unwrap();
         let workspace =

@@ -28,10 +28,10 @@
 ### 1. 验证 LikeC4 原生 Diff 能力
 
 - 当前工作区的 helper 和桌面依赖已更新到 `1.61.0`，这是上游引入原生 Model Diffs 的版本。保持两处依赖版本同步。 [上游发布说明](https://github.com/likec4/likec4/releases/tag/v1.61.0)
-- 现有 Diff 测试覆盖多文件模型与内存草案、无效引用、重叠告警和对比视图布局。集成时继续验证 Architecture 普通视图、MCP 查询和打包应用里的 helper 加载。 [Diff 测试](../../packages/architecture-helper/test/diff.test.mjs)
+- 现有 Diff 测试覆盖多文件模型与内存草案、无效引用、重叠告警和对比视图布局。集成时继续验证 Architecture 普通视图、MCP 查询和打包应用里的 helper 加载。 [Diff 测试](../../packages/node-helper/test/diff.test.mjs)
 - 确认桌面嵌入组件如何消费上游的对比视图数据。首版交付依赖 DSL 校验及视图摘要，图形对比单独验收。 [LikeC4 Model Diffs](https://likec4.dev/dsl/diff/)
 
-涉及 [helper 依赖](../../packages/architecture-helper/package.json)、[桌面依赖](../../packages/desktop/package.json)、[编译 helper](../../packages/architecture-helper/src/compile.mjs) 和 [Tauri 打包资源](../../packages/core/tauri.conf.json)。
+涉及 [helper 依赖](../../packages/node-helper/package.json)、[桌面依赖](../../packages/desktop/package.json)、[编译 helper](../../packages/node-helper/src/compile.mjs) 和 [Tauri 打包资源](../../packages/core/tauri.conf.json)。
 
 ### 2. 接通 /arch 显式触发、只读边界与命令补全
 
@@ -49,7 +49,7 @@
 - 加一个规划阶段使用的草案校验工具。输入为完整的原生 `diff` DSL，校验范围固定为已选模型。由后端生成虚拟文件名，把草案追加到内存源文件集合中。用上游解析结果约束草案只包含一个顶层 `diff`，检查 ID 与现有 Diff 的冲突，并沿用源文件大小限制、超时和取消处理。
 - 工具返回模型根目录、基线 `sourceDigest`、Diff ID、原始 DSL、诊断、变更摘要、受影响视图和重叠告警。摘要使用 LikeC4 的结果。提交前核对当前源文件与本轮查询时的基线，若文件已变更，要求重新查询并校验。语法或语义错误返回给 Agent 修订，重叠继续显示为告警。 [验证和重叠规则](https://likec4.dev/dsl/diff/#validation)
 
-涉及 [模型发现及摘要](../../packages/core/src/workspace/architecture/discovery.rs)、[LikeC4 bridge](../../packages/core/src/tools/likec4.rs)、[Rust 编译入口](../../packages/core/src/workspace/architecture/compiler.rs) 和 [编译 helper](../../packages/architecture-helper/src/compile.mjs)。
+涉及 [模型发现及摘要](../../packages/core/src/workspace/architecture/discovery.rs)、[LikeC4 bridge](../../packages/core/src/tools/likec4.rs)、[Rust 编译入口](../../packages/core/src/workspace/architecture/compiler.rs) 和 [编译 helper](../../packages/node-helper/src/compile.mjs)。
 
 ### 4. 展示方案卡片并接通实施确认
 
@@ -83,7 +83,7 @@
 自动化验证覆盖 helper 中的真实 DSL、Rust 的流程分流、只读权限、mention 解析和确认校验，以及桌面端的补全、方案卡片和历史恢复。运行以下现有检查，并在 macOS 打包版本手动走一遍 Worker 场景。
 
 ```sh
-pnpm --dir packages/architecture-helper test
+pnpm --dir packages/node-helper test
 (cd packages/core && cargo test && cargo clippy --all-targets)
 pnpm --dir packages/desktop test
 pnpm --dir packages/desktop build

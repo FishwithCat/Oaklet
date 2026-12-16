@@ -57,7 +57,7 @@ jobs:
           cache-dependency-path: |
             pnpm-lock.yaml
             packages/desktop/pnpm-lock.yaml
-            packages/architecture-helper/pnpm-lock.yaml
+            packages/node-helper/pnpm-lock.yaml
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -72,11 +72,11 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm --dir packages/desktop install --frozen-lockfile
-          pnpm --dir packages/architecture-helper install --frozen-lockfile
+          pnpm --dir packages/node-helper install --frozen-lockfile
 
-      - name: Build the architecture helper
+      - name: Build the node helper
         # The helper ships as plain JavaScript next to the app resources.
-        run: pnpm --dir packages/architecture-helper build
+        run: pnpm --dir packages/node-helper build
 
       - uses: actions/cache@v4
         with:
@@ -156,9 +156,9 @@ jobs:
               ;;
           esac
           case "$contents" in
-            *architecture-helper*) ;;
+            *node-helper*) ;;
             *)
-              echo "::error::The package has no architecture helper resource"
+              echo "::error::The package has no node helper resource"
               exit 1
               ;;
           esac

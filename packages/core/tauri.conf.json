@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "node core/scripts/fetch-node-sidecar.mjs && pnpm --dir desktop run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "node core/scripts/fetch-node-sidecar.mjs && pnpm --dir architecture-helper run build && pnpm --dir desktop run build",
+    "beforeBuildCommand": "node core/scripts/fetch-node-sidecar.mjs && pnpm --dir node-helper run build && pnpm --dir desktop run build",
     "frontendDist": "../desktop/dist"
   },
   "app": {
@@ -30,7 +30,7 @@
     "createUpdaterArtifacts": true,
     "externalBin": ["binaries/oaklet-node"],
     "resources": {
-      "../architecture-helper/dist": "architecture-helper"
+      "../node-helper/dist": "node-helper"
     },
     "icon": [
       "icons/32x32.png",

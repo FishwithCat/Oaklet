@@ -2,7 +2,7 @@
 
 首版建议支持 **Ubuntu Desktop 24.04 LTS x64（`x86_64-unknown-linux-gnu`）、GNOME Wayland 和 Xorg、本地 ext4 工作区**，通过 GitHub Releases 提供 `.deb`。验收范围包括工作区、多窗口、聊天及历史、文件编辑、Git、`/worktree`、终端和 MCP。Architecture 预览与 `likec4_mcp` 继续要求 Node.js 22.23.3 或更高版本。其他发行版、ARM64、AppImage、RPM、Flatpak、Snap 和网络文件系统留待扩展目标时单独验收。 [Windows 迁移方案](windows-migration-plan.md) · [Tauri Debian 打包](https://v2.tauri.app/distribute/debian/)
 
-当前前端和 Architecture helper 已在 Ubuntu CI 运行，Rust 原生检查和发布覆盖 macOS、Windows。Linux 可以复用现有 Unix 命令和进程组、PTY、SQLite 及非 macOS 的 `Ctrl` 快捷键。需要直接修正的是路径处理、第二次启动时相对路径的解析，以及 Linux 代理设置的说明。原生构建、WebKitGTK 桌面交互和安装包需要在目标系统验收。 [测试工作流](../.github/workflows/test.yml) · [进程组实现](../packages/core/src/shared/process_tree.rs) · [终端实现](../packages/core/src/terminal.rs) · [快捷键](../packages/desktop/src/app/shortcuts.ts)
+当前前端和 Node helper 已在 Ubuntu CI 运行，Rust 原生检查和发布覆盖 macOS、Windows。Linux 可以复用现有 Unix 命令和进程组、PTY、SQLite 及非 macOS 的 `Ctrl` 快捷键。需要直接修正的是路径处理、第二次启动时相对路径的解析，以及 Linux 代理设置的说明。原生构建、WebKitGTK 桌面交互和安装包需要在目标系统验收。 [测试工作流](../.github/workflows/test.yml) · [进程组实现](../packages/core/src/shared/process_tree.rs) · [终端实现](../packages/core/src/terminal.rs) · [快捷键](../packages/desktop/src/app/shortcuts.ts)
 
 ## 1. 建立 Linux 原生构建和测试
 
@@ -19,9 +19,9 @@ sudo apt install build-essential pkg-config git curl wget file \
 
 pnpm install --frozen-lockfile
 pnpm --dir packages/desktop install --frozen-lockfile
-pnpm --dir packages/architecture-helper install --frozen-lockfile
-pnpm --dir packages/architecture-helper build
-pnpm --dir packages/architecture-helper test
+pnpm --dir packages/node-helper install --frozen-lockfile
+pnpm --dir packages/node-helper build
+pnpm --dir packages/node-helper test
 pnpm --dir packages/desktop test
 pnpm --dir packages/desktop build
 (cd packages/core && cargo test && cargo clippy --all-targets)

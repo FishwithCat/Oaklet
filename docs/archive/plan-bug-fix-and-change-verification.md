@@ -74,7 +74,7 @@ Relevant code includes [shell execution](../packages/core/src/tools/shell.rs), [
 Add Rust tests for catalog completeness and exact-name loading, prompt contents in ordinary chat and planning, real process exits, command result propagation, and history restoration. Add desktop tests for tool row states and the fallback for older records. In the macOS Tauri app, use a small project with a reproducible bug to walk through both chat workflows and inspect which skill requests appear in the tool record. For desktop UI acceptance, use the target project's existing test driver or manual steps with observable results.
 
 ```sh
-pnpm --dir packages/architecture-helper build
+pnpm --dir packages/node-helper build
 (cd packages/core && cargo test && cargo clippy --all-targets)
 pnpm --dir packages/desktop test
 ```

@@ -172,7 +172,7 @@ pub(super) fn helper_ready(helper: &Path) -> bool {
 }
 
 pub(crate) fn find_helper(app: Option<&AppHandle>) -> Option<PathBuf> {
-    if let Some(path) = env::var_os("OAKLET_ARCHITECTURE_HELPER") {
+    if let Some(path) = env::var_os("OAKLET_NODE_HELPER") {
         let path = PathBuf::from(path);
         if helper_ready(&path) {
             return Some(path);
@@ -181,18 +181,18 @@ pub(crate) fn find_helper(app: Option<&AppHandle>) -> Option<PathBuf> {
 
     let mut candidates = Vec::new();
     if let Some(resource_directory) = app.and_then(|app| app.path().resource_dir().ok()) {
-        candidates.push(resource_directory.join("architecture-helper"));
+        candidates.push(resource_directory.join("node-helper"));
     }
     #[cfg(debug_assertions)]
     candidates.push(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
-            .join("architecture-helper"),
+            .join("node-helper"),
     );
     if let Ok(executable) = env::current_exe() {
         for ancestor in executable.ancestors().skip(1).take(5) {
-            candidates.push(ancestor.join("architecture-helper"));
-            candidates.push(ancestor.join("Resources").join("architecture-helper"));
+            candidates.push(ancestor.join("node-helper"));
+            candidates.push(ancestor.join("Resources").join("node-helper"));
         }
     }
 
@@ -247,7 +247,7 @@ pub(super) fn runtime_status_for(node: Option<&Path>, helper: Option<&Path>) -> 
             node_version: Some(version),
             helper: None,
             message:
-                "The LikeC4 compiler helper is missing. Reinstall Oaklet or set OAKLET_ARCHITECTURE_HELPER."
+                "The LikeC4 compiler helper is missing. Reinstall Oaklet or set OAKLET_NODE_HELPER."
                     .into(),
         };
     };

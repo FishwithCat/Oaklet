@@ -361,7 +361,7 @@ fn caps_diagnostics() {
 #[tokio::test]
 async fn compiles_cross_directory_references_without_a_root_file_or_config() {
     let node = find_node().expect("Node is required for the compiler integration test");
-    let helper = Path::new(env!("CARGO_MANIFEST_DIR")).join("../architecture-helper");
+    let helper = Path::new(env!("CARGO_MANIFEST_DIR")).join("../node-helper");
     let fixture = helper.join("test/fixtures/scattered");
     let workspace = Workspace::new(fixture.to_str().unwrap()).unwrap();
     let (models, _) = discover_models(&workspace, false).unwrap();
@@ -395,7 +395,7 @@ async fn the_pinned_helper_compiles_the_multi_file_fixture() {
     };
     let helper = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
-        .join("architecture-helper");
+        .join("node-helper");
     if !helper_ready(&helper) {
         return;
     }

@@ -5,8 +5,8 @@ Oaklet is a small Tauri 2 app with three parts:
 - `packages/desktop/` — React/TypeScript UI (Vite)
 - `packages/core/` — Rust backend (Tauri app, agent loop, tools, sessions and
   runs in SQLite)
-- `packages/architecture-helper/` — pinned LikeC4 preview compiler and agent MCP
-  bridge
+- `packages/node-helper/` — pinned LikeC4 preview compiler, agent MCP bridge,
+  and `run_code` JavaScript worker
 
 The host-side agent loop, scoped tools, and explicit approvals were inspired by
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
@@ -15,7 +15,7 @@ For how to use the app, see [README.md](README.md).
 
 ## Requirements
 
-- Node.js 22.12 or newer; building the architecture helper needs 22.23.3 or
+- Node.js 22.12 or newer; building the node helper needs 22.23.3 or
   newer. The desktop app bundles Node.js 22.23.3, fetched by
   `beforeDevCommand`/`beforeBuildCommand`
 - pnpm 10
@@ -59,16 +59,16 @@ pnpm --dir packages/desktop install
 pnpm tauri dev
 ```
 
-Install the architecture helper once before opening the Architecture view or
+Install the node helper once before opening the Architecture view or
 building a bundle:
 
 ```sh
-cd packages/architecture-helper
+cd packages/node-helper
 pnpm install
 ```
 
-Run `pnpm build` in `packages/architecture-helper` before `cargo test` or a
-Tauri build. It produces `packages/architecture-helper/dist`, the self-contained
+Run `pnpm build` in `packages/node-helper` before `cargo test` or a
+Tauri build. It produces `packages/node-helper/dist`, the self-contained
 helper bundle that Tauri embeds as an application resource.
 
 Run `pnpm fetch:node` once before a bare `cargo test` or `cargo clippy` as well.
@@ -76,7 +76,7 @@ Run `pnpm fetch:node` once before a bare `cargo test` or `cargo clippy` as well.
 script downloads the matching pinned Node.js runtime for the host target.
 
 Set `OAKLET_NODE` to a different Node executable, or
-`OAKLET_ARCHITECTURE_HELPER` to a different helper directory, if the defaults do
+`OAKLET_NODE_HELPER` to a different helper directory, if the defaults do
 not fit. The Architecture view and `likec4_mcp` check `OAKLET_NODE` first, then
 the bundled `oaklet-node` sidecar, then `PATH` and common installation
 locations. When the runtime or helper is missing, the Architecture view
@@ -97,7 +97,7 @@ cargo clippy --all-targets
 ```
 
 ```sh
-cd packages/architecture-helper
+cd packages/node-helper
 pnpm build
 pnpm test
 ```
@@ -109,16 +109,16 @@ pnpm test
 
 ### Checks on Windows
 
-Run every check from the repository root in PowerShell. The architecture helper
+Run every check from the repository root in PowerShell. The node helper
 must be built before `cargo test`, because `tauri-build` copies the bundle
 resources on every build.
 
 ```powershell
 pnpm install --frozen-lockfile
 pnpm --dir packages/desktop install --frozen-lockfile
-pnpm --dir packages/architecture-helper install --frozen-lockfile
-pnpm --dir packages/architecture-helper build
-pnpm --dir packages/architecture-helper test
+pnpm --dir packages/node-helper install --frozen-lockfile
+pnpm --dir packages/node-helper build
+pnpm --dir packages/node-helper test
 pnpm --dir packages/desktop test
 pnpm --dir packages/desktop build
 
@@ -134,7 +134,7 @@ is caught before it reaches a release.
 
 ### Checks on Linux
 
-Run every check from the repository root. The architecture helper must be built
+Run every check from the repository root. The node helper must be built
 before `cargo test`, because `tauri-build` copies the bundle resources on every
 build. This is the same sequence the `linux` job in
 `.github/workflows/test.yml` runs on `ubuntu-24.04`.
@@ -142,9 +142,9 @@ build. This is the same sequence the `linux` job in
 ```sh
 pnpm install --frozen-lockfile
 pnpm --dir packages/desktop install --frozen-lockfile
-pnpm --dir packages/architecture-helper install --frozen-lockfile
-pnpm --dir packages/architecture-helper build
-pnpm --dir packages/architecture-helper test
+pnpm --dir packages/node-helper install --frozen-lockfile
+pnpm --dir packages/node-helper build
+pnpm --dir packages/node-helper test
 pnpm --dir packages/desktop test
 pnpm --dir packages/desktop build
 
@@ -157,8 +157,8 @@ before treating a Linux run as green.
 
 ### Packaging
 
-Before packaging, run `pnpm --dir packages/architecture-helper build`. Tauri
-embeds only `packages/architecture-helper/dist`; `node_modules` is a build-time
+Before packaging, run `pnpm --dir packages/node-helper build`. Tauri
+embeds only `packages/node-helper/dist`; `node_modules` is a build-time
 dependency and is not shipped. The packaged helper is resolved from the app's
 resource directory, while development builds fall back to the helper in the
 Oaklet checkout. Both macOS builds ship the helper as plain JavaScript.
@@ -208,7 +208,7 @@ before sharing a build:
 dpkg-deb -f packages/core/target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb \
   Architecture Version Depends
 dpkg-deb -c packages/core/target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb \
-  | grep -E "\.desktop|icons/|architecture-helper"
+  | grep -E "\.desktop|icons/|node-helper"
 ldd packages/core/target/x86_64-unknown-linux-gnu/release/oaklet | grep -E "libssl|libcrypto"
 ```
 
@@ -705,7 +705,7 @@ server (1.60.0). Call it with `{}` to discover tool names and input schemas,
 then with `{"tool":"list-projects","arguments":{}}` to find projects. Other
 tools query elements, views, and relationships using those schemas.
 
-It uses the same Node runtime and installed `packages/architecture-helper`
+It uses the same Node runtime and installed `packages/node-helper`
 dependencies as the preview; no global CLI, server port, or runtime package
 download is needed. Each call loads the current workspace afresh, so edits are
 visible on the next call. Calls use MCP initialization, tool discovery, and

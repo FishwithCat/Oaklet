@@ -901,7 +901,7 @@ mod tests {
     #[tokio::test]
     async fn confirmation_rechecks_the_model_baseline() {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../architecture-helper/test/fixtures/valid")
+            .join("../node-helper/test/fixtures/valid")
             .canonicalize()
             .unwrap();
         let root = crate::tools::test_support::temp_root("plan-confirm-baseline");

@@ -53,7 +53,7 @@ Tree-sitter 提供声明、调用和源码位置。跨文件定义解析、完�
 第 1 步可独立交付，包含共享解析、工具注册、验证记录和 README 工具说明。第 2 至 5 步以第 1 步为基础，可以各自开发和验收。每一步单独评审。
 
 ```sh
-pnpm --dir packages/architecture-helper build
+pnpm --dir packages/node-helper build
 (cd packages/core && cargo test && cargo clippy --all-targets)
 ```
 

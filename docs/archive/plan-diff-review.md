@@ -42,7 +42,7 @@
 复用桌面 Diff 解析测试和 Rust 临时 Git 仓库测试，覆盖新引入的文件选择、直接跳转、按文件读取和版本过期行为。在原生 macOS 应用里走一遍多文件键盘审阅、长文件展开和外部修改后的刷新流程。
 
 ```sh
-pnpm --dir packages/architecture-helper build
+pnpm --dir packages/node-helper build
 (cd packages/core && cargo test && cargo clippy --all-targets)
 pnpm --dir packages/desktop test
 pnpm --dir packages/desktop build

@@ -6,17 +6,17 @@ Windows 首版使用 GitHub Releases 分发。Windows 10、ARM64、网络共享�
 
 ## 1. 建立 Windows 原生构建和测试
 
-- 在现有测试工作流增加 `windows-2025` Rust 任务，使用 `x86_64-pc-windows-msvc`、Microsoft C++ Build Tools 的桌面 C++ 工作负载、Windows SDK、Edge WebView2 和 Git for Windows。保留现有 macOS 检查。CI 使用满足 Architecture helper 要求的 Node.js 22 版本（至少 `22.23.3`）和仓库指定的 pnpm 版本。 [测试工作流](../.github/workflows/test.yml) · [GitHub Windows 镜像](https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-Readme.md) · [Tauri Windows 构建要求](https://v2.tauri.app/start/prerequisites/#windows)
-- 在 Windows 同时跑桌面前端和 Architecture helper 的测试、构建。检查 Windows 默认执行环境下的 pnpm 脚本、Tauri 构建钩子和测试夹具。把通用测试中的 Unix 路径及命令替换为可移植等价项，为系统行为补充 Windows 用例。 [桌面脚本](../packages/desktop/package.json) · [Helper 脚本和 Node.js 要求](../packages/architecture-helper/package.json) · [Tauri 构建配置](../packages/core/tauri.conf.json)
+- 在现有测试工作流增加 `windows-2025` Rust 任务，使用 `x86_64-pc-windows-msvc`、Microsoft C++ Build Tools 的桌面 C++ 工作负载、Windows SDK、Edge WebView2 和 Git for Windows。保留现有 macOS 检查。CI 使用满足 Node helper 要求的 Node.js 22 版本（至少 `22.23.3`）和仓库指定的 pnpm 版本。 [测试工作流](../.github/workflows/test.yml) · [GitHub Windows 镜像](https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-Readme.md) · [Tauri Windows 构建要求](https://v2.tauri.app/start/prerequisites/#windows)
+- 在 Windows 同时跑桌面前端和 Node helper 的测试、构建。检查 Windows 默认执行环境下的 pnpm 脚本、Tauri 构建钩子和测试夹具。把通用测试中的 Unix 路径及命令替换为可移植等价项，为系统行为补充 Windows 用例。 [桌面脚本](../packages/desktop/package.json) · [Helper 脚本和 Node.js 要求](../packages/node-helper/package.json) · [Tauri 构建配置](../packages/core/tauri.conf.json)
 
 在 Windows 开发机的 PowerShell 中从仓库根目录运行以下命令。先构建 helper，Rust 构建会读取它的产物。
 
 ```powershell
 pnpm install --frozen-lockfile
 pnpm --dir packages/desktop install --frozen-lockfile
-pnpm --dir packages/architecture-helper install --frozen-lockfile
-pnpm --dir packages/architecture-helper build
-pnpm --dir packages/architecture-helper test
+pnpm --dir packages/node-helper install --frozen-lockfile
+pnpm --dir packages/node-helper build
+pnpm --dir packages/node-helper test
 pnpm --dir packages/desktop test
 pnpm --dir packages/desktop build
 
@@ -50,7 +50,7 @@ pnpm tauri dev
 ## 4. 验收桌面交互、可选依赖和本地数据
 
 - 为 Windows 接入 `Ctrl+N` 新建会话或终端、`Ctrl+R` 打开历史、`Ctrl+F` 聊天搜索和 `Ctrl+W` 关闭当前会话，并更新快捷键提示。检查 `Ctrl+X` 剪切、`Ctrl+C` 复制、聊天停止和终端中断在各自焦点下的行为。macOS 继续使用现有 `⌘` 快捷键和 `⌘Q` 原生退出确认。WebView2 手工验收包括中文输入法确认候选词、粘贴附件、文件拖放、`--workspace`、单实例窗口聚焦和标题栏关闭确认。 [快捷键](../packages/desktop/src/app/shortcuts.ts) · [聊天搜索](../packages/desktop/src/features/chat/ChatFind.tsx) · [单实例入口](../packages/core/src/lib.rs)
-- 从安装版检查 Architecture helper 能从 Tauri 的资源目录加载，验证普通 Node.js 安装、`PATH`、`OAKLET_NODE` 和不满足版本要求时的提示。使用配置好的 stdio 和 Streamable HTTP MCP 各执行一次调用，验证错误提示和窗口关闭后的清理。用无 Node.js 或 Git 的普通用户环境确认基础应用能启动，对需要这些依赖的功能显示可操作的提示。 [Architecture 运行时](../packages/core/src/architecture/runtime.rs) · [LikeC4 工具](../packages/core/src/tools/likec4.rs) · [MCP 实现](../packages/core/src/tools/mcp.rs)
+- 从安装版检查 Node helper 能从 Tauri 的资源目录加载，验证普通 Node.js 安装、`PATH`、`OAKLET_NODE` 和不满足版本要求时的提示。使用配置好的 stdio 和 Streamable HTTP MCP 各执行一次调用，验证错误提示和窗口关闭后的清理。用无 Node.js 或 Git 的普通用户环境确认基础应用能启动，对需要这些依赖的功能显示可操作的提示。 [Architecture 运行时](../packages/core/src/architecture/runtime.rs) · [LikeC4 工具](../packages/core/src/tools/likec4.rs) · [MCP 实现](../packages/core/src/tools/mcp.rs)
 - 配置、日志、`oaklet.db` 和附件继续使用 Tauri 的每用户目录。验证普通用户首次启动、保存设置、恢复历史及覆盖升级，并检查含 API key 的配置文件获得预期访问权限。SQLite 初始化和升级走现有迁移器。若实施中确需 schema 变更，按仓库规则新增下一号 SQL 迁移，并在 `packages/core` 运行 `cargo test` 和 `cargo clippy --all-targets`。升级验收使用前一测试安装包生成的真实数据，覆盖会话、附件和 worktree 引用。 [应用启动与目录](../packages/core/src/app.rs) · [配置写入](../packages/core/src/app/config.rs) · [数据库迁移规则](../AGENTS.md)
 
 ## 5. 打包、分发和回退

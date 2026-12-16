@@ -250,10 +250,10 @@ mod tests {
     use crate::tools::{Access, ProcessOutcome, ToolRegistry};
 
     fn registry() -> ToolRegistry {
-        let helper = Path::new(env!("CARGO_MANIFEST_DIR")).join("../architecture-helper/dist");
+        let helper = Path::new(env!("CARGO_MANIFEST_DIR")).join("../node-helper/dist");
         let node = crate::workspace::architecture::run_node().expect("Node runtime for PTC tests");
         let tool =
-            RunCode::from_helper(&node, &helper).expect("build the architecture helper first");
+            RunCode::from_helper(&node, &helper).expect("build the node helper first");
         let mut registry = ToolRegistry::new();
         assert!(registry.get("run_code").is_none());
         registry.push(Box::new(tool));

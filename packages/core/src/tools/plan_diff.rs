@@ -202,7 +202,7 @@ impl Tool for ValidateDiff {
                     include_ignored,
                     &model.digest,
                     args.dsl,
-                    "The LikeC4 compiler helper is missing. Reinstall Oaklet or set OAKLET_ARCHITECTURE_HELPER.".into(),
+                    "The LikeC4 compiler helper is missing. Reinstall Oaklet or set OAKLET_NODE_HELPER.".into(),
                     model.warnings,
                 );
                 return Ok(respond(ctx, plan, false));
@@ -439,7 +439,7 @@ mod tests {
 
     fn fixture() -> (PathBuf, PathBuf) {
         let helper = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../architecture-helper")
+            .join("../node-helper")
             .canonicalize()
             .unwrap();
         let workspace = helper.join("test/fixtures/valid");

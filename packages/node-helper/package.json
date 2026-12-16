@@ -1,10 +1,10 @@
 {
-  "name": "oaklet-architecture-helper",
+  "name": "oaklet-node-helper",
   "private": true,
   "license": "Apache-2.0",
   "version": "0.5.0",
   "type": "module",
-  "description": "Pinned LikeC4 preview compiler and MCP bridge for Oaklet.",
+  "description": "Pinned LikeC4 preview compiler, MCP bridge, and run_code worker for Oaklet.",
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node --test test/*.test.mjs",
