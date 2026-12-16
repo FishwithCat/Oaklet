@@ -637,6 +637,10 @@ pub struct RunContext {
 /// Minimum time before a live estimate is published, so the first chunk does
 /// not flash an absurd rate before the stream has settled into a pace.
 const MIN_LIVE_RATE_MS: u64 = 250;
+/// How long a published live estimate holds before following a newer sample.
+/// Every surface reads this stream, so pacing here keeps the digits still in
+/// both the terminal footer and the desktop composer.
+const LIVE_RATE_SETTLE_MS: u64 = 900;
 
 /// Output-token throughput of the model request currently streaming.
 ///
@@ -646,6 +650,7 @@ const MIN_LIVE_RATE_MS: u64 = 250;
 struct OutputRate {
     request_started_at: Option<u64>,
     first_output_at: Option<u64>,
+    published_at: Option<u64>,
     ascii_chars: usize,
     wide_chars: usize,
 }
@@ -654,6 +659,7 @@ impl OutputRate {
     fn begin(&mut self, now: u64) {
         self.request_started_at = Some(now);
         self.first_output_at = None;
+        self.published_at = None;
         self.ascii_chars = 0;
         self.wide_chars = 0;
     }
@@ -661,6 +667,7 @@ impl OutputRate {
     fn reset(&mut self) {
         self.request_started_at = None;
         self.first_output_at = None;
+        self.published_at = None;
         self.ascii_chars = 0;
         self.wide_chars = 0;
     }
@@ -687,6 +694,13 @@ impl OutputRate {
         if tokens == 0 {
             return None;
         }
+        if self
+            .published_at
+            .is_some_and(|published| now.saturating_sub(published) < LIVE_RATE_SETTLE_MS)
+        {
+            return None;
+        }
+        self.published_at = Some(now);
         Some(tokens as f64 * 1000.0 / elapsed as f64)
     }
 
@@ -1319,5 +1333,31 @@ mod tests {
         assert_eq!(rate.observe("你好", 1_500), None);
         assert_eq!(rate.observe("世界", 2_000), Some(8.0));
         assert_eq!(rate.finish(Some(12), 2_500), Some(12.0));
+    }
+
+    #[test]
+    fn paces_live_output_rate_estimates() {
+        let mut rate = OutputRate::default();
+        rate.begin(1_000);
+        assert_eq!(rate.observe("abcd", 1_000), None);
+        assert_eq!(
+            rate.observe("abcd", 1_250),
+            Some(8.0),
+            "the first estimate shows at once"
+        );
+        for _ in 0..21 {
+            assert_eq!(rate.observe("你", 1_500), None);
+        }
+        assert_eq!(
+            rate.observe("", 2_150),
+            Some(20.0),
+            "later estimates wait out the settle window"
+        );
+        assert_eq!(rate.observe("", 2_200), None);
+        assert_eq!(
+            rate.finish(Some(30), 2_300),
+            Some(30_000.0 / 1_300.0),
+            "the final provider count shows at once"
+        );
     }
 }

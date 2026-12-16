@@ -39,8 +39,6 @@ use crate::{AppState, SharedState, chat::headless};
 const POLL: Duration = Duration::from_millis(60);
 /// A transient footer message stays visible this long.
 const NOTICE_TTL: Duration = Duration::from_secs(8);
-/// How long the published throughput holds before it follows a new sample.
-const RATE_SETTLE: Duration = Duration::from_millis(900);
 /// Whether the terminal accepted modifier reporting, so exit can pop it.
 static ENHANCED_KEYS: AtomicBool = AtomicBool::new(false);
 
@@ -242,12 +240,9 @@ pub(super) struct Tui {
     pub(super) running: bool,
     needs_reload: bool,
     pub(super) spinner: usize,
-    /// Throughput on screen, held between updates and kept after the stream
-    /// settles.
+    /// Throughput on screen, kept after the stream settles. The store paces
+    /// live samples, so following it never makes the digits look animated.
     pub(super) last_rate: Option<f64>,
-    /// Newest throughput from the store, published once it settles.
-    pending_rate: Option<f64>,
-    rate_shown_at: Instant,
     pub(super) notice: Option<Notice>,
     pub(super) approval: Option<ApprovalPrompt>,
     pub(super) overlay: Option<Overlay>,
@@ -275,8 +270,6 @@ impl Tui {
             needs_reload: false,
             spinner: 0,
             last_rate,
-            pending_rate: None,
-            rate_shown_at: Instant::now(),
             notice: None,
             approval: None,
             overlay: None,
@@ -325,14 +318,13 @@ impl Tui {
         {
             self.running = view.running;
             if let Some(rate) = view.tokens_per_second {
-                self.pending_rate = Some(rate);
+                self.last_rate = Some(rate);
             }
             self.view = view;
             if !self.running {
                 self.needs_reload = false;
             }
         }
-        self.settle_rate();
         let pending = approval::pending_for(&self.backend.state, headless::WINDOW);
         match pending {
             Some((request_id, _run_id)) => {
@@ -369,27 +361,6 @@ impl Tui {
             }
             None => self.approval = None,
         }
-    }
-
-    /// Publish throughput on a readable cadence: the estimate moves with every
-    /// chunk, so following it at each redraw makes the digits look animated.
-    /// The first sample and the value after a reply stops show at once.
-    fn settle_rate(&mut self) {
-        let Some(rate) = self.pending_rate else {
-            return;
-        };
-        if self.last_rate.is_none() || !self.running || self.rate_shown_at.elapsed() >= RATE_SETTLE
-        {
-            self.last_rate = Some(rate);
-            self.pending_rate = None;
-            self.rate_shown_at = Instant::now();
-        }
-    }
-
-    fn clear_rate(&mut self) {
-        self.last_rate = None;
-        self.pending_rate = None;
-        self.rate_shown_at = Instant::now();
     }
 
     fn key(&mut self, key: KeyEvent) {
@@ -512,7 +483,7 @@ impl Tui {
             Ok(view) => {
                 self.view = view;
                 self.running = true;
-                self.clear_rate();
+                self.last_rate = None;
                 self.scroll_from_bottom = 0;
             }
             Err(error) => self.message(error, true),
@@ -535,7 +506,7 @@ impl Tui {
                         Ok(view) => {
                             self.backend.session_id = view.id.clone();
                             self.view = view;
-                            self.clear_rate();
+                            self.last_rate = None;
                             self.scroll_from_bottom = 0;
                             self.needs_reload = false;
                             self.message("New chat.", false);
@@ -605,7 +576,6 @@ impl Tui {
             Ok(view) => {
                 self.backend.session_id = id.to_string();
                 self.running = view.running;
-                self.clear_rate();
                 self.last_rate = view.tokens_per_second;
                 self.view = view;
                 self.scroll_from_bottom = 0;
@@ -920,26 +890,6 @@ mod tests {
         assert_eq!(tui.input, "one\ntwo", "history waits for the first line");
         tui.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
         assert_eq!(tui.input, "earlier");
-        std::fs::remove_dir_all(root).ok();
-    }
-
-    #[test]
-    fn holds_the_published_throughput_between_samples() {
-        let (mut tui, root) = app();
-        tui.running = true;
-        tui.pending_rate = Some(40.0);
-        tui.settle_rate();
-        assert_eq!(tui.last_rate, Some(40.0));
-        tui.pending_rate = Some(41.0);
-        tui.settle_rate();
-        assert_eq!(tui.last_rate, Some(40.0), "a sample waits out the window");
-        tui.running = false;
-        tui.settle_rate();
-        assert_eq!(
-            tui.last_rate,
-            Some(41.0),
-            "a finished reply shows its final rate"
-        );
         std::fs::remove_dir_all(root).ok();
     }
 
