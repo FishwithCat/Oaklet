@@ -334,6 +334,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn returns_large_output_for_the_tool_output_pipeline() {
+        let registry = registry();
+        let (ctx, root, _cancel) = context("ptc-output");
+        // 6,000 characters are under the tool-output threshold but over 12 KiB
+        // as UTF-8, so the worker must not apply its own byte cap.
+        let outcome = registry
+            .execute(
+                &ctx,
+                &Allow,
+                "run_code",
+                "wide",
+                program(r#"return "日".repeat(6000);"#),
+            )
+            .await;
+        assert!(outcome.ok, "{}", outcome.output);
+        assert_eq!(outcome.output, "日".repeat(6_000));
+
+        // Longer outputs are spilled by the registry instead of failing the program.
+        let outcome = registry
+            .execute(
+                &ctx,
+                &Allow,
+                "run_code",
+                "long",
+                program(r#"return "x".repeat(20000);"#),
+            )
+            .await;
+        assert!(outcome.ok, "{}", outcome.output);
+        let path = crate::tools::spill_pointer(&outcome.output).expect("spill pointer");
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "x".repeat(20_000));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
     async fn caps_subcalls_and_cancels_a_running_program() {
         let registry = registry();
         let (ctx, root, cancel) = context("ptc-cancel");

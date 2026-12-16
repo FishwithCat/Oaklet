@@ -3,7 +3,8 @@ import variant from "@jitl/quickjs-singlefile-mjs-release-sync";
 import { newQuickJSWASMModuleFromVariant, Scope } from "quickjs-emscripten-core";
 
 const maxFrame = 192 * 1024;
-const maxOutput = 12 * 1024;
+// Leave room in the frame for the JSON envelope around the encoded output.
+const maxOutput = maxFrame - 64;
 const input = Buffer.alloc(maxFrame);
 let buffered = 0;
 
@@ -77,7 +78,8 @@ try {
       const state = vm.getPromiseState(result);
       if (state.type === "fulfilled") {
         const value = vm.getString(scope.manage(state.value));
-        if (Buffer.byteLength(value) > maxFrame) throw new Error("Program output exceeds 12 KiB.");
+        if (Buffer.byteLength(value) > maxOutput)
+          throw new Error("Program output exceeds the 192 KiB limit.");
         return JSON.parse(value);
       }
       if (state.type === "rejected") throw vm.unwrapResult(state);
@@ -85,7 +87,6 @@ try {
       vm.unwrapResult(runtime.executePendingJobs(1));
     }
   });
-  if (Buffer.byteLength(output) > maxOutput) throw new Error("Program output exceeds 12 KiB.");
   send({ kind: "done", output });
 } catch (error) {
   send({ kind: "error", message: `run_code: ${String(error?.message ?? error).slice(0, 1000)}` });
